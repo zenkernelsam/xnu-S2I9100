@@ -1,20 +1,28 @@
 {
   "sources": {
     "pexpert/arm/i9100_usbcdc.c": "8ad3770d92bee074570d64f4f160e61f4807d7e5f43de5a9908c00446af5e276",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.c": "4a21d8e7d8d052f1e3d1785d9fd544977b9dce1ad3a200f1f068a550bc97ea66",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.c": "9a9ca74aab86794fa445913c9c023f2fa2decac0ea630d8d4bc1461976bced5b",
     "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.cpp": "c67a5c7c1946bb2846493e3340eb04be3ef006730f1e84b2e51e87fa289664d9"
   },
   "companions": {
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h": "03b8a2c6aa3cca379e7b45950753dcbdb6b35b5806ae2fa504e51be2153a23f6",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.h": "8f0d79c40bce5815acaeecc0573c6de3b56be2ae29206a8c06f804ecdc52e131"
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h": "89c8b31b9802f80dfed46bd5b8b3598d209c04397318d7338d4b9713ea351a8e",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.h": "8f0d79c40bce5815acaeecc0573c6de3b56be2ae29206a8c06f804ecdc52e131",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.c": "5aa9cb1b80525ea8cc1c1d465a34eab15a278a6b6494ef7d79a90aeb57952b81",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.h": "093238b4d0aaa52aaa417d0428d1f24035ed6c44995513620aab03a1aae09dd8",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.cpp": "db14a62e626bf424e77f849027abe94b138fb27b64ccf6dcb7a4c26f3a6f65ce",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.h": "107987f4e8e283df414d03d5c746c723a84444041c76d678f7541b4eda61680a",
+    "port-tests/i9100_usb_phy_cdc_integration.inc": "48202b00249bdc891394325295492ea5ad0121d239dabd2b584bd0a7bf437d7a",
+    "port-tests/i9100_usb_phy_cdc_model.inc": "f0b6f69793b055bbaf218f8d5b6d552d0b82a777cfc4721938a3381e0975d7b7"
   },
-  "patch_sha256": "980475751a4683625f38975628d23094210906ca5b75a2e13d5f018f7978b3fb",
+  "patch_sha256": "0bdeabd22b90dfc556a426a063d88aece70feb6aebd5187cd736797c3cd7a603",
   "applied": false,
   "hardware_enabled": false,
   "paired_objects": [
     "iokit/i9100_hsic_host.o",
     "iokit/i9100_hsic_host_native.cpo",
+    "iokit/i9100_usb_phy_shared.o",
+    "iokit/i9100_usb_phy_shared_native.cpo",
     "pexpert/i9100_usbcdc.o"
   ],
-  "requirements": "Draft only, never applied: marks the shared USB-PHY domain (PMU 0x704/0x708, PHYPWR[12:0], PHYCLK[7,4,1:0], RSTCON[9:0], PHY1CON[0], ETC6PUD[15:14]) where the device CDC path and the HSIC host layer must run under one injected i9100_hsic_shared_ops provider.  The draft is a compilable boundary: extern provider handle + content-based lease + claim/release helpers wired into i9100_usb_hardinit; a refused claim skips init and bumps the externally-visible i9100_usb_phy_deferred counter instead of being swallowed by a void return.  Still required in a later round before production: the real provider object (single serializing instance shared with the host side), platform glue binding i9100_usb_phy_provider/cookie, and the CDC-side deferred-retry path.  Passing git-apply only proves context match, not runtime wiring.  No hardware enablement implied."
+  "requirements": "Real source-copy integration, still unapplied (applied:false): inserts the complete i9100_usb_phy_cdc_integration.inc body into pexpert/arm/i9100_usbcdc.c - opt-in attach/detach against the REAL shared provider (i9100_usb_phy_shared.c: participant actor, long-lived address-anchored lease, try-only claim/validate/release, refcounted usbhost/usbotg gate leases over the fixed CMU FSYS cell bit12/bit13).  i9100_usb_hardinit gains the shared-transaction boundary: i9100_usb_shared_begin() before the first PHY/PMU write, i9100_usb_shared_end() after UPHYREG(0x24); any refusal bumps the externally visible i9100_usb_phy_deferred and returns BEFORE mode/configuration advance - endpoint/FIFO/log state is untouched and the bounded MCT/progress path retries.  USB_OURS is only set after the complete transaction AND the controller reset succeed, preserving the original tail.  Detach blocks new users then reports BUSY until in-flight users retire; the provider root is never freed under a live lease.  Mainline behaviour is unchanged while unbound (default OFF, hardware_enabled:false); opt-in binding comes from platform glue calling i9100_usb_phy_attach with the triple exported by i9100_usb_phy_shared_native_cdc().  Passing git-apply proves context match only; the same inc body is compiled and executed in the offline models (port-tests/i9100_usb_phy_shared_test.c + i9100_usb_phy_shared_native_test.cpp)."
 }

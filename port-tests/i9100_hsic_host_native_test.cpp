@@ -33,7 +33,8 @@ static i9100_peripheral_native *setup_parent(void)
 	i9100_peripheral_native *c=parent();
 	memset(&prov,0,sizeof(prov));
 	memset(&res,0,sizeof(res));
-	res.shared=&hsic_shared_ops;res.shared_cookie=&prov;
+	prov.hsic_actor.m=&prov;prov.peer_actor.m=&prov;
+	res.shared=&hsic_shared_ops;res.shared_cookie=&prov.hsic_actor;
 	res.clock_acquire=hsic_clock_acq;res.clock_check=hsic_clock_chk;
 	res.clock_release=hsic_clock_rel;res.irq_in_use=hsic_irq_use;
 	res.cookie=&prov;
@@ -156,10 +157,9 @@ static void close_release_teardown(void)
 /* Claim-window race on the real adapter: the claim grant races a peer
  * starting the host PHY+HC; post-claim admission refuses STATE with
  * zero shared/host writes and the foreign RUN left untouched. */
-static int race_claim(void *c,uintptr_t o,
-	struct i9100_hsic_shared_lease *l)
+static int race_claim(void *c,struct i9100_hsic_shared_lease *l)
 {
-	int e=hsic_claim(c,o,l);
+	int e=hsic_claim(c,l);
 	if(!e){
 		PHYREG(I9100_HSIC_PHYPWR)&=~I9100_HSIC_STD_APD;
 		PMUREG(I9100_HSIC_PMU_HOST)|=1U;
@@ -222,23 +222,24 @@ static void peer_drift_retain(void)
 	i9100_hsic_host_native *n=open(c);
 	assert(!i9100_hsic_host_native_enable(n));
 	uint32_t shadow=PHYREG(I9100_HSIC_PHYPWR);
-	struct i9100_hsic_shared_lease l;
-	assert(!hsic_claim(&prov,0xfeedU,&l));
+	struct i9100_hsic_shared_lease l={0,0,0,0};
+	assert(!hsic_claim(&prov.peer_actor,&l));
 	PHYREG(I9100_HSIC_PHYPWR)=0x1f80U;
 	PHYREG(I9100_HSIC_PHYCLK)=3U;
 	PHYREG(I9100_HSIC_RSTCON)=0U;
-	assert(!hsic_release(&prov,&l));
+	assert(!hsic_release(&prov.peer_actor,&l));
 	i9100_hsic_host_native *victim=n;
 	assert(i9100_hsic_host_native_close(&victim)==I9100_HSIC_OWNER);
 	assert(victim==n);
 	struct i9100_hsic_host_status s;
 	assert(!i9100_hsic_host_native_status(n,&s)&&s.configured&&s.error==I9100_HSIC_OWNER);
 	assert(i9100_hsic_host_native_close(&victim)==I9100_HSIC_OWNER);
-	assert(!hsic_claim(&prov,0xfeedU,&l));
+	l=(struct i9100_hsic_shared_lease){0,0,0,0};
+	assert(!hsic_claim(&prov.peer_actor,&l));
 	PHYREG(I9100_HSIC_PHYPWR)=shadow;
 	PHYREG(I9100_HSIC_PHYCLK)=I9100_HSIC_CLKSEL_24M;
 	PHYREG(I9100_HSIC_RSTCON)=0U;
-	assert(!hsic_release(&prov,&l));
+	assert(!hsic_release(&prov.peer_actor,&l));
 	teardown(c,n);
 }
 

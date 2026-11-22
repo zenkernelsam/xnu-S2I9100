@@ -190,18 +190,27 @@ static int lease_valid(struct i9100_hsic_host *h)
 static int txn_begin(struct i9100_hsic_host *h)
 {
 	const struct i9100_hsic_shared_ops *s=h->io.shared;
-	struct i9100_hsic_shared_lease l={0,0,0};
 	int e;
 	if(!s||!s->claim)return I9100_HSIC_NOT_READY;
 	if(h->lease.active)return lease_valid(h);
-	e=s->claim(h->io.shared_cookie,(uintptr_t)h,&l);
-	if(l.active&&l.owner==(uintptr_t)h&&l.generation)
-		h->lease=l; /* partial-claim out: real lease kept as obligation */
+	/* The provider issues identity directly into the long-lived slot
+	 * &h->lease: owner = our registered actor (shared_cookie), address
+	 * = the slot itself.  A partial claim may still have left a live
+	 * lease there - it is kept as a cleanup obligation. */
+	e=s->claim(h->io.shared_cookie,&h->lease);
 	if(e){
 		if(e==I9100_HSIC_BUSY)return e;
 		return set_fault(h,e);
 	}
-	if(!h->lease.active)return set_fault(h,I9100_HSIC_IO);
+	if(!h->lease.active||h->lease.address!=(uintptr_t)&h->lease||
+		h->lease.owner!=(uintptr_t)h->io.shared_cookie||
+		!h->lease.generation){
+		/* The claim reported success but the slot is not a sane live
+		 * lease issued to us: zero it so nothing stale is ever
+		 * validate()d or release()d as ours. */
+		h->lease=(struct i9100_hsic_shared_lease){0,0,0,0};
+		return set_fault(h,I9100_HSIC_IO);
+	}
 	return 0;
 }
 

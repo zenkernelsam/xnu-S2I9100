@@ -102,15 +102,18 @@ enum i9100_hsic_window { I9100_HSIC_EHCI=0,I9100_HSIC_PHY=1,
  * budget or the sequence is treated as a stalled clock/IO fault. */
 #define I9100_HSIC_TXN_BUDGET_NS (10ULL*1000*1000ULL) /* 10 ms */
 
-/* Explicit injectable shared-domain lease.  Production will later bind the
- * real usbcdc/loader serialization point (vendor phy_lock); without a
- * provider the module must not write the shared registers at all.  Lease
- * identity is content-based: owner + generation + active. */
-struct i9100_hsic_shared_lease { unsigned active,generation; uintptr_t owner; };
+/* Explicit injectable shared-domain lease, issued by the real shared
+ * USB-PHY provider (i9100_usb_phy_shared) or an equivalent model.  The
+ * provider writes identity directly into the caller's LONG-LIVED slot
+ * (&h->lease) - address = the slot itself, owner = the registered
+ * participant actor, generation = the provider grant counter.  Lease
+ * identity is therefore address-anchored and non-copyable. */
+struct i9100_hsic_shared_lease { unsigned active,generation;
+	uintptr_t owner,address; };
 struct i9100_hsic_shared_ops {
-	int (*claim)(void *cookie,uintptr_t owner,struct i9100_hsic_shared_lease *out);
-	int (*validate)(void *cookie,const struct i9100_hsic_shared_lease *lease);
-	int (*release)(void *cookie,struct i9100_hsic_shared_lease *lease);
+	int (*claim)(void *actor,struct i9100_hsic_shared_lease *slot);
+	int (*validate)(void *actor,const struct i9100_hsic_shared_lease *lease);
+	int (*release)(void *actor,struct i9100_hsic_shared_lease *lease);
 };
 
 struct i9100_hsic_host_io {

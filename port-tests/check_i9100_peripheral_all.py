@@ -41,9 +41,10 @@ C_SOURCES = [
     "i9100_emmc_host.c", "i9100_emmc_boot_contract.c", "i9100_emmc_clock.c", "i9100_emmc_idmac.c",
     "i9100_modem_cp.c",
     "i9100_hsic_host.c",
+    "i9100_usb_phy_shared.c",
 ]
 CPP_SOURCES = ["i9100_dma_native.cpp", "i9100_peripheral_native.cpp", "i9100_emmc_boot.cpp", "i9100_emmc_clock_native.cpp", "i9100_emmc_worker.cpp",
-               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp"]
+               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_usb_phy_shared_native.cpp"]
 TESTS = [
     ("i9100_emmc_clock_test.c", ["i9100_emmc_clock.c"]),
     ("i9100_emmc_clock_native_test.cpp", ["i9100_emmc_clock.c","i9100_emmc_host.c","i9100_emmc.c",
@@ -144,6 +145,11 @@ TESTS = [
     ("i9100_hsic_host_native_test.cpp", ["i9100_gpio_broker.c", "i9100_clock_gates.c", "i9100_irq_registry.c",
         "i9100_peripheral_board.c", "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
         "i9100_irq_cascade.c", "i9100_hsic_host.c", "i9100_hsic_host_native.cpp"]),
+    ("i9100_usb_phy_shared_test.c", ["i9100_usb_phy_shared.c"]),
+    ("i9100_usb_phy_shared_native_test.cpp", ["i9100_gpio_broker.c", "i9100_clock_gates.c", "i9100_irq_registry.c",
+        "i9100_peripheral_board.c", "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
+        "i9100_irq_cascade.c", "i9100_hsic_host.c", "i9100_usb_phy_shared.c",
+        "i9100_hsic_host_native.cpp", "i9100_usb_phy_shared_native.cpp"]),
     ("i9100_uart_pwm_test.c", ["i9100_uart_bluetooth.c", "i9100_pwm_haptic.c"]),
     ("i9100_bcm_f2_test.c", ["i9100_bcm_f2.c"]),
     ("i9100_audio_native_test.cpp", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c",

@@ -23,6 +23,10 @@
 #include <string.h>
 #include "../iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h"
 
+struct i9100_hsic_model;
+/* Participant identity: the claim cookie is the actor (provider-known
+ * client), never the raw model or an arbitrary uintptr. */
+struct i9100_hsic_actor {struct i9100_hsic_model *m;};
 struct i9100_hsic_model {
 	uint32_t regs[I9100_HSIC_WCOUNT][512];
 	unsigned locked,reads,writes,locks;
@@ -46,6 +50,7 @@ struct i9100_hsic_model {
 	unsigned validate_rc,release_calls,fail_release,release_once;
 	unsigned claim_bad_out;
 	struct i9100_hsic_shared_lease active_lease;
+	struct i9100_hsic_actor hsic_actor,peer_actor;
 	uint64_t ns;
 	/* delay model: 0=exact,1=freeze,2=regress,3=short,4=slow(20ms) */
 	unsigned delay_mode;
@@ -96,63 +101,73 @@ static void hsic_write(void *c,unsigned w,unsigned off,uint32_t v)
 	if(m->writes==m->partial_write){*cell=(v&0xfU)|(*cell&0xfffffff0U);return;}
 	*cell=v;
 }
-static int hsic_claim(void *c,uintptr_t owner,struct i9100_hsic_shared_lease *out)
+static struct i9100_hsic_model *amodel(void *c)
+{return ((struct i9100_hsic_actor *)c)->m;}
+static int hsic_issue(struct i9100_hsic_model *m,void *actor,
+	struct i9100_hsic_shared_lease *slot)
 {
-	struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;
+	m->active_lease.active=1;m->active_lease.owner=(uintptr_t)actor;
+	m->active_lease.generation++;
+	slot->active=1;slot->owner=(uintptr_t)actor;
+	slot->generation=m->active_lease.generation;
+	slot->address=(uintptr_t)slot;
+	return 0;
+}
+static int hsic_claim(void *c,struct i9100_hsic_shared_lease *slot)
+{
+	struct i9100_hsic_model *m=amodel(c);
+	void *actor=c; /* the actor cookie IS the registered identity */
 	if(++m->claim_calls==m->fail_claim)return I9100_HSIC_IO;
 	if(m->claim_busy||m->active_lease.active)return I9100_HSIC_BUSY;
 	/* bad-out claim: provider reports success with a garbage lease -
 	 * the module must not adopt an unissued owner/generation. */
 	if(m->claim_bad_out){
 		m->claim_bad_out=0;
-		out->active=1;out->owner=0xdeadbeefU;out->generation=0;
+		slot->active=1;slot->owner=0xdeadbeefU;slot->generation=0;
+		slot->address=(uintptr_t)slot;
 		return 0;
 	}
-	/* partial claim: provider reports BUSY but still hands out a valid
-	 * lease object the caller must own/clean up (one-shot) */
+	/* partial claim: provider reports BUSY but still issues a valid
+	 * lease into the caller slot (one-shot cleanup obligation). */
 	if(m->partial_claim){
-		m->partial_claim=0;
-		m->active_lease.active=1;m->active_lease.owner=owner;
-		m->active_lease.generation++;*out=m->active_lease;
+		m->partial_claim=0;hsic_issue(m,actor,slot);
 		return I9100_HSIC_BUSY;
 	}
-	m->active_lease.active=1;m->active_lease.owner=owner;
-	m->active_lease.generation++;
-	*out=m->active_lease;
-	return 0;
+	return hsic_issue(m,actor,slot);
 }
 static int hsic_validate(void *c,const struct i9100_hsic_shared_lease *l)
 {
-	struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;
+	struct i9100_hsic_model *m=amodel(c);
 	if(m->validate_rc)return m->validate_rc;
 	if(m->stolen)return I9100_HSIC_OWNER;
-	return (l->active&&l->generation==m->active_lease.generation&&
-		l->owner==m->active_lease.owner)?0:I9100_HSIC_OWNER;
+	return (l->active&&l->address==(uintptr_t)l&&
+		l->generation==m->active_lease.generation&&
+		l->owner==(uintptr_t)c)?0:I9100_HSIC_OWNER;
 }
 static int hsic_release(void *c,struct i9100_hsic_shared_lease *l)
 {
-	struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;
+	struct i9100_hsic_model *m=amodel(c);
 	if(++m->release_calls==m->release_once)return I9100_HSIC_BUSY;
 	if(m->fail_release)return I9100_HSIC_BUSY;
-	if(!l->active||l->owner!=m->active_lease.owner||
+	if(!l->active||l->address!=(uintptr_t)l||
+		l->owner!=(uintptr_t)c||
 		l->generation!=m->active_lease.generation)return I9100_HSIC_OWNER;
 	m->active_lease.active=0;l->active=0;
 	return 0;
 }
 static const struct i9100_hsic_shared_ops hsic_shared_ops={
 	hsic_claim,hsic_validate,hsic_release};
-/* Peer "CDC" path: claims the same provider, does whole-word writes like
- * pexpert/arm/i9100_usbcdc.c (PMU 0x704 handled by window PMU offset
- * 0x704 is device domain - the peer only needs PHYPWR/PHYCLK/RSTCON). */
+/* Peer "CDC" path: a DIFFERENT registered actor claims the same
+ * provider, does whole-word writes like pexpert/arm/i9100_usbcdc.c. */
 static int __attribute__((unused)) hsic_peer_cdc(struct i9100_hsic_model *m,uintptr_t peer,
 	uint32_t phypwr,uint32_t phyclk,uint32_t rstcon)
 {
-	struct i9100_hsic_shared_lease l;int e;
-	e=hsic_claim(m,peer,&l);if(e)return e;
+	struct i9100_hsic_shared_lease l={0,0,0,0};int e;
+	(void)peer;e=hsic_claim(&m->peer_actor,&l);if(e)return e;
 	m->regs[I9100_HSIC_PHY][I9100_HSIC_PHYPWR/4U]=phypwr;
 	m->regs[I9100_HSIC_PHY][I9100_HSIC_PHYCLK/4U]=phyclk;
 	m->regs[I9100_HSIC_PHY][I9100_HSIC_RSTCON/4U]=rstcon;
-	return hsic_release(m,&l);
+	return hsic_release(&m->peer_actor,&l);
 }
 static int hsic_clock_acq(void *c)
 {struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;if(++m->clock_calls==m->fail_clock||m->clock_held)return -1;m->clock_held=1;return 0;}
@@ -199,7 +214,8 @@ static void __attribute__((unused)) hsic_io_make(struct i9100_hsic_host_io *io,s
 	io->cookie=m;io->lock=hsic_lock;io->unlock=hsic_unlock;
 	io->now_ns=hsic_now;io->delay_us=hsic_delay;
 	io->read32=hsic_read;io->write32=hsic_write;
-	io->shared=&hsic_shared_ops;io->shared_cookie=m;
+	m->hsic_actor.m=m;m->peer_actor.m=m;
+	io->shared=&hsic_shared_ops;io->shared_cookie=&m->hsic_actor;
 	io->clock_acquire=hsic_clock_acq;io->clock_release=hsic_clock_rel;
 	io->clock_check=hsic_clock_chk;
 	io->phy_acquire=hsic_phy_acq;io->phy_release=hsic_phy_rel;

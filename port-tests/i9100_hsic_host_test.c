@@ -317,7 +317,8 @@ static void partial_claim(void)
 	m.partial_claim=1;
 	assert(enable_ok()==I9100_HSIC_BUSY);
 	assert(h.lease.active&&m.active_lease.active);
-	assert(h.lease.owner==(uintptr_t)&h);
+	assert(h.lease.owner==(uintptr_t)&m.hsic_actor&&
+		h.lease.address==(uintptr_t)&h.lease);
 	m.partial_claim=0;
 	assert(enable_ok()==0); /* reuses the held lease, no new claim */
 	assert(m.claim_calls==1&&h.configured);
@@ -571,7 +572,9 @@ static void validate_keeps_lease(void)
 	m.validate_rc=(unsigned)-7;m.fail_release=1;
 	assert(enable_ok()==I9100_HSIC_OWNER);
 	assert(h.lease.active&&m.active_lease.active);
-	assert(h.lease.owner==(uintptr_t)&h&&h.lease.generation==1);
+	assert(h.lease.owner==(uintptr_t)&m.hsic_actor&&
+		h.lease.generation==1&&
+		h.lease.address==(uintptr_t)&h.lease);
 	m.validate_rc=0;
 	assert(close_ok()==I9100_HSIC_BUSY); /* release still refused */
 	assert(h.lease.active&&m.active_lease.active&&
@@ -779,10 +782,9 @@ static void pmu_off_real_read(void)
  * grant.  Admission is re-proven with the real lease held - refused
  * STATE with zero shared/host writes, the foreign RUN/powered state is
  * left untouched, and only our own lease/clocks are handed back. */
-static int race_claim(void *c,uintptr_t o,
-	struct i9100_hsic_shared_lease *l)
+static int race_claim(void *c,struct i9100_hsic_shared_lease *l)
 {
-	int e=hsic_claim(c,o,l);
+	int e=hsic_claim(c,l);
 	if(!e){
 		REG(I9100_HSIC_PHY,I9100_HSIC_PHYPWR)&=~I9100_HSIC_STD_APD;
 		REG(I9100_HSIC_PMU,I9100_HSIC_PMU_HOST)|=1U;
