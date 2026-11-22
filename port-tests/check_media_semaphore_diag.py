@@ -24,7 +24,7 @@ static struct task task,other,kernel;static task_t now_task=&task,kernel_task=&k
 static arm_saved_state_t state;static struct thread thread={247,{&state}};
 static task_t current_task(void){return now_task;}static thread_t current_thread(void){return &thread;}
 static uint64_t thread_tid(thread_t t){return t->tid;}
-static unsigned irq,interrupts=1,preemption,pid=33,pidreads,userreads,badframe;unsigned int real_ncpus=1;
+static unsigned irq,interrupts=1,preemption,pid=33,pidreads,userreads,badframe,tail_changed;unsigned int real_ncpus=1;
 static int ml_at_interrupt_context(void){return irq;}static int ml_get_interrupts_enabled(void){return interrupts;}
 static int get_preemption_level(void){return preemption;}static int proc_selfpid(void){pidreads++;return pid;}
 static int OSCompareAndSwap(unsigned old,unsigned value,volatile unsigned*p){if(*p!=old)return 0;*p=value;return 1;}
@@ -39,14 +39,17 @@ static int copyin(user_addr_t at,void*out,unsigned n){
  assert(!i9100_media_semaphore_guard&&!irq&&interrupts&&!preemption);userreads++;
  if(at==0x30020&&n==8){if(badframe)return 14;uint32_t pair[2]={0,0x31756a17};memcpy(out,pair,n);return 0;}
  if(at==0x39594dd0&&n==4){uint32_t q=0x25000;memcpy(out,&q,n);return 0;}
- if(at==0x25000&&n==256){memset(out,0,n);strcpy((char*)out+56,"AudioControl");return 0;}
+ if(at==0x25000&&n==256){uint32_t words[64]={0};words[10]=0x26000;strcpy((char*)words+56,"AudioControl");memcpy(out,words,n);return 0;}
+ if(at==0x25028&&n==4){uint32_t tail=tail_changed?0x27000:0x26000;memcpy(out,&tail,n);return 0;}
+ if(at==0x26000&&n==32){uint32_t item[8]={3,2,0,0,0x392e7115,0x28000};memcpy(out,item,n);return 0;}
+ if(at==0x28000&&n==24){uint32_t block[6]={0x39000000,0x41000002,0,0x3179e805,0x3958da44,0x29000};memcpy(out,block,n);return 0;}
  return 14;
 }
 static void reset(void){
  memset((void*)i9100_media_semaphore_diag,0,sizeof(i9100_media_semaphore_diag));
  memset((void*)i9100_media_dispatch_wait,0,sizeof(i9100_media_dispatch_wait));
  i9100_media_semaphore_claim=i9100_media_semaphore_guard=i9100_media_semaphore_target=0;
- irq=preemption=pidreads=userreads=badframe=0;interrupts=real_ncpus=1;pid=33;now_task=&task;
+ irq=preemption=pidreads=userreads=badframe=tail_changed=0;interrupts=real_ncpus=1;pid=33;now_task=&task;
  thread.machine.uss=&state;state=(arm_saved_state_t){0};state.pc=0x393bcf04;state.cpsr=0x10;
  state.sp=0x30000;state.r[7]=0x30020;
  i9100_audio_property_lock_history[0]=1;i9100_audio_property_lock_history[2]=33;
@@ -60,6 +63,8 @@ int main(int argc,char**argv){
  assert(i9100_media_semaphore_diag[0]==1&&row(1)[1]==1&&row(1)[7]==0x81234567&&row(1)[8]==0xa203);
  assert(i9100_media_dispatch_wait[0]==1&&i9100_media_dispatch_wait[5]==0x39594dd0&&i9100_media_dispatch_wait[9]==256);
  assert(!strcmp((const char*)&i9100_media_dispatch_wait[16+14],"AudioControl"));
+ assert(i9100_media_dispatch_wait[80]==0x26000&&!i9100_media_dispatch_wait[81]);
+ assert(i9100_media_dispatch_wait[82]==0x28000&&!i9100_media_dispatch_wait[83]&&i9100_media_dispatch_wait[95]==0x3179e805);
  unsigned copies=userreads,pids=pidreads;irq=preemption=1;interrupts=0;
  i9100_media_semaphore_record(2,0x81234567,UINT32_MAX,1,99,0,0);
  i9100_media_semaphore_record(3,0x81230000,0,1,0,1,0);assert(i9100_media_semaphore_diag[0]==2);
@@ -81,6 +86,8 @@ int main(int argc,char**argv){
  for(unsigned n=0;n<200;n++)i9100_media_semaphore_record(2,0x81234567,0,1,0,0,0);
  assert(i9100_media_semaphore_diag[0]==128&&i9100_media_semaphore_diag[9]>0&&row(1)[1]==1);
  i9100_media_semaphore_record(8,0x81234567,0,1,0,0,0);assert(i9100_media_semaphore_diag[8]==8&&!i9100_media_semaphore_target);
+ reset();tail_changed=1;i9100_media_semaphore_begin(0x81234567,0xa203);
+ assert(i9100_media_dispatch_wait[9]==256&&i9100_media_dispatch_wait[81]==UINT32_MAX&&i9100_media_dispatch_wait[83]==UINT32_MAX);
  puts("PASS production exact CMSession scope, pre-wait queue, cross-task same-object signal, no user/PID reads in masked hooks, completion/destroy lifetime and bounded loss; IPC/scheduling modeled");
 }
 '''

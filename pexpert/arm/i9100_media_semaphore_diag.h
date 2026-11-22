@@ -6,7 +6,7 @@
 #include "i9100_audio_observation_target.h"
 extern unsigned int real_ncpus;
 volatile uint32_t i9100_media_semaphore_diag[12+128*16];
-volatile uint32_t i9100_media_dispatch_wait[16+64];
+volatile uint32_t i9100_media_dispatch_wait[16+64+18];
 static volatile UInt32 i9100_media_semaphore_claim, i9100_media_semaphore_guard;
 static unsigned i9100_media_semaphore_target;
 
@@ -61,10 +61,28 @@ static void i9100_media_semaphore_begin(unsigned semaphore,unsigned name)
     /* Capture before asserting the wait, on this exact unblocked trap.
      * Signal records may arrive during a copyin fault, preserving preposts. */
     volatile uint32_t *d=i9100_media_dispatch_wait;uint32_t queue=0;
-    d[1]=1;d[2]=i9100_media_semaphore_diag[4];d[3]=(unsigned)(uintptr_t)task;d[4]=slide;
+    d[1]=2;d[2]=i9100_media_semaphore_diag[4];d[3]=(unsigned)(uintptr_t)task;d[4]=slide;
     d[5]=0x39494dd0U+slide;d[6]=copyin((user_addr_t)d[5],&queue,4);d[7]=queue;d[8]=UINT32_MAX;
     if(!d[6] && queue>=4096U && queue<=0x3fffff00U){
         d[8]=copyin((user_addr_t)queue,(void *)&d[16],256);if(!d[8])d[9]=256;
+    }
+    /* Original iOS 6 libdispatch 244.33 stores the queue tail at +0x28.
+     * Preserve a sampled item only if the queue still names it afterwards. */
+    d[81]=d[83]=UINT32_MAX;
+    if(d[9]==256 && !memcmp((const void *)&d[30],"AudioControl",13)){
+        uint32_t tail=d[26];
+        d[80]=tail;
+        if(tail>=4096U && tail<=0x3fffffe0U && !(tail&3U)){
+            d[81]=copyin((user_addr_t)tail,(void *)&d[84],32);
+            if(!d[81] && d[84]==3 && d[88]==0x391e7115U+slide){
+                uint32_t block=d[89];d[82]=block;
+                if(block>=4096U && block<=0x3fffffe8U && !(block&3U))
+                    d[83]=copyin((user_addr_t)block,(void *)&d[92],24);
+            }
+            uint32_t check;
+            if(copyin((user_addr_t)queue+0x28,&check,4) || check!=tail)
+                d[81]=d[83]=UINT32_MAX;
+        }
     }
     d[10]=name;d[11]=semaphore;d[12]=(unsigned)(uintptr_t)current_thread();d[13]=matched;
     d[14]=s->pc;d[15]=s->lr;OSMemoryBarrier();d[0]=1;
