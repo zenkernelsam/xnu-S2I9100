@@ -1,0 +1,73 @@
+--- a/pexpert/arm/i9100_usbcdc.c
++++ b/pexpert/arm/i9100_usbcdc.c
+@@ -757,6 +757,48 @@
+ 	return 1;
+ }
+ 
++/* Shared USB-PHY domain boundary for the device-side CDC path (DRAFT -
++ * the provider object is defined by a later integration round).
++ *
++ * i9100_usb_pmu_set()/i9100_usb_hardinit() write the SHARED PHY regfile
++ * (PMU 0x704 power; PHYPWR/PHYCLK/RSTCON as whole words) that the HSIC
++ * host layer also owns part of (PMU 0x708; PHYPWR[12:6]; PHYCLK[7,1:0];
++ * RSTCON[9:3]; PHY1CON[0]; ETC6PUD[15:14]).  Like the vendor phy_lock in
++ * setup-usb-phy.c, every device-side transaction over those registers
++ * must run under one injected i9100_hsic_shared_ops provider so a CDC
++ * recovery cannot clobber host-domain state mid-transaction and the host
++ * cannot restore over a live device domain.
++ *
++ * The provider object (single serializing instance, content-based
++ * owner+generation+active leases) is bound by platform glue and is the
++ * SAME instance handed to i9100_hsic_host_io.shared on the host side.
++ * Until the provider exists these externs are unresolved and the claim
++ * helper degrades to "unbound" - the device path keeps today's
++ * unconditional behaviour.  A real refusal is never hidden: the caller
++ * skips this init round and bumps i9100_usb_phy_deferred so the deferred
++ * state is externally visible instead of being swallowed by a void
++ * return. */
++#include "../../iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h"
++extern const struct i9100_hsic_shared_ops *i9100_usb_phy_provider;
++extern void *i9100_usb_phy_provider_cookie;
++unsigned i9100_usb_phy_deferred;
++static struct i9100_hsic_shared_lease usb_phy_lease;
++
++static int i9100_usb_shared_claim(void)
++{
++	if (!i9100_usb_phy_provider || !i9100_usb_phy_provider->claim)
++		return 0;
++	return i9100_usb_phy_provider->claim(i9100_usb_phy_provider_cookie,
++		(uintptr_t)&usb_phy_lease, &usb_phy_lease);
++}
++static void i9100_usb_shared_release(void)
++{
++	if (usb_phy_lease.active && i9100_usb_phy_provider &&
++		i9100_usb_phy_provider->release)
++		i9100_usb_phy_provider->release(i9100_usb_phy_provider_cookie,
++			&usb_phy_lease);
++}
++
+ static void i9100_usb_pmu_set(unsigned int off, unsigned int bits)
+ {
+ 	if (!i9100_pmu_map)
+@@ -766,6 +808,13 @@
+ 
+ static void i9100_usb_hardinit(void)
+ {
++	/* BEGIN shared-domain transaction: claim before the first PHY/PMU
++	 * write; the host sees the full device profile or none of it.  A
++	 * refused claim defers device init observably, never silently. */
++	if (i9100_usb_shared_claim()) {
++		i9100_usb_phy_deferred++;
++		return;
++	}
+ 	i9100_usb_pmu_set(I9100_PMU_USBPHY, 1);
+ 	UPHYREG(0) = 0x1f80;
+ 	UPHYREG(4) = 3;
+@@ -774,6 +823,7 @@
+ 	UPHYREG(8) = 0;
+ 	i9100_usb_spin(20000);
+ 	UPHYREG(0x24) = 0x001819bb;
++	i9100_usb_shared_release();
+ 
+ 	UWAIT(&UGRSTCTL, UGRST_AHBIDLE, UGRST_AHBIDLE);
+ 	UGRSTCTL = UGRST_CSFT;

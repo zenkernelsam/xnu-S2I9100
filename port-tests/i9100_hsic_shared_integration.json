@@ -1,0 +1,20 @@
+{
+  "sources": {
+    "pexpert/arm/i9100_usbcdc.c": "8ad3770d92bee074570d64f4f160e61f4807d7e5f43de5a9908c00446af5e276",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.c": "4a21d8e7d8d052f1e3d1785d9fd544977b9dce1ad3a200f1f068a550bc97ea66",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.cpp": "c67a5c7c1946bb2846493e3340eb04be3ef006730f1e84b2e51e87fa289664d9"
+  },
+  "companions": {
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h": "03b8a2c6aa3cca379e7b45950753dcbdb6b35b5806ae2fa504e51be2153a23f6",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.h": "8f0d79c40bce5815acaeecc0573c6de3b56be2ae29206a8c06f804ecdc52e131"
+  },
+  "patch_sha256": "980475751a4683625f38975628d23094210906ca5b75a2e13d5f018f7978b3fb",
+  "applied": false,
+  "hardware_enabled": false,
+  "paired_objects": [
+    "iokit/i9100_hsic_host.o",
+    "iokit/i9100_hsic_host_native.cpo",
+    "pexpert/i9100_usbcdc.o"
+  ],
+  "requirements": "Draft only, never applied: marks the shared USB-PHY domain (PMU 0x704/0x708, PHYPWR[12:0], PHYCLK[7,4,1:0], RSTCON[9:0], PHY1CON[0], ETC6PUD[15:14]) where the device CDC path and the HSIC host layer must run under one injected i9100_hsic_shared_ops provider.  The draft is a compilable boundary: extern provider handle + content-based lease + claim/release helpers wired into i9100_usb_hardinit; a refused claim skips init and bumps the externally-visible i9100_usb_phy_deferred counter instead of being swallowed by a void return.  Still required in a later round before production: the real provider object (single serializing instance shared with the host side), platform glue binding i9100_usb_phy_provider/cookie, and the CDC-side deferred-retry path.  Passing git-apply only proves context match, not runtime wiring.  No hardware enablement implied."
+}
