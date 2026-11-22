@@ -136,7 +136,8 @@ extern const char *syscallnames[];
 static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
     unsigned argument_error,int error,uint32_t result,const arm_saved_state_t *state)
 {
-    if(argument_error || strcmp(p->p_comm,"lsd") || ml_at_interrupt_context() ||
+    if(argument_error || (strcmp(p->p_comm,"lsd") && strcmp(p->p_comm,"SpringBoard") &&
+       strcmp(p->p_comm,"Preferences")) || ml_at_interrupt_context() ||
        !ml_get_interrupts_enabled() || get_preemption_level()!=0)return;
     int enabled=0;
     if(!PE_parse_boot_argn("i9100xpcdiag",&enabled,sizeof(enabled)) || enabled!=1)return;
@@ -156,6 +157,7 @@ static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
     case SYS_rename:{const struct rename_args*a=arguments;path=a->from;path2=a->to;break;}
     case SYS_stat64:path=((const struct stat64_args*)arguments)->path;break;
     case SYS_lstat64:path=((const struct lstat64_args*)arguments)->path;break;
+    case SYS_getattrlist:path=((const struct getattrlist_args*)arguments)->path;break;
     case SYS_access:path=((const struct access_args*)arguments)->path;break;
     default:return;
     }
@@ -163,7 +165,7 @@ static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
     if(path){
         first_error=copyinstr(path,text,sizeof(text),&copied);text[191]=0;
         if(first_error && first_error!=ENAMETOOLONG)return;
-        if(!i9100_ls_file_match(text))return;
+        if(!i9100_ls_file_match(text) && (kind!=1 || error))return;
     }
     if(path2){second_error=copyinstr(path2,other,sizeof(other),&copied);other[191]=0;}
     i9100_ls_file_publish(p->p_pid,(unsigned)(uintptr_t)current_thread(),code,error,result,fd,

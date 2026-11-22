@@ -22,6 +22,10 @@ int main(void){
  const char *path="/var/mobile/Library/Caches/com.apple.IconsCache/_temp";
  assert(i9100_ls_file_match(path) && i9100_ls_file_match("/var/mobile/Library/Caches"));
  assert(!i9100_ls_file_match("/var/mobile/Library/CachesElsewhere") && !i9100_ls_file_match("/Applications/AppStore.app.extra"));
+ assert(i9100_ls_file_match("/Applications/Maps.app/Icon@2x.png"));
+ assert(i9100_ls_file_match("/Library/Wallpaper/iPhone/100@2x~iphone.png"));
+ assert(i9100_ls_file_match("/private/var/mobile/Library/SpringBoard/HomeBackground.cpbitmap"));
+ assert(!i9100_ls_file_match("/Library/WallpaperOld/image.png"));
  i9100_ls_file_publish(69,0x1234,5,0,7,0xffffffff,0x601,0600,0,path,0,0,0,0x123,0x456,1);
  assert(i9100_ls_file_diag[0]==1 && i9100_ls_fds[0].pid==69 && i9100_ls_fds[0].fd==7);
  i9100_ls_file_publish(70,0x1234,4,0,100,7,0,0,100,0,0,0,0,0,0,0);
@@ -40,6 +44,10 @@ int main(void){
  FILE*f=fopen("files.bin","wb");assert(f);fwrite((const void*)i9100_ls_file_diag,1,sizeof(i9100_ls_file_diag),f);fclose(f);
  for(unsigned n=0;n<80;n++)i9100_ls_file_publish(69,0x1234,136,17,0,0,0,0700,0,path,0,0,0,0,0,0);
  assert(i9100_ls_file_diag[0]==85 && i9100_ls_file_diag[1+((85-1)&63)*112]==85);
+ i9100_ls_file_publish(69,0x1234,5,0,7,0,0,0,0,path,0,0,0,0,0,1);
+ assert(i9100_ls_fds[0].pid==69);
+ i9100_ls_file_publish(69,0x1234,5,0,7,0,0,0,0,"/elsewhere",0,0,0,0,0,1);
+ assert(!i9100_ls_fds[0].pid && i9100_ls_file_diag[0]==86);
  puts("PASS production LS path boundaries, fd provenance/close/error and bounded ring; syscall/atomic backends modeled");
 }
 '''
