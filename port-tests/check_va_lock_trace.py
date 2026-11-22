@@ -30,7 +30,6 @@ typedef void *task_info_t;
 #define OSMemoryBarrier() __sync_synchronize()
 static unsigned enabled=1,reads,bad_uuid,owner=123,task_cookie;
 static const uint8_t image_uuid[16]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};
-static uint32_t i9100_audio_property_runtime[4];
 static void *current_task(void){return &task_cookie;}
 static void *current_thread(void){return current_task();}
 static int ml_at_interrupt_context(void){return 0;}
@@ -47,6 +46,10 @@ static int copyin(uint32_t va,void *out,unsigned n){
  switch(va){
  case 0x10000: {uint32_t data[]={12,1,0x20000};assert(n==sizeof(data));memcpy(out,data,n);return 0;}
  case 0x20000: {uint32_t data[]={0x1400000,0x30000,0};assert(n==sizeof(data));memcpy(out,data,n);return 0;}
+ case 0x30000: {
+  const char path[]="/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio";
+  assert(n==sizeof(path));memcpy(out,path,n);return 0;
+ }
  case 0x1400000: {uint32_t data[]={0xfeedface,12,0,8,1,24,0};assert(n==sizeof(data));memcpy(out,data,n);return 0;}
  case 0x140001c: {uint32_t data[]={27,24};assert(n==sizeof(data));memcpy(out,data,n);return 0;}
  case 0x1400024: assert(n==16);memcpy(out,image_uuid,n);if(bad_uuid)((uint8_t*)out)[0]^=1;return 0;
@@ -56,10 +59,6 @@ static int copyin(uint32_t va,void *out,unsigned n){
  default: return 14;
  }
 }
-static int copyinstr(uint32_t va,void *out,unsigned n,size_t *copied){
- const char path[]="/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio";
- assert(va==0x30000&&n==sizeof(path));memcpy(out,path,n);*copied=n;return 0;
-}
 #include "i9100_va_lock_trace.h"
 int main(int argc,char **argv){
  assert(argc==2);
@@ -67,7 +66,6 @@ int main(int argc,char **argv){
  proc_t p=&storage;p->task=current_task();
  const uint8_t uuid[]={0xaf,0x72,0x56,0x4b,0xf8,0x71,0x3f,0xb8,0xb1,0x6e,0xe6,0x4c,0x5e,0xe8,0x55,0x68};
  memcpy(p->p_uuid,uuid,16);
- i9100_audio_property_runtime[1]=33;i9100_audio_property_runtime[2]=(uint32_t)(uintptr_t)p->task;
  arm_saved_state_t state={.sp=0x70000,.cpsr=16};state.r[7]=0x70020;
  enabled=0;i9100_va_note(p,301,&state);assert(!reads);
  enabled=1;bad_uuid=1;i9100_va_note(p,301,&state);assert(!i9100_va_lock_trace[0]);

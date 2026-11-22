@@ -7,6 +7,7 @@
 #define I9100_VA_VTABLE 0x22b498U
 #define I9100_VA_CAPACITY 32U
 #define I9100_VA_STRIDE 24U
+#define I9100_VA_SEARCH_LIMIT 2048U
 volatile uint32_t i9100_va_lock_trace[12+I9100_VA_CAPACITY*I9100_VA_STRIDE];
 static volatile UInt32 i9100_va_lock_guard;
 static uint32_t i9100_va_search_pid, i9100_va_search_calls;
@@ -19,20 +20,23 @@ static uint32_t i9100_va_locate(void)
     task_dyld_info_data_t info={0};
     mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
     uint32_t dyld[3];
+    i9100_va_lock_trace[9]=1;
     if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||
        count!=TASK_DYLD_INFO_COUNT || info.all_image_info_format!=TASK_DYLD_ALL_IMAGE_INFO_32 ||
        info.all_image_info_size<sizeof(dyld) || info.all_image_info_addr<4096 ||
        info.all_image_info_addr>0x3ffffff4U || copyin(info.all_image_info_addr,dyld,sizeof(dyld)) ||
        dyld[0]!=12 || !dyld[1] || dyld[1]>256 || dyld[2]<4096 ||
        dyld[2]>0x40000000U-dyld[1]*12U)return 0;
+    i9100_va_lock_trace[9]=2;
+    i9100_va_lock_trace[10]=dyld[1];
     for(unsigned index=0;index<dyld[1];index++){
         uint32_t image[3];
         if(copyin(dyld[2]+index*12U,image,sizeof(image)))return 0;
         if(image[0]<4096 || image[0]>0x2fffffffU-I9100_VA_OBJECT || (image[0]&4095U) ||
            image[1]<4096 || image[1]>0x40000000U-sizeof(path))continue;
-        char actual[sizeof(path)];size_t copied=0;
-        if(copyinstr(image[1],actual,sizeof(actual),&copied) ||
-           copied!=sizeof(path) || memcmp(actual,path,sizeof(path)))continue;
+        char actual[sizeof(path)];
+        if(copyin(image[1],actual,sizeof(actual)) || memcmp(actual,path,sizeof(path)))continue;
+        i9100_va_lock_trace[9]=3;
         uint32_t header[7];
         if(copyin(image[0],header,sizeof(header)) || header[0]!=0xfeedfaceU || header[1]!=12 ||
            header[4]>64 || header[5]<24 || header[5]>4096-28)return 0;
@@ -42,8 +46,10 @@ static uint32_t i9100_va_locate(void)
             if(copyin(at,cmd,sizeof(cmd)) || cmd[1]<8 || cmd[1]>end-at)return 0;
             if(cmd[0]==27 && cmd[1]==24){
                 uint8_t actual_uuid[16];
-                if(!copyin(at+8,actual_uuid,sizeof(actual_uuid)) && !memcmp(actual_uuid,uuid,sizeof(uuid)))
+                if(!copyin(at+8,actual_uuid,sizeof(actual_uuid)) && !memcmp(actual_uuid,uuid,sizeof(uuid))){
+                    i9100_va_lock_trace[9]=4;
                     return image[0];
+                }
                 return 0;
             }
             at+=cmd[1];
@@ -63,7 +69,6 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
     if(trace[0]>=I9100_VA_CAPACITY || trace[7]>=512 || !pid || pid>=256 ||
        !task || (state->cpsr&31U)!=16U || strcmp(process->p_comm,"mediaserverd") ||
        (trace[4] && (trace[4]!=pid || trace[5]!=task || trace[6]!=(uint32_t)process->p_idversion)) ||
-       i9100_audio_property_runtime[1]!=pid || i9100_audio_property_runtime[2]!=task ||
        memcmp(process->p_uuid,media_uuid,sizeof(media_uuid)) ||
        ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0 ||
        !PE_parse_boot_argn("i9100xpcdiag",&enabled,sizeof(enabled)) || enabled!=1 ||
@@ -72,9 +77,9 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
     if(!image){
         if(i9100_va_search_pid!=pid){i9100_va_search_pid=pid;i9100_va_search_calls=0;}
         unsigned attempt=i9100_va_search_calls;
-        if(attempt>=512)goto done;
+        if(attempt>=I9100_VA_SEARCH_LIMIT)goto done;
         i9100_va_search_calls=attempt+1;
-        if(attempt%16U)goto done;
+        if(attempt%64U)goto done;
         image=i9100_va_locate();
         if(!image)goto done;
     }
