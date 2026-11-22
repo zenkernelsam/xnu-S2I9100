@@ -129,6 +129,7 @@ extern const char *syscallnames[];
 #include "../../../pexpert/arm/i9100_mdns_observation.h"
 #include "../../../pexpert/arm/i9100_ls_files.h"
 #include "i9100_audio_property_lock.h"
+#include "i9100_icon_assets.h"
 #include "i9100_audio_target_select.h"
 #include "i9100_audio_wait_diag.h"
 #include "i9100_va_lock_trace.h"
@@ -915,7 +916,10 @@ void unix_syscall(arm_saved_state_t * state)
     if (error)
         state->cpsr |= (1 << 29);  /* C-bit IIRC, turn this into a Define */
 #if BOARD_CONFIG_EXYNOS4210_I9100
-    if(!error)i9100_audio_property_lock_prepare(p,code,state);
+    if(!error){
+        i9100_icon_assets_prepare(p,code,state);
+        i9100_audio_property_lock_prepare(p,code,state);
+    }
 #endif
 
     if (error == ERESTART) {
