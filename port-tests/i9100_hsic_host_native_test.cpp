@@ -39,7 +39,8 @@ static i9100_peripheral_native *setup_parent(void)
 	res.clock_release=hsic_clock_rel;res.irq_in_use=hsic_irq_use;
 	res.cookie=&prov;
 	res.phy_acquire=hsic_phy_acq;res.phy_check=hsic_phy_chk;
-	res.phy_release=hsic_phy_rel;res.phy_cookie=&prov;
+	res.phy_release=hsic_phy_rel;res.phy_refs=hsic_phy_refs;
+	res.phy_cookie=&prov;
 	cold_regs();
 	return c;
 }

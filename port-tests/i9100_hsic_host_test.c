@@ -840,6 +840,66 @@ static void insn_foreign(void)
 	assert(!h.configured&&!m.clock_held&&!m.phy_held&&h.closed);
 }
 
+/* 38. Common-CLKSEL admission, conflicting select under a live peer
+ * (R026-F2): a peer device holds the usbotg domain while the register
+ * runs a non-24M select - enable refuses STATE at admission, inside the
+ * held lease, with ZERO shared/host writes and the peer's select
+ * untouched. */
+static void clksel_peer_conflict(void)
+{
+	setup();assert(init_ok()==0);
+	m.phy_gate=1; /* a peer holds the usbotg access domain */
+	assert(enable_ok()==I9100_HSIC_STATE);
+	assert(m.writes==0&&!h.configured);
+	assert((REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)&I9100_HSIC_CLKSEL_MASK)==0);
+	assert(!m.phy_held&&!m.clock_held&&!m.active_lease.active);
+	assert(close_ok()==0);
+}
+
+/* 39. Equal common select coexists (R026-F2): the same 24M select the
+ * peer runs is ours to rewrite - enable proceeds and reprograms only
+ * our own fields; the peer's usbotg hold is never consumed. */
+static void clksel_peer_equal(void)
+{
+	setup();assert(init_ok()==0);
+	m.phy_gate=1; /* peer holds the domain */
+	REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)|=I9100_HSIC_CLKSEL_24M;
+	assert(enable_ok()==0);
+	assert((REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)&I9100_HSIC_CLKSEL_MASK)
+		==I9100_HSIC_CLKSEL_24M);
+	assert(m.phy_held==1&&m.phy_gate==2); /* ours + peer, untouched */
+	assert(close_ok()==0);
+	assert(m.phy_gate==1); /* peer still holds after our teardown */
+}
+
+/* 40. Restore preserves a peer's live select (R026-F2): we enable with
+ * no peer (24M written), then a peer takes the domain and moves CLKSEL
+ * to another source.  Close restores only our own P1_COMMON_N bit - the
+ * peer's select is never flipped back to the saved value. */
+static void clksel_restore_preserves_peer(void)
+{
+	setup();assert(init_ok()==0&&enable_ok()==0);
+	assert((REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)&I9100_HSIC_CLKSEL_MASK)
+		==I9100_HSIC_CLKSEL_24M);
+	m.phy_gate++; /* peer joins the domain after our enable */
+	REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)=
+		(REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)&~I9100_HSIC_CLKSEL_MASK)|0x2U;
+	assert(close_ok()==0);
+	assert((REG(I9100_HSIC_PHY,I9100_HSIC_PHYCLK)&I9100_HSIC_CLKSEL_MASK)==0x2U);
+	assert(!m.phy_held&&m.phy_gate==1); /* peer hold untouched */
+}
+
+/* 41. Unprovable peer fact refuses admission (R026-F5): an error from
+ * the refs provider is an honest refusal, never treated as "no peer". */
+static void clksel_refs_unprovable(void)
+{
+	setup();assert(init_ok()==0);
+	m.phy_refs_rc=I9100_HSIC_IO;
+	assert(enable_ok()==I9100_HSIC_IO);
+	assert(m.writes==0&&!h.configured&&!m.phy_held&&!m.clock_held);
+	assert(close_ok()==0);
+}
+
 int main(void)
 {
 	default_off();
@@ -879,6 +939,10 @@ int main(void)
 	claim_race_admit();
 	pmu_neighbor_bits();
 	insn_foreign();
+	clksel_peer_conflict();
+	clksel_peer_equal();
+	clksel_restore_preserves_peer();
+	clksel_refs_unprovable();
 	puts("i9100_hsic_host_test: all scenarios PASS");
 	return 0;
 }

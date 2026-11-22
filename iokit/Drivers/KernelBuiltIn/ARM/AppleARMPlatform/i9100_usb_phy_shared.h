@@ -50,22 +50,44 @@ struct i9100_usb_phy_ops {
 };
 struct i9100_usb_phy_clock_ops {
 	int (*acquire)(void *actor,unsigned which);
+	/* check(): 0 = held AND gate proven on; STATE = held but the gate
+	 * reads deasserted; IO = the gate cell is unreadable.  An
+	 * unregistered/not-held actor answers OWNER. */
 	int (*check)(void *actor,unsigned which);
 	int (*release)(void *actor,unsigned which);
+	/* refs(): the provider's exact live refcount for `which` held by
+	 * actors OTHER than the caller - the real "peer owns this domain"
+	 * fact a participant needs before touching a COMMON field (e.g.
+	 * the shared CLKSEL).  The caller's own holds are excluded, so a
+	 * participant that legitimately holds the domain itself (the
+	 * usbotg PHY-access clock is shared) still sees only the peer
+	 * count; ARGUMENT on a bad clock id, OWNER on an unregistered
+	 * actor, BUSY while the provider gate cannot be taken.  The answer
+	 * is a non-negative refcount, never a fabricated boolean. */
+	int (*refs)(void *actor,unsigned which);
 };
 extern const struct i9100_usb_phy_ops i9100_usb_phy_shared_txn;
 extern const struct i9100_usb_phy_clock_ops i9100_usb_phy_shared_clk;
 
 /* Provider io: injected machine-level primitives.  lock() is a TRY lock
- * (0 = taken, nonzero = busy/none); gate_read/gate_set hit the real CMU
- * FSYS gate cell in production or the model in tests.  Gate ops use
- * exact-bit semantics (bit index in `which` maps to the vendor bit). */
+ * (0 = taken, nonzero = busy/none) that must work with interrupts masked
+ * (CDC/MCT callers); gate_read/gate_set hit the real CMU FSYS gate cell
+ * in production or the model in tests.  Gate ops use exact-bit semantics
+ * (bit index in `which` maps to the vendor bit): gate_read returns 0 or
+ * 1 for a proven state and >=2 (e.g. an all-ones word) for an UNREADABLE
+ * cell - an unprovable bit is a fault, never a silent "on".  irq_status
+ * is an optional read-only GIC/registry admission for the EHCI line:
+ * 0 = quiet, >0 = busy/foreign, <0 = unreadable (callers see the exact
+ * code propagated); NULL means the platform never bound admission
+ * evidence and the query answers NOT_READY instead of pretending
+ * silence. */
 struct i9100_usb_phy_root_io {
 	void *cookie;
 	int (*lock)(void *cookie); void (*unlock)(void *cookie);
 	uint64_t (*now_ns)(void *cookie);
 	uint32_t (*gate_read)(void *cookie,unsigned which);
 	void (*gate_set)(void *cookie,unsigned which,unsigned on);
+	int (*irq_status)(void *cookie);
 };
 
 struct i9100_usb_phy_actor {
@@ -81,7 +103,8 @@ struct i9100_usb_phy_root {
 	struct i9100_usb_phy_lease *txn;
 	uintptr_t txn_owner;
 	unsigned actors,deferred;
-	uintptr_t actor_ids[4]; /* registered self identities (dup refuse) */
+	uintptr_t actor_ids[4];  /* registered self identities (dup refuse) */
+	uintptr_t actor_slots[4];/* the actual registered actor objects */
 	/* Per-gate: refcount, armed-by-us flag and the firmware value
 	 * sampled at first registration (restored on the last release). */
 	unsigned gate_ref[I9100_UPHY_CLK_COUNT];

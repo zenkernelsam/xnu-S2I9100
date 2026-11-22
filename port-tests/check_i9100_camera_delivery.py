@@ -206,7 +206,7 @@ def main():
     if kernel.get('hfs_boot_copy'):
         needed.update(Path(n).name for n in kernel['hfs_boot_copy']['copied_sources'])
     if kernel.get('emmc_boot_pe_copy'):needed.add('AppleARMPE.cpp')
-    for _ in range(32):
+    for _ in range(64):
         if cursor in seen:
             raise RuntimeError("Cyclic complete reference")
         seen.add(cursor)

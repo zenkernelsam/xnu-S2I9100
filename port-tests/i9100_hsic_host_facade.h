@@ -38,6 +38,10 @@ struct i9100_hsic_model {
 	 * off while we still hold our lease, so phy_check must fail. */
 	unsigned phy_held,phy_calls,fail_phy,fail_phy_rel,phy_check_rc;
 	unsigned phy_gate,phy_stolen;
+	/* phy_refs_rc: injected answer for the peer-domain query (the
+	 * usbotg refcount held by actors OTHER than us).  A peer hold is
+	 * modelled by bumping phy_gate without phy_held. */
+	int phy_refs_rc;
 	unsigned irq_held;int irq_rc;
 	/* gated-domain accounting: the PHY regfile only answers while the
 	 * usbotg access clock is on; the EHCI window only while the usbhost
@@ -202,6 +206,14 @@ static int hsic_phy_chk(void *c)
 	if(m->phy_stolen)return I9100_HSIC_OWNER;
 	return m->phy_held?0:I9100_HSIC_STATE;
 }
+/* usbotg refs held by actors OTHER than us: the domain gate counts
+ * every holder (our phy_held lease plus any peer's); subtract ours. */
+static int hsic_phy_refs(void *c)
+{
+	struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;
+	if(m->phy_refs_rc)return m->phy_refs_rc;
+	return (int)m->phy_gate-(m->phy_held?1:0);
+}
 static int hsic_irq_use(void *c)
 {
 	struct i9100_hsic_model *m=(struct i9100_hsic_model *)c;
@@ -219,7 +231,8 @@ static void __attribute__((unused)) hsic_io_make(struct i9100_hsic_host_io *io,s
 	io->clock_acquire=hsic_clock_acq;io->clock_release=hsic_clock_rel;
 	io->clock_check=hsic_clock_chk;
 	io->phy_acquire=hsic_phy_acq;io->phy_release=hsic_phy_rel;
-	io->phy_check=hsic_phy_chk;io->irq_in_use=hsic_irq_use;
+	io->phy_check=hsic_phy_chk;io->phy_refs=hsic_phy_refs;
+	io->irq_in_use=hsic_irq_use;
 }
 /* Cold state: host PHY domains asleep (all NORMAL bits set), PMU host
  * analog power off (the register file is still readable once the usbotg

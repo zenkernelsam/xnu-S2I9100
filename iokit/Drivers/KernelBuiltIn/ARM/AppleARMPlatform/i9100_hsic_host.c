@@ -29,7 +29,8 @@ static int qualified(const struct i9100_hsic_host *h)
 	if(!s||!s->claim||!s->validate||!s->release)return 0;
 	return h->io.clock_acquire&&h->io.clock_check&&
 		h->io.clock_release&&h->io.phy_acquire&&
-		h->io.phy_check&&h->io.phy_release&&h->io.irq_in_use;
+		h->io.phy_check&&h->io.phy_release&&h->io.phy_refs&&
+		h->io.irq_in_use;
 }
 
 /* Per-domain access qualification, checked immediately before EVERY
@@ -224,24 +225,81 @@ static int txn_end(struct i9100_hsic_host *h)
 	return 0;
 }
 
+/* Peer-domain fact for the common CLKSEL: usbotg refs held by actors
+ * OTHER than this host - the provider's real "a peer device is running
+ * on the shared PHY" count (our own PHY-access hold is excluded).  A
+ * negative answer is an honest "unprovable" verdict, never guessed. */
+static int phy_peer_refs(struct i9100_hsic_host *h)
+{
+	return h->io.phy_refs?h->io.phy_refs(h->io.cookie):
+		I9100_HSIC_NOT_READY;
+}
+/* Common-CLKSEL admission for the enable direction - checked under the
+ * held lease BEFORE the first shared store of the transaction.  The
+ * factory profile wants the shared select at 24M (the same value the
+ * device profile uses): a live select already matching is ours to
+ * rewrite; a DIFFERENT live select under a peer-held usbotg domain is a
+ * foreign running frequency - refused with zero related stores.  An
+ * unreadable/all-ones PHYCLK is an IO fault, never a valid select. */
+static int phy_clksel_ready(struct i9100_hsic_host *h)
+{
+	uint32_t cur;int e,r;
+	e=q_rd(h,I9100_HSIC_PHY,I9100_HSIC_PHYCLK,&cur);
+	if(e)return e;
+	if(cur==0xffffffffU)return set_fault(h,I9100_HSIC_IO);
+	if((cur&I9100_HSIC_CLKSEL_MASK)!=I9100_HSIC_CLKSEL_24M){
+		r=phy_peer_refs(h);
+		if(r<0)return r; /* peer fact unprovable: refuse */
+		if(r>0)return I9100_HSIC_STATE; /* peer owns the domain */
+	}
+	return 0;
+}
+/* Effective write mask for the PHYCLK field: CLKSEL is COMMON - only
+ * written while the live select already matches the target (a rewrite
+ * inside our mask) or while no peer owns the device domain.  Enable
+ * (restore=0): a conflicting select under a live peer is a refusal, an
+ * unprovable peer fact an error.  Restore (restore=1): the peer's live
+ * select is preserved and only our own P1_COMMON_N bit is restored -
+ * close must never flip a running peer's frequency back to the saved
+ * historical value; the same narrowing applies when the peer fact
+ * cannot be proven. */
+static int phyclk_mask(struct i9100_hsic_host *h,uint32_t target,
+	uint32_t cur,int restore,uint32_t *mask)
+{
+	uint32_t m=hsic_fields[F_PHYCLK].mask;
+	int r;
+	if((cur&I9100_HSIC_CLKSEL_MASK)==(target&I9100_HSIC_CLKSEL_MASK))
+		{*mask=m;return 0;}
+	r=phy_peer_refs(h);
+	if(r<0){if(!restore)return r;m&=~I9100_HSIC_CLKSEL_MASK;}
+	else if(r>0){
+		if(!restore)return I9100_HSIC_STATE;
+		m&=~I9100_HSIC_CLKSEL_MASK;
+	}
+	*mask=m;return 0;
+}
 /* Shared-domain write, only while the provider lease validates.  The
  * field ledger records the ATTEMPT: saved is captured lazily from the
  * pre-write read (a PHY-domain read before PMU host power is gated and
  * would return garbage, never real state), wrt gets the attempted word,
  * modified/tracked are marked BEFORE the store.  A store may partially
  * land even when its readback fails: on mismatch the field becomes
- * suspect and stays owed - never silently "never written". */
-static int sh_write(struct i9100_hsic_host *h,unsigned f,uint32_t target)
+ * suspect and stays owed - never silently "never written".  `restore`
+ * narrows the common-CLKSEL bits of a PHYCLK store when a peer owns
+ * them (see phyclk_mask); every other field uses its full ownmask. */
+static int sh_write(struct i9100_hsic_host *h,unsigned f,uint32_t target,
+	int restore)
 {
 	const struct hsic_field *fl=&hsic_fields[f];
-	uint32_t cur,want;
+	uint32_t cur,want,mask=fl->mask;
 	int e;
 	if(!fl->shared||!h->lease.active)
 		return set_fault(h,I9100_HSIC_STATE);
 	e=check_ns(h);if(e)return e;
 	e=lease_valid(h);if(e)return e;
 	e=q_rd(h,fl->window,fl->offset,&cur);if(e)return e;
-	want=(cur&~fl->mask)|(target&fl->mask);
+	if(f==F_PHYCLK){e=phyclk_mask(h,target,cur,restore,&mask);if(e)return e;}
+	want=(cur&~mask)|(target&mask);
 	if(!(h->seen&(1U<<f))){*saved_p(h,f)=cur;h->seen|=1U<<f;}
 	*wrt_p(h,f)=want;
 	*prior_p(h,f)=cur;
@@ -249,7 +307,7 @@ static int sh_write(struct i9100_hsic_host *h,unsigned f,uint32_t target)
 	if(fl->restore)h->modified|=1U<<f;
 	e=q_wr(h,fl->window,fl->offset,want);if(e)return e;
 	e=q_rd(h,fl->window,fl->offset,&cur);if(e)return e;
-	if((cur&fl->mask)!=(target&fl->mask)){
+	if((cur&mask)!=(target&mask)){
 		h->suspect|=1U<<f;
 		return set_fault(h,I9100_HSIC_IO);
 	}
@@ -345,15 +403,15 @@ static int phy_off(struct i9100_hsic_host *h)
 static int phy1_init_seq(struct i9100_hsic_host *h)
 {
 	int e;
-	e=sh_write(h,F_ETC,I9100_HSIC_OVERCUR_MASK);if(e)return e;
-	e=sh_write(h,F_PMU,1U);if(e)return e;
-	e=sh_write(h,F_PHYCLK,I9100_HSIC_CLKSEL_24M);if(e)return e;
-	e=sh_write(h,F_PHYPWR,0);if(e)return e;
-	e=sh_write(h,F_PHY1CON,I9100_HSIC_FPENABLEN);if(e)return e;
-	e=sh_write(h,F_RSTCON,I9100_HSIC_LINK_SWRST|I9100_HSIC_PHY1_SWRST);
+	e=sh_write(h,F_ETC,I9100_HSIC_OVERCUR_MASK,0);if(e)return e;
+	e=sh_write(h,F_PMU,1U,0);if(e)return e;
+	e=sh_write(h,F_PHYCLK,I9100_HSIC_CLKSEL_24M,0);if(e)return e;
+	e=sh_write(h,F_PHYPWR,0,0);if(e)return e;
+	e=sh_write(h,F_PHY1CON,I9100_HSIC_FPENABLEN,0);if(e)return e;
+	e=sh_write(h,F_RSTCON,I9100_HSIC_LINK_SWRST|I9100_HSIC_PHY1_SWRST,0);
 	if(e)return e;
 	e=hs_delay(h,10);if(e)return e;
-	e=sh_write(h,F_RSTCON,0);if(e)return e;
+	e=sh_write(h,F_RSTCON,0,0);if(e)return e;
 	return hs_delay(h,80);
 }
 
@@ -416,7 +474,11 @@ static int admit(struct i9100_hsic_host *h)
 	e=h->io.irq_in_use?h->io.irq_in_use(h->io.cookie):0;
 	if(e<0)return e;
 	if(e)return I9100_HSIC_STATE;
-	return 0;
+	/* Common-CLKSEL admission LAST, still inside the held lease and
+	 * before a single shared store: a live conflicting select owned
+	 * by a peer device refuses the whole enable; an equal select
+	 * coexists. */
+	return phy_clksel_ready(h);
 }
 
 /* Vendor phy_delay: <=200x1us for the powered capability word, then
@@ -459,15 +521,27 @@ static int foreign_drift(struct i9100_hsic_host *h,int *drifted)
 	*drifted=0;
 	for(f=0;f<F_COUNT;f++){
 		const struct hsic_field *fl=&hsic_fields[f];
-		uint32_t cur;
+		uint32_t cur,em=fl->mask;
 		int e;
 		if(!(h->modified&(1U<<f)))continue;
 		e=q_rd(h,fl->window,fl->offset,&cur);if(e)return e;
-		if((cur&fl->mask)==(*wrt_p(h,f)&fl->mask))continue;
+		/* A peer's CLKSEL is not our field: while a peer owns the
+		 * usbotg domain, drift on the common select bits is theirs,
+		 * not foreign interference with our write.  An unprovable
+		 * peer fact retains everything (error) rather than possibly
+		 * masking a real foreign change. */
+		if(f==F_PHYCLK&&
+			(cur&I9100_HSIC_CLKSEL_MASK)!=
+				(*wrt_p(h,f)&I9100_HSIC_CLKSEL_MASK)){
+			int r=phy_peer_refs(h);
+			if(r<0)return r;
+			if(r>0)em&=~I9100_HSIC_CLKSEL_MASK;
+		}
+		if((cur&em)==(*wrt_p(h,f)&em))continue;
 		/* a suspect field may legitimately still read its pre-store
 		 * value: the attempt failed, but nothing foreign landed. */
 		if((h->suspect&(1U<<f))&&
-			(cur&fl->mask)==(*prior_p(h,f)&fl->mask))continue;
+			(cur&em)==(*prior_p(h,f)&em))continue;
 		*drifted=1;
 		return 0;
 	}
@@ -493,7 +567,7 @@ static int restore_seq(struct i9100_hsic_host *h)
 	for(i=0;i<sizeof(restore_order);i++){
 		unsigned f=restore_order[i];
 		const struct hsic_field *fl=&hsic_fields[f];
-		uint32_t cur;
+		uint32_t cur,em;
 		if(!(h->modified&(1U<<f)))continue;
 		/* Vendor phy1_exit order: host analog power (PMU 0x708) is only
 		 * dropped after every powered PHY field has been restored.  Keep
@@ -502,15 +576,24 @@ static int restore_seq(struct i9100_hsic_host *h)
 		if(f==F_PMU&&first)continue;
 		e=q_rd(h,fl->window,fl->offset,&cur);
 		if(e){if(!first)first=e;continue;}
-		if((cur&fl->mask)==(*saved_p(h,f)&fl->mask)){
+		/* For the common PHYCLK the restore acts only on the bits we
+		 * own right now: a peer's live CLKSEL is never part of the
+		 * "still owed" comparison - we restore our own P1_COMMON_N
+		 * and leave the peer's frequency exactly as it runs. */
+		em=fl->mask;
+		if(f==F_PHYCLK){
+			e=phyclk_mask(h,*saved_p(h,f),cur,1,&em);
+			if(e){if(!first)first=e;continue;}
+		}
+		if((cur&em)==(*saved_p(h,f)&em)){
 			h->modified&=~(1U<<f);h->suspect&=~(1U<<f);continue;
 		}
-		if((h->suspect&(1U<<f))&&(cur&fl->mask)!=(*wrt_p(h,f)&fl->mask)&&
-			(cur&fl->mask)!=(*prior_p(h,f)&fl->mask)){
+		if((h->suspect&(1U<<f))&&(cur&em)!=(*wrt_p(h,f)&em)&&
+			(cur&em)!=(*prior_p(h,f)&em)){
 			if(!first)first=I9100_HSIC_OWNER;
 			continue;
 		}
-		e=sh_write(h,f,*saved_p(h,f));
+		e=sh_write(h,f,*saved_p(h,f),1);
 		if(!e)h->modified&=~(1U<<f);
 		else if(!first)first=e;
 	}

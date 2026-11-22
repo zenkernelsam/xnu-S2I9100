@@ -33,6 +33,9 @@ struct i9100_hsic_host_res {
 	void *cookie;
 	int (*phy_acquire)(void *); int (*phy_check)(void *);
 	int (*phy_release)(void *);
+	/* phy_refs: usbotg-domain refs held by OTHER actors - the real
+	 * "peer device running" fact the common CLKSEL admission needs. */
+	int (*phy_refs)(void *);
 	void *phy_cookie;
 };
 int i9100_hsic_host_native_open(int enabled,i9100_peripheral_native *parent,

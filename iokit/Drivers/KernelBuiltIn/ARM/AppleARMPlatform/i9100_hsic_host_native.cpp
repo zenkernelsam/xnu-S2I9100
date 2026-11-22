@@ -36,6 +36,8 @@ static int res_irq_use(void *p){i9100_hsic_host_native *n=(i9100_hsic_host_nativ
 static int res_phy_acq(void *p){i9100_hsic_host_native *n=(i9100_hsic_host_native *)p;return n->res.phy_acquire(n->res.phy_cookie);}
 static int res_phy_chk(void *p){i9100_hsic_host_native *n=(i9100_hsic_host_native *)p;return n->res.phy_check(n->res.phy_cookie);}
 static int res_phy_rel(void *p){i9100_hsic_host_native *n=(i9100_hsic_host_native *)p;return n->res.phy_release(n->res.phy_cookie);}
+/* Peer-domain fact: usbotg refs held by actors OTHER than this host. */
+static int res_phy_refs(void *p){i9100_hsic_host_native *n=(i9100_hsic_host_native *)p;return n->res.phy_refs?n->res.phy_refs(n->res.phy_cookie):I9100_HSIC_NOT_READY;}
 static uint64_t hsic_now(void *)
 {uint64_t n=0;absolutetime_to_nanoseconds(mach_absolute_time(),&n);return n;}
 static void hsic_delay(void *,unsigned us){IODelay(us);}
@@ -129,6 +131,7 @@ int i9100_hsic_host_native_open(int enabled,i9100_peripheral_native *parent,
 			if(res->phy_acquire)io.phy_acquire=res_phy_acq;
 			if(res->phy_check)io.phy_check=res_phy_chk;
 			if(res->phy_release)io.phy_release=res_phy_rel;
+			if(res->phy_refs)io.phy_refs=res_phy_refs;
 		}
 		/* Missing provider members are not patched over: the core's
 		 * qualification gate reports NOT_READY before any register

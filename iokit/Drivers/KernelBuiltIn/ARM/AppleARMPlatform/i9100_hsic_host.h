@@ -135,6 +135,16 @@ struct i9100_hsic_host_io {
 	int (*clock_check)(void *cookie);
 	int (*phy_acquire)(void *cookie); int (*phy_release)(void *cookie);
 	int (*phy_check)(void *cookie);
+	/* phy_refs(cookie): the usbotg-domain refcount held by actors OTHER
+	 * than the caller - the real "a peer device is running on the shared
+	 * PHY" fact.  Required before touching the COMMON CLKSEL field: a
+	 * conflicting select under a live peer is refused outright (the
+	 * host never reprograms a peer's running frequency), a matching
+	 * select coexists freely, and a close/restore never writes the
+	 * common select bits a peer is using.  A negative return is an
+	 * honest "unprovable" verdict; NULL means the peer fact cannot be
+	 * established and the shared-write path refuses qualification. */
+	int (*phy_refs)(void *cookie);
 	int (*irq_in_use)(void *cookie); /* 0 = no IRQ owner borrowed */
 };
 
