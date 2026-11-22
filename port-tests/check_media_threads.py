@@ -47,6 +47,7 @@ static int OSCompareAndSwap(unsigned old,unsigned val,volatile unsigned*p){if(*p
 #define I9100_AUDIO_OWNER_CAP 8U
 #define I9100_AUDIO_OWNER_STRIDE 96U
 #define I9100_AUDIO_OWNER_FRAMES 16U
+#define I9100_AUDIO_OWNER_STACK_PREFIX 768U
 static int i9100_irq_snapshot_read(const void*in,void*out,unsigned n){assert(masks==0xc0&&n<=256);reads++;if(reads==failread || in==fail_source)return 0;memcpy(out,in,n);return 1;}
 static int copyin(user_addr_t at,void*out,unsigned n){
  assert(!masks);userreads++;
@@ -55,11 +56,13 @@ static int copyin(user_addr_t at,void*out,unsigned n){
  if(at>=0x11ffc&&at<0x13000&&n==4){uint32_t owner=0x40080;memcpy(out,&owner,n);return 0;}
  if(at==0x20000&&n==64){uint32_t w[16]={1,2,0x12000,0x4d555458,0x12068,1,0,1};memcpy(out,w,n);return 0;}
  if(at>=0x12000&&at<0x13000&&n==48){uint32_t w[12]={0x4d555458,0,0x12068,0,0x303,0x100,0,0,578,0};memcpy(out,w,n);return 0;}
+ if(at==0x30808&&n==8){uint32_t w[2]={0x30818,0x30f52055};memcpy(out,w,n);return 0;}
  if(at>=0x30020&&at<0x32000&&n==8){uint32_t pair[2]={long_stack?at+16:0,0x310fdd65};memcpy(out,pair,n);return 0;}
  if(at==0x392cd0fc&&n==16){uint32_t code[4]={0xe1a00000,0xe12fff1e,0x11223344,0x55667788};memcpy(out,code,n);return 0;}
  if(at==0x39594dd0&&n==4){uint32_t q=0x25000;memcpy(out,&q,n);return 0;}
  if(at==0x25000&&n==256){memset(out,0,n);strcpy((char*)out+64,"com.apple.coremedia.fixture");return 0;}
  if(at==0x30710&&n==256){uint32_t w[64]={0};w[23]=1;w[25]=0x12000;w[26]=1;w[28]=7;w[62]=0x30818;w[63]=0x30f52055;memcpy(out,w,n);return 0;}
+ if(at==0x30410&&n==768){memset(out,0xa5,n);return 0;}
  return 14;
 }
 #define BOARD_CONFIG_EXYNOS4210_I9100 1
@@ -130,14 +133,18 @@ int main(int argc,char**argv){
  reset(3);registers[0].r[12]=31;i9100_media_threads_note(33,0);assert(!id[5]&&id[7]==UINT32_MAX);
  reset(3);registers[0].r[0]=4096;i9100_media_threads_note(33,0);assert(id[7]==UINT32_MAX);
  reset(3);registers[0].r[0]=0x12001;i9100_media_threads_note(33,0);assert(id[7]==UINT32_MAX);
- reset(3);uint32_t pair[2]={0x30818,0x30f52055};i9100_audio_owner_stack_note(1,33,578,0,0x30808,pair);
+ reset(3);uint32_t pair[2]={0x30818,0x30f52055};i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);
  assert(i9100_audio_owner_stack[0]==1&&i9100_audio_owner_stack[14]==1&&!i9100_audio_owner_stack[9]&&i9100_audio_owner_stack[16+23]==1&&!masks);
+ assert(i9100_audio_owner_stack[1]==2&&!i9100_audio_owner_stack[15]&&i9100_audio_owner_stack[80]==0xa5a5a5a5);
  f=fopen(argv[8],"wb");assert(f);fwrite((const void*)i9100_audio_owner_stack,1,sizeof(i9100_audio_owner_stack),f);fclose(f);
- seen=userreads;i9100_audio_owner_stack_note(2,33,579,0,0x30808,pair);assert(userreads==seen&&i9100_audio_owner_stack[4]==1);
- reset(3);fail_user=0x30710;i9100_audio_owner_stack_note(1,33,578,0,0x30808,pair);assert(i9100_audio_owner_stack[9]==14&&!i9100_audio_owner_stack[14]);
- reset(3);pair[0]=0x30820;i9100_audio_owner_stack_note(1,33,578,0,0x30808,pair);assert(!i9100_audio_owner_stack[9]&&!i9100_audio_owner_stack[14]);
- reset(3);pair[1]=0x310fdd65;i9100_audio_owner_stack_note(1,33,578,0,0x30808,pair);assert(!userreads&&!i9100_audio_owner_stack[0]);
- reset(3);pair[1]=0x30f52055;i9100_audio_owner_stack_note(1,33,578,0,4096,pair);assert(!userreads&&!i9100_audio_owner_stack[0]);
+ seen=userreads;i9100_audio_owner_stack_note(2,33,579,0,0x30000,0x30808,pair);assert(userreads==seen&&i9100_audio_owner_stack[4]==1);
+ reset(3);fail_user=0x30410;i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);assert(!i9100_audio_owner_stack[9]&&i9100_audio_owner_stack[14]&&i9100_audio_owner_stack[15]==14);
+ reset(3);fail_user=0x30808;i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);assert(i9100_audio_owner_stack[14]&&i9100_audio_owner_stack[15]==14);
+ reset(3);i9100_audio_owner_stack_note(1,33,578,0,0x30500,0x30808,pair);assert(userreads==1&&i9100_audio_owner_stack[14]&&i9100_audio_owner_stack[15]==UINT32_MAX);
+ reset(3);fail_user=0x30710;i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);assert(i9100_audio_owner_stack[9]==14&&!i9100_audio_owner_stack[14]);
+ reset(3);pair[0]=0x30820;i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);assert(!i9100_audio_owner_stack[9]&&!i9100_audio_owner_stack[14]);
+ reset(3);pair[1]=0x310fdd65;i9100_audio_owner_stack_note(1,33,578,0,0x30000,0x30808,pair);assert(!userreads&&!i9100_audio_owner_stack[0]);
+ reset(3);pair[1]=0x30f52055;i9100_audio_owner_stack_note(1,33,578,0,4096,4096,pair);assert(!userreads&&!i9100_audio_owner_stack[0]);
  puts("PASS production first-media with repair ON/OFF, current PID, bounded slide, UP/raw masks, unlock-before-copyin, first retention, handler words, cap/failure; objects and paging modeled");
 }
 '''
