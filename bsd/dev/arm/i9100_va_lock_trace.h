@@ -6,7 +6,8 @@
 #define I9100_VA_OBJECT 0x236b04U
 #define I9100_VA_VTABLE 0x22b498U
 #define I9100_VA_CAPACITY 32U
-#define I9100_VA_STRIDE 24U
+#define I9100_VA_FRAMES 24U
+#define I9100_VA_STRIDE (16U+I9100_VA_FRAMES)
 #define I9100_VA_SEARCH_LIMIT 2048U
 volatile uint32_t i9100_va_lock_trace[12+I9100_VA_CAPACITY*I9100_VA_STRIDE];
 static volatile UInt32 i9100_va_lock_guard;
@@ -93,7 +94,7 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
         if(prior[7]==object[2] && prior[8]==object[11] && prior[9]==object[12] &&
            prior[12]==object[21] && prior[13]==object[22])goto done;
     }
-    trace[1]=1;trace[2]=I9100_VA_CAPACITY;trace[3]=I9100_VA_STRIDE;
+    trace[1]=2;trace[2]=I9100_VA_CAPACITY;trace[3]=I9100_VA_STRIDE;
     trace[4]=pid;trace[5]=task;trace[6]=process->p_idversion;trace[8]=image;
     volatile uint32_t *row=&trace[12+count*I9100_VA_STRIDE];
     row[1]=trace[7];row[2]=code;row[3]=(uint32_t)(uintptr_t)current_thread();
@@ -101,7 +102,7 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
     row[7]=object[2];row[8]=object[11];row[9]=object[12];row[10]=object[7];row[11]=object[8];
     row[12]=object[21];row[13]=object[22];
     uint32_t frame=state->r[7];
-    for(unsigned n=0;n<8;n++){
+    for(unsigned n=0;n<I9100_VA_FRAMES;n++){
         uint32_t pair[2];
         if((frame&3U) || frame<state->sp || frame<4096 || frame>0x3ffffff8U ||
            frame-state->sp>131072U || copyin(frame,pair,sizeof(pair)))break;

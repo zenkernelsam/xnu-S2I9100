@@ -55,8 +55,9 @@ static int copyin(uint32_t va,void *out,unsigned n){
  case 0x1400024: assert(n==16);memcpy(out,image_uuid,n);if(bad_uuid)((uint8_t*)out)[0]^=1;return 0;
  case 0x1636b04: {uint32_t data[23]={0};data[0]=0x162b498;data[2]=owner?0x40000:0;
   data[3]=0x4d555458;data[11]=owner;assert(n==sizeof(data));memcpy(out,data,n);return 0;}
- case 0x70020: {uint32_t pair[]={0,0x858585};assert(n==8);memcpy(out,pair,n);return 0;}
- default: return 14;
+ default:
+  if(va>=0x70020&&va<0x70220&&n==8){uint32_t pair[]={va+16,0x858585};memcpy(out,pair,n);return 0;}
+  return 14;
  }
 }
 #include "i9100_va_lock_trace.h"
@@ -71,9 +72,10 @@ int main(int argc,char **argv){
  enabled=1;bad_uuid=1;i9100_va_note(p,301,&state);assert(!i9100_va_lock_trace[0]);
  i9100_va_search_calls=0;bad_uuid=0;i9100_va_note(p,301,&state);
  assert(i9100_va_lock_trace[0]==1 && i9100_va_lock_trace[8]==0x1400000);
+ assert(i9100_va_lock_trace[1]==2 && i9100_va_lock_trace[3]==40 && i9100_va_lock_trace[12+14]==24);
  assert(i9100_va_lock_trace[12+8]==123 && i9100_va_lock_trace[12+16]==0x858585);
  i9100_va_note(p,301,&state);assert(i9100_va_lock_trace[0]==1);
- owner=0;i9100_va_note(p,301,&state);assert(i9100_va_lock_trace[0]==2 && !i9100_va_lock_trace[12+24+8]);
+ owner=0;i9100_va_note(p,301,&state);assert(i9100_va_lock_trace[0]==2 && !i9100_va_lock_trace[12+I9100_VA_STRIDE+8]);
  p->p_idversion++;unsigned previous=reads;i9100_va_note(p,301,&state);assert(reads==previous);
  p->p_idversion--;for(unsigned n=0;n<60;n++){owner=n+1;i9100_va_note(p,301,&state);}
  assert(i9100_va_lock_trace[0]==32);
