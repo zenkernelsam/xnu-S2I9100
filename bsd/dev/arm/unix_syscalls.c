@@ -131,6 +131,7 @@ extern const char *syscallnames[];
 #include "i9100_audio_property_lock.h"
 #include "i9100_audio_target_select.h"
 #include "i9100_audio_wait_diag.h"
+#include "i9100_va_lock_trace.h"
 #include "i9100_early_process_diag.h"
 static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
     unsigned argument_error,int error,uint32_t result,const arm_saved_state_t *state)
@@ -815,6 +816,7 @@ void unix_syscall(arm_saved_state_t * state)
     }
 #endif
 #if BOARD_CONFIG_EXYNOS4210_I9100
+    if(!arm_argument_error)i9100_va_note(p,code,state);
     i9100_audio_wait_note(p,code,arm_argument_error,state);
     i9100_early_process_note(p,code);
 #endif
