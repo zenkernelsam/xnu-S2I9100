@@ -312,6 +312,49 @@ int i9100_ehci_host_native_status(i9100_ehci_host_native *n,
 	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
 	rc=i9100_ehci_status(e,out);leave(n);return rc;
 }
+int i9100_ehci_host_native_ep_open(i9100_ehci_host_native *n,
+	uint64_t dev_key,unsigned dev_gen,unsigned dev,unsigned ep,
+	unsigned dir,unsigned mps,uintptr_t owner,uint64_t *handle)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_ep_open(e,dev_key,dev_gen,dev,ep,dir,mps,owner,
+		handle);
+	leave(n);return rc;
+}
+int i9100_ehci_host_native_ep_status(i9100_ehci_host_native *n,
+	uint64_t handle,struct i9100_ehci_ep_status *out)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_ep_status(e,handle,out);leave(n);return rc;
+}
+int i9100_ehci_host_native_ep_invalidate(i9100_ehci_host_native *n,
+	uint64_t dev_key)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_ep_invalidate(e,dev_key);leave(n);return rc;
+}
+int i9100_ehci_host_native_ep_close(i9100_ehci_host_native *n,
+	uint64_t handle,uintptr_t owner)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_ep_close(e,handle,owner);leave(n);return rc;
+}
+int i9100_ehci_host_native_bulk_on(i9100_ehci_host_native *n,
+	uint64_t receipt,uint64_t ep_handle,unsigned data_len,
+	unsigned flags,unsigned timeout_us)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_bulk_on(e,receipt,ep_handle,data_len,flags,
+		timeout_us);
+	leave(n);return rc;
+}
+int i9100_ehci_host_native_ep_clear_halt(i9100_ehci_host_native *n,
+	uint64_t receipt,uint64_t ep_handle,unsigned timeout_us)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_ep_clear_halt(e,receipt,ep_handle,timeout_us);
+	leave(n);return rc;
+}
 int i9100_ehci_host_native_close(i9100_ehci_host_native **owner)
 {
 	if(!owner||!*owner)return I9100_EHCI_ARGUMENT;

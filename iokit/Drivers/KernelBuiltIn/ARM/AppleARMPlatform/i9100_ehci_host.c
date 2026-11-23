@@ -114,9 +114,13 @@ static void td_free(struct i9100_ehci_host *e,unsigned s)
 /* QH info1: dev[6:0] ep[11:8] eps HS=2 [13:12] dtc[14] mps[26:16].
  * The c-flag[27] belongs to full/low-speed endpoints routed through a
  * transaction translator only - a high-speed QH must NEVER set it.
- * QH_HEAD bit15 is set only on the async head, never on xfer QHs. */
-static uint32_t qh_info1(unsigned dev,unsigned ep,unsigned mps)
-{return (dev&0x7fU)|((ep&0xfU)<<8)|(2U<<12)|(1U<<14)|
+ * QH_HEAD bit15 is set only on the async head, never on xfer QHs.
+ * dtc=1 (control) = toggle carried by each qTD; dtc=0 (bulk) = the
+ * QH overlay keeps the running toggle across qTDs and the qTD's own
+ * dt bit is ignored. */
+static uint32_t qh_info1(unsigned dev,unsigned ep,unsigned mps,
+	unsigned dtc)
+{return (dev&0x7fU)|((ep&0xfU)<<8)|(2U<<12)|((dtc&1U)<<14)|
 	((mps&0x7ffU)<<16);}
 
 static void qh_clear_overlay(struct i9100_ehci_host *e,unsigned s)
@@ -225,11 +229,27 @@ static void xfer_verdict(struct i9100_ehci_host *e,unsigned slot,
 	if(!x->pend_state){unsigned left=x->data_len;
 		x->pend_state=final_state;
 		x->pend_error=err;x->residual=residual;
-		if(x->data_is_in&&x->data_len&&x->ntd>=2U)
+		if(x->data_is_in&&x->data_len&&x->ntd>x->data_td)
 			left=I9100_EHCI_TOK_LEN_GET(
-				rd32(td_cp(e,x->td_slot[1]),2));
+				rd32(td_cp(e,x->td_slot[x->data_td]),2));
 		x->received=x->data_is_in&&left<x->data_len?
-			x->data_len-left:0;}
+			x->data_len-left:0;
+		/* A stalled bulk transfer halts its endpoint pipe: the
+		 * endpoint keeps the last proven overlay toggle and
+		 * refuses new data until a real CLEAR_FEATURE lands. */
+		if(x->bulk&&final_state==I9100_EHCI_X_STALL&&
+			x->ep_idx<I9100_EHCI_MAX_EP&&
+			e->ep[x->ep_idx].registered)
+			e->ep[x->ep_idx].halted=1;
+		/* A DONE clear-halt request resets its endpoint: real
+		 * CLEAR_FEATURE status landed -> DATA0 + unhalted. */
+		if(final_state==I9100_EHCI_X_DONE&&
+			x->ch_ep<I9100_EHCI_MAX_EP){
+			struct i9100_ehci_ep *p=&e->ep[x->ch_ep];
+			if(p->registered&&p->generation==x->ch_gen){
+				p->halted=0;p->dt=0;p->dt_known=1;}
+		}
+	}
 }
 /* Retire an xfer: unlink its QH, prove IAA, reclaim descriptor slots,
  * hand the data buffer back to the CPU, publish the latched verdict.
@@ -255,14 +275,61 @@ static int xfer_retire(struct i9100_ehci_host *e,unsigned slot)
 			if(rc){latch(e,rc);return rc;}}
 		x->need_iaa=0;
 	}
-	{unsigned i;for(i=0;i<x->ntd;i++)td_free(e,x->td_slot[i]);}
-	x->ntd=0;
 	if(e->data[slot]->state==I9100_DMA_DEVICE)
 		rc=i9100_dma_complete(e->data[slot]);
 	else if(e->data[slot]->state==I9100_DMA_QUARANTINED)
 		rc=i9100_dma_abort(e->data[slot]);
 	else rc=0;
 	if(rc){latch(e,I9100_EHCI_IO);return rc;}
+	/* Final bulk truth: only after the unlink+IAA proof (the HC
+	 * can never touch the descriptors again) and a fresh CPU view
+	 * of the pool are the DATA qTD's live length and the overlay
+	 * toggle authoritative.  A packet ACKed between the last poll
+	 * read and the IAA still counts - the verdict was latched at
+	 * detect time, the BYTE COUNT is finalised here.  A failed
+	 * refresh keeps the whole debt linked for a same-owner retry
+	 * and leaves the endpoint toggle UNKNOWN rather than guessed. */
+	if(x->bulk){
+		unsigned rem=x->data_len;
+		rc=i9100_dma_refresh(e->desc);
+		if(rc){
+			if(x->ep_idx<I9100_EHCI_MAX_EP&&
+				e->ep[x->ep_idx].registered)
+				e->ep[x->ep_idx].dt_known=0;
+			latch(e,I9100_EHCI_IO);return rc;}
+		/* Authoritative progress for the DATA qTD (U1/Linux
+		 * ehci-q.c:452-456): while the QH is provably idle and
+		 * hw_current still names THIS data qTD, the overlay is the
+		 * newer copy of the SAME qTD - and it may already be
+		 * halted/completed (INACTIVE).  The overlay is selected
+		 * when the qTD's own memory token is still ACTIVE (the
+		 * qTD is unretired) and hw_current matches precisely; the
+		 * overlay's own ACTIVE bit is NOT required - a halted
+		 * overlay is still the newest truth.  A retired qTD's
+		 * written-back memory token is final; a never-fetched
+		 * qTD's cleared overlay (0) is never read as "delivered";
+		 * a STATUS/ZLP/other qTD's overlay never counts as this
+		 * qTD's progress. */
+		if(x->ntd>x->data_td){
+			uint32_t hwcur=rd32(qh_cp(e,x->qhs),3)&~0x1fU;
+			uint32_t ov=rd32(qh_cp(e,x->qhs),6);
+			uint32_t dtok=rd32(td_cp(e,x->td_slot[x->data_td]),2);
+			if(hwcur==(td_pa(e,x->td_slot[x->data_td])&~0x1fU)&&
+				(dtok&I9100_EHCI_TOK_ACTIVE)&&ov)dtok=ov;
+			rem=I9100_EHCI_TOK_LEN_GET(dtok);}
+		x->residual=rem;
+		if(x->data_is_in)
+			x->received=rem<x->data_len?x->data_len-rem:0;
+		if(x->ep_idx<I9100_EHCI_MAX_EP&&
+			e->ep[x->ep_idx].registered){
+			e->ep[x->ep_idx].dt=
+				(rd32(qh_cp(e,x->qhs),6)&I9100_EHCI_TOK_DT)?1U:0U;
+			e->ep[x->ep_idx].dt_known=1;}
+	}
+	/* Descriptor debt is released only after every read that
+	 * needed it - the data qTD above is the last consumer. */
+	{unsigned i;for(i=0;i<x->ntd;i++)td_free(e,x->td_slot[i]);}
+	x->ntd=0;
 	x->state=x->pend_state;
 	x->first_error=x->pend_error;
 	return 0;
@@ -510,36 +577,31 @@ uint8_t *i9100_ehci_payload(struct i9100_ehci_host *e,uint64_t token,
 	return cpu?cpu+I9100_EHCI_STAGE_OFF:0;
 }
 
-static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
-	unsigned dev,unsigned ep,unsigned mps,const uint8_t setup8[8],
-	unsigned data_is_in,unsigned data_len,unsigned timeout_us)
+/* Locked control submit: the caller already holds the core lock and
+ * has done the stateless argument checks.  Identity (receipt or the
+ * anonymous-FREE rule), staged authority, descriptor build and the
+ * ch_ep/ch_gen clear-halt binding all happen in THIS lock hold - a
+ * submit can never observe a slot/endpoint state that changed
+ * between a check and the publish. */
+static int control_locked(struct i9100_ehci_host *e,
+	const uint64_t *token,unsigned dev,unsigned ep,unsigned mps,
+	const uint8_t setup8[8],unsigned data_is_in,unsigned data_len,
+	unsigned timeout_us,unsigned ch_ep,unsigned ch_gen)
 {
 	struct i9100_ehci_xsw *x;
 	uint8_t *qh;
 	uint32_t dp,tok,spid;
 	unsigned was_staged;
-	unsigned slot,i,qhs,ntd,need,wlen;
+	unsigned slot,i,qhs,ntd,need;
 	int tds[4]={0,0,0,0},rc,ntake=0;
-	if(!valid(e)||!setup8||dev>127||ep>15||mps!=64||
-		data_is_in>1||data_len>I9100_EHCI_STAGE_MAX||!timeout_us)
-		return I9100_EHCI_ARGUMENT;
 	if(!ready(e))return I9100_EHCI_DISABLED;
-	/* The packet defines the transfer: wLength must equal the data
-	 * stage length and bmRequestType bit7 its direction - a
-	 * contradictory request is rejected before touching a slot. */
-	wlen=(unsigned)setup8[6]|((unsigned)setup8[7]<<8);
-	if(wlen!=data_len||(data_len&&((setup8[0]>>7)&1U)!=data_is_in))
-		return I9100_EHCI_ARGUMENT;
-	if(!e->enabled||e->closed)return I9100_EHCI_DISABLED;
-	rc=enter(e);if(rc)return rc;
-	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
-	if(e->error){leave(e);return e->error;}
-	if(!e->running){leave(e);return I9100_EHCI_STATE;}
+	if(e->error)return e->error;
+	if(!e->running)return I9100_EHCI_STATE;
 	/* Publishing RAM descriptors is also a host access: prove the
 	 * borrowed clock/engine is live BEFORE any slot is taken or
 	 * the data page changes ownership. */
 	{uint32_t v;rc=e_rd(e,EOPS(e,I9100_EHCI_USBSTS),&v);
-	 if(rc){leave(e);return rc;}}
+	 if(rc)return rc;}
 	/* Slot identity: a credentialed submit verifies the receipt in
 	 * THIS lock hold (magic/slot/owner/live-RESERVED/generation all
 	 * must agree).  The anonymous convenience path NEVER consumes a
@@ -548,25 +610,20 @@ static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
 	 * anonymous FREE slot. */
 	if(token){
 		rc=res_check(e,*token,&slot);
-		if(rc){leave(e);return rc;}
+		if(rc)return rc;
 	}else{
 		for(i=0;i<I9100_EHCI_MAX_XFER;i++)
-			if(e->x[i].state==I9100_EHCI_X_RESERVED){
-				leave(e);return I9100_EHCI_ARGUMENT;
-			}
+			if(e->x[i].state==I9100_EHCI_X_RESERVED)
+				return I9100_EHCI_ARGUMENT;
 		for(slot=0;slot<I9100_EHCI_MAX_XFER;slot++)
 			if(e->x[slot].state==I9100_EHCI_X_FREE)break;
-		if(slot==I9100_EHCI_MAX_XFER){
-			leave(e);return I9100_EHCI_BUSY;
-		}
+		if(slot==I9100_EHCI_MAX_XFER)return I9100_EHCI_BUSY;
 	}
 	x=&e->x[slot];
 	/* An OUT data stage must come from a staged reservation: never
 	 * ship an unstaged buffer's contents.  The reservation survives
 	 * a refusal so the caller can stage and retry. */
-	if(data_len&&!data_is_in&&!x->staged){
-		leave(e);return I9100_EHCI_ARGUMENT;
-	}
+	if(data_len&&!data_is_in&&!x->staged)return I9100_EHCI_ARGUMENT;
 	was_staged=x->staged;
 	x->reserved=0;x->staged=0;
 	ntd=data_len?3U:2U; /* setup + optional data + status */
@@ -610,7 +667,7 @@ static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
 	wr32(td_cp(e,tds[ntd-1]),1,I9100_EHCI_LIST_END);
 	qh=qh_cp(e,qhs);
 	qh_clear_overlay(e,qhs);
-	wr32(qh,1,qh_info1(dev,ep,mps));
+	wr32(qh,1,qh_info1(dev,ep,mps,1));
 	wr32(qh,2,1U<<30);
 	/* qh_update contract: overlay qtd_next points at the chain
 	 * head and the overlay token stays INACTIVE - only a real HC
@@ -618,17 +675,19 @@ static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
 	 * Pre-staging ACTIVE would fake a fetch that never happened. */
 	wr32(qh,4,td_pa(e,tds[0]));
 	__sync_synchronize();
-	x->qh_slot=qhs;x->ntd=ntd;
+	x->qh_slot=qhs;x->qhs=qhs;x->ntd=ntd;
 	for(i=0;i<ntd;i++)x->td_slot[i]=(unsigned)tds[i];
 	x->dev=(uint8_t)dev;x->ep=(uint8_t)ep;
 	x->data_is_in=data_is_in;x->data_len=data_len;
+	x->bulk=0;x->data_td=data_len?1U:0U;
+	x->ep_idx=I9100_EHCI_MAX_EP;x->ch_ep=(uint8_t)ch_ep;
+	x->ch_gen=ch_gen;
 	x->residual=0;x->received=0;x->first_error=0;x->pend_state=0;
 	x->pend_error=0;x->spins=0;
 	x->deadline_ns=e->io.now_ns(e->io.cookie)+
 		(uint64_t)timeout_us*1000ULL;
 	x->state=I9100_EHCI_X_LINKED;
 	async_link(e,qhs);
-	leave(e);
 	return (int)slot;
 abort_dma:
 	i9100_dma_abort(e->data[slot]);
@@ -643,7 +702,30 @@ unwind:
 		e->x[slot].reserved=1;
 		e->x[slot].staged=was_staged;
 	}
-	leave(e);return rc?rc:I9100_EHCI_BUSY;
+	return rc?rc:I9100_EHCI_BUSY;
+}
+
+static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
+	unsigned dev,unsigned ep,unsigned mps,const uint8_t setup8[8],
+	unsigned data_is_in,unsigned data_len,unsigned timeout_us,
+	unsigned ch_ep,unsigned ch_gen)
+{
+	unsigned wlen;int rc;
+	if(!valid(e)||!setup8||dev>127||ep>15||mps!=64||
+		data_is_in>1||data_len>I9100_EHCI_STAGE_MAX||!timeout_us)
+		return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	/* The packet defines the transfer: wLength must equal the data
+	 * stage length and bmRequestType bit7 its direction - a
+	 * contradictory request is rejected before touching a slot. */
+	wlen=(unsigned)setup8[6]|((unsigned)setup8[7]<<8);
+	if(wlen!=data_len||(data_len&&((setup8[0]>>7)&1U)!=data_is_in))
+		return I9100_EHCI_ARGUMENT;
+	if(!e->enabled||e->closed)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	rc=control_locked(e,token,dev,ep,mps,setup8,data_is_in,data_len,
+		timeout_us,ch_ep,ch_gen);
+	leave(e);return rc;
 }
 
 int i9100_ehci_control(struct i9100_ehci_host *e,unsigned dev,unsigned ep,
@@ -651,7 +733,7 @@ int i9100_ehci_control(struct i9100_ehci_host *e,unsigned dev,unsigned ep,
 	unsigned data_len,unsigned timeout_us)
 {
 	return do_control(e,0,dev,ep,mps,setup8,data_is_in,data_len,
-		timeout_us);
+		timeout_us,I9100_EHCI_MAX_EP,0);
 }
 
 int i9100_ehci_control_on(struct i9100_ehci_host *e,uint64_t token,
@@ -659,7 +741,7 @@ int i9100_ehci_control_on(struct i9100_ehci_host *e,uint64_t token,
 	unsigned data_is_in,unsigned data_len,unsigned timeout_us)
 {
 	return do_control(e,&token,dev,ep,mps,setup8,data_is_in,
-		data_len,timeout_us);
+		data_len,timeout_us,I9100_EHCI_MAX_EP,0);
 }
 
 int i9100_ehci_cancel_on(struct i9100_ehci_host *e,uint64_t token)
@@ -708,7 +790,7 @@ int i9100_ehci_cancel_on(struct i9100_ehci_host *e,uint64_t token)
 static int scan_chain(struct i9100_ehci_host *e,unsigned slot)
 {
 	struct i9100_ehci_xsw *x=&e->x[slot];
-	unsigned i,data_idx=x->data_len?1U:0U;
+	unsigned i,data_idx=x->data_td;
 	/* pass 1: a HALTED qTD anywhere is a terminal event - the HC
 	 * executes strictly in order, so a halt can only be real; an
 	 * earlier ACTIVE token is just a not-yet-written-back stage. */
@@ -735,11 +817,14 @@ static int scan_chain(struct i9100_ehci_host *e,unsigned slot)
 	for(i=0;i<x->ntd;i++)
 		if(rd32(td_cp(e,x->td_slot[i]),2)&I9100_EHCI_TOK_ACTIVE)
 			return 0;
-	/* every qTD retired: short data stage reports X_SHORT with the
-	 * residual preserved; a clean full chain is X_DONE. */
+	/* every qTD retired: a short control data stage reports
+	 * X_SHORT with the residual preserved; a clean full chain is
+	 * X_DONE.  A bulk IN short packet is a NORMAL completion -
+	 * the verdict is X_DONE with the honest residual count. */
 	xfer_verdict(e,slot,
-		x->residual?I9100_EHCI_X_SHORT:I9100_EHCI_X_DONE,
-		x->residual?I9100_EHCI_SHORT:0,x->residual);
+		x->residual&&!x->bulk?
+			I9100_EHCI_X_SHORT:I9100_EHCI_X_DONE,
+		x->residual&&!x->bulk?I9100_EHCI_SHORT:0,x->residual);
 	return 1;
 }
 
@@ -816,6 +901,7 @@ int i9100_ehci_xfer_status(struct i9100_ehci_host *e,unsigned slot,
 	if(e->x[slot].state>=I9100_EHCI_X_DONE&&
 		e->x[slot].state<I9100_EHCI_X_RESERVED){
 		e->x[slot].state=I9100_EHCI_X_FREE;
+		e->x[slot].reserved=0;e->x[slot].staged=0;
 		e->x[slot].res_owner=0;e->x[slot].res_tok=0;}
 	return 0;
 }
@@ -854,6 +940,7 @@ int i9100_ehci_collect(struct i9100_ehci_host *e,uint64_t token,
 	}
 	if(dstlen)*dstlen=n;
 	x->state=I9100_EHCI_X_FREE; /* reap AFTER the protected copy */
+	x->reserved=0;x->staged=0;
 	x->res_owner=0;x->res_tok=0;
 	leave(e);return 0;
 }
@@ -876,6 +963,352 @@ int i9100_ehci_consumer_release(struct i9100_ehci_host *e)
 	rc=enter(e);if(rc)return rc;
 	if(e->consumers)e->consumers--;
 	leave(e);return 0;
+}
+
+/* ---- generic bulk endpoints --------------------------------------
+ * Handle truth inside the lock: magic + incarnation + generation +
+ * slot index must all agree with a REGISTERED endpoint, so a stale,
+ * foreign or forged handle never names another owner's pipe. */
+static int ep_check(struct i9100_ehci_host *e,uint64_t h,unsigned *out)
+{
+	unsigned idx;
+	if((h>>48)!=I9100_EHCI_EP_MAGIC)return I9100_EHCI_ARGUMENT;
+	idx=(unsigned)(h&0xffU);
+	if(idx>=I9100_EHCI_MAX_EP)return I9100_EHCI_ARGUMENT;
+	if(((h>>32)&0xffffU)!=(e->incarnation&0xffffU))
+		return I9100_EHCI_OWNER;
+	if(!e->ep[idx].registered||
+		e->ep[idx].generation!=((h>>8)&I9100_EHCI_EP_GEN_MAX))
+		return I9100_EHCI_STATE;
+	*out=idx;return 0;
+}
+/* A transfer slot still owes this endpoint: in-flight, or a terminal
+ * result not yet collected (its receipt names the owner).  Both
+ * binding forms count - a bulk data chain (ep_idx) AND a clear-halt
+ * control stamped ch_ep/ch_gen at submit. */
+static int ep_in_use(struct i9100_ehci_host *e,unsigned idx)
+{
+	unsigned i;
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++){
+		const struct i9100_ehci_xsw *x=&e->x[i];
+		if(x->state==I9100_EHCI_X_FREE||
+			x->state==I9100_EHCI_X_RESERVED)continue;
+		if(x->bulk&&x->ep_idx==(uint8_t)idx)return 1;
+		if(x->ch_ep==(uint8_t)idx&&
+			x->ch_gen==e->ep[idx].generation)return 1;
+	}
+	return 0;
+}
+/* One wire actor per physical pipe - the SAME criterion gates both
+ * submission directions: a LINKED bulk data chain blocks a new
+ * clear-halt, and a LINKED credentialed clear-halt control (stamped
+ * ch_ep/ch_gen at submit) blocks new bulk DATA.  Without the second
+ * half a bulk QH could publish while the CLEAR_FEATURE is still on
+ * the wire and reset/reorder the toggle under the running QH.  A
+ * retired (non-LINKED) transfer no longer occupies the wire; its
+ * uncollected result still pins the endpoint via ep_in_use. */
+static int ep_wire_busy(struct i9100_ehci_host *e,unsigned idx)
+{
+	unsigned i;
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++){
+		const struct i9100_ehci_xsw *w=&e->x[i];
+		if(w->state!=I9100_EHCI_X_LINKED)continue;
+		if(w->bulk&&w->ep_idx==(uint8_t)idx)return 1;
+		if(w->ch_ep==(uint8_t)idx&&
+			w->ch_gen==e->ep[idx].generation)return 1;
+	}
+	return 0;
+}
+
+int i9100_ehci_ep_open(struct i9100_ehci_host *e,uint64_t dev_key,
+	unsigned dev_gen,unsigned dev,unsigned ep,unsigned dir,
+	unsigned mps,uintptr_t owner,uint64_t *handle)
+{
+	unsigned i;int rc;
+	if(!valid(e)||!handle||!owner)return I9100_EHCI_ARGUMENT;
+	if(!dev||dev>127||!ep||ep>15||dir>1||mps!=512U)
+		return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	if(e->ep_seq>=I9100_EHCI_EP_GEN_MAX)
+		{leave(e);return I9100_EHCI_BUSY;}
+	for(i=0;i<I9100_EHCI_MAX_EP;i++)
+		if(e->ep[i].registered&&e->ep[i].dev_key==dev_key&&
+			e->ep[i].dev_gen==dev_gen&&e->ep[i].dev==dev&&
+			e->ep[i].epnum==ep&&e->ep[i].dir==dir&&
+			e->ep[i].live)
+			{leave(e);return I9100_EHCI_STATE;}
+	/* Physical pipe exclusivity: the wire endpoint is (dev,ep,dir) -
+	 * a second LOGICAL registration on it, however keyed, would run
+	 * its own QH/overlay against the same pipe and break the
+	 * one-transfer ordering proof.  An INVALIDATED old binding
+	 * still owns its physical debt until closed, so a foreign owner
+	 * is BUSY - never a silent second tenant. */
+	for(i=0;i<I9100_EHCI_MAX_EP;i++)
+		if(e->ep[i].registered&&e->ep[i].dev==dev&&
+			e->ep[i].epnum==ep&&e->ep[i].dir==dir)
+			{leave(e);return I9100_EHCI_BUSY;}
+	for(i=0;i<I9100_EHCI_MAX_EP;i++)
+		if(!e->ep[i].registered)break;
+	if(i==I9100_EHCI_MAX_EP){leave(e);return I9100_EHCI_BUSY;}
+	{struct i9100_ehci_ep *p=&e->ep[i];
+	p->registered=1;p->live=1;p->generation=++e->ep_seq;
+	p->owner=owner;p->dev_key=dev_key;p->dev_gen=dev_gen;
+	p->dev=dev;p->epnum=ep;p->dir=dir;p->mps=mps;
+	/* Same physical pipe reopened inside the same verified device
+	 * generation: inherit its last proven wire state (a device at
+	 * DATA1 does NOT reset just because a registration closed).
+	 * No entry = fresh pipe -> DATA0, UNLESS the bounded history
+	 * ever overflowed: an evicted/unbanked state can never be told
+	 * apart from a fresh one, so it is honestly UNKNOWN and the
+	 * owner recovers through a real CLEAR_FEATURE - never guessed. */
+	p->dt=0;p->dt_known=e->ep_phys_ovf?0:1;p->halted=0;
+	{unsigned ph;for(ph=0;ph<I9100_EHCI_MAX_EP;ph++)
+		if(e->ep_phys[ph].valid&&
+			e->ep_phys[ph].dev_key==dev_key&&
+			e->ep_phys[ph].dev_gen==dev_gen&&
+			e->ep_phys[ph].dev==dev&&
+			e->ep_phys[ph].epnum==ep&&
+			e->ep_phys[ph].dir==dir){
+			p->dt=e->ep_phys[ph].dt;
+			p->dt_known=e->ep_phys[ph].dt_known;
+			p->halted=e->ep_phys[ph].halted;break;}}
+	e->consumers++;            /* pin the controller */
+	*handle=I9100_EHCI_EP_TOKEN(e,i,p->generation);}
+	leave(e);return 0;
+}
+
+int i9100_ehci_ep_status(struct i9100_ehci_host *e,uint64_t handle,
+	struct i9100_ehci_ep_status *out)
+{
+	unsigned idx;int rc;
+	if(!valid(e)||!out)return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	rc=ep_check(e,handle,&idx);
+	if(!rc){struct i9100_ehci_ep *p=&e->ep[idx];
+		out->registered=p->registered;out->live=p->live;
+		out->halted=p->halted;out->dt=p->dt;
+		out->dt_known=p->dt_known;out->dev=p->dev;
+		out->ep=p->epnum;out->dir=p->dir;out->mps=p->mps;
+		out->dev_gen=p->dev_gen;out->dev_key=p->dev_key;
+		out->owner=p->owner;}
+	leave(e);return rc;
+}
+
+int i9100_ehci_ep_invalidate(struct i9100_ehci_host *e,uint64_t dev_key)
+{
+	unsigned i;int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	for(i=0;i<I9100_EHCI_MAX_EP;i++)
+		if(e->ep[i].registered&&e->ep[i].dev_key==dev_key)
+			e->ep[i].live=0;
+	leave(e);return 0;
+}
+
+int i9100_ehci_ep_close(struct i9100_ehci_host *e,uint64_t handle,
+	uintptr_t owner)
+{
+	unsigned idx,i;int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	rc=ep_check(e,handle,&idx);
+	if(rc){leave(e);return rc;}
+	if(e->ep[idx].owner!=owner){leave(e);return I9100_EHCI_OWNER;}
+	/* an owed transfer or uncollected result keeps the
+	 * registration - and the controller pin - alive */
+	if(ep_in_use(e,idx)){leave(e);return I9100_EHCI_BUSY;}
+	/* Closing is a LOGICAL act only: the device-side pipe keeps
+	 * whatever toggle/halt state the last transfer proved.  Bank it
+	 * so a later open of the same physical pipe does not guess
+	 * DATA0 at a device that is really at DATA1. */
+	for(i=0;i<I9100_EHCI_MAX_EP;i++)
+		if(!e->ep_phys[i].valid||
+			(e->ep_phys[i].dev_key==e->ep[idx].dev_key&&
+			e->ep_phys[i].dev_gen==e->ep[idx].dev_gen&&
+			e->ep_phys[i].dev==e->ep[idx].dev&&
+			e->ep_phys[i].epnum==e->ep[idx].epnum&&
+			e->ep_phys[i].dir==e->ep[idx].dir))break;
+	if(i<I9100_EHCI_MAX_EP){
+		e->ep_phys[i].valid=1;
+		e->ep_phys[i].dev_key=e->ep[idx].dev_key;
+		e->ep_phys[i].dev_gen=e->ep[idx].dev_gen;
+		e->ep_phys[i].dev=e->ep[idx].dev;
+		e->ep_phys[i].epnum=e->ep[idx].epnum;
+		e->ep_phys[i].dir=e->ep[idx].dir;
+		e->ep_phys[i].dt=e->ep[idx].dt;
+		e->ep_phys[i].dt_known=e->ep[idx].dt_known;
+		e->ep_phys[i].halted=e->ep[idx].halted;
+	}else e->ep_phys_ovf=1; /* bounded history full: this pipe's
+	                       * proven state is dropped - a later
+	                       * no-match open must answer UNKNOWN */
+	memset(&e->ep[idx],0,sizeof(e->ep[idx]));
+	if(e->consumers)e->consumers--;
+	leave(e);return 0;
+}
+
+/* Credentialed bulk submit: the receipt names the slot, the handle
+ * names the endpoint; both are proven inside ONE lock hold before a
+ * single descriptor word is written. */
+int i9100_ehci_bulk_on(struct i9100_ehci_host *e,uint64_t receipt,
+	uint64_t ep_handle,unsigned data_len,unsigned flags,
+	unsigned timeout_us)
+{
+	struct i9100_ehci_xsw *x;
+	struct i9100_ehci_ep *p;
+	uint8_t *qh;
+	uint32_t dp,tok;
+	unsigned slot,i,qhs,ntd,zlp,ep_idx;
+	int tds[4]={0,0,0,0},rc,ntake=0;
+	if(!valid(e)||!receipt||!timeout_us||
+		(flags&~I9100_EHCI_BULK_ZLP))
+		return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	if(e->error){leave(e);return e->error;}
+	if(!e->running){leave(e);return I9100_EHCI_STATE;}
+	rc=ep_check(e,ep_handle,&ep_idx);
+	if(rc){leave(e);return rc;}
+	p=&e->ep[ep_idx];
+	/* device-binding gates: only a live, unhalted, toggle-proven
+	 * endpoint admits a NEW submit; the retired path never does. */
+	if(!p->live){leave(e);return I9100_EHCI_STATE;}
+	if(p->halted){leave(e);return I9100_EHCI_STALL;}
+	if(!p->dt_known){leave(e);return I9100_EHCI_STATE;}
+	if(flags&I9100_EHCI_BULK_ZLP&&p->dir)
+		{leave(e);return I9100_EHCI_ARGUMENT;}
+	if(p->dir){ /* IN: request is an MPS multiple, 1..3584 */
+		if(!data_len||data_len%512U||data_len>3584U)
+			{leave(e);return I9100_EHCI_ARGUMENT;}
+	}else{ /* OUT: staged length, 0..3840 */
+		if(data_len>I9100_EHCI_STAGE_MAX)
+			{leave(e);return I9100_EHCI_ARGUMENT;}
+	}
+	{uint32_t v;rc=e_rd(e,EOPS(e,I9100_EHCI_USBSTS),&v);
+	 if(rc){leave(e);return rc;}}
+	rc=res_check(e,receipt,&slot);
+	if(rc){leave(e);return rc;}
+	x=&e->x[slot];
+	/* One physical pipe, one wire order: a second independent QH
+	 * for the SAME endpoint would seed the same overlay toggle and
+	 * interleave packets on the wire - and a bulk QH publishing
+	 * while a CLEAR_FEATURE is still LINKED could collide with the
+	 * toggle reset itself.  The shared wire-busy criterion covers
+	 * BOTH bound forms (bulk ep_idx and clear-halt ch_ep/ch_gen);
+	 * BUSY keeps this reservation pinned - a different endpoint
+	 * keeps its own slot/QH/toggle and runs concurrently. */
+	if(ep_wire_busy(e,ep_idx)){leave(e);return I9100_EHCI_BUSY;}
+	if(data_len&&!p->dir&&!x->staged)
+		{leave(e);return I9100_EHCI_ARGUMENT;}
+	zlp=0;
+	if(!p->dir&&(flags&I9100_EHCI_BULK_ZLP)&&data_len&&
+		!(data_len%512U))zlp=1;
+	ntd=1U+zlp;
+	for(i=0;i<ntd;i++){int t=td_alloc(e);
+		if(t<0)goto unwind;tds[i]=t;ntake++;}
+	qhs=slot+1;
+	rc=i9100_dma_prepare(e->data[slot],
+		p->dir?I9100_DMA_FROM_DEVICE:I9100_DMA_TO_DEVICE);
+	if(rc)goto unwind;
+	dp=e->data[slot]->physical;
+	/* DATA qTD: the only stage - PID per direction, NO dt bit
+	 * seed (DTC=0 keeps the QH overlay's running toggle), IOC
+	 * only when it terminates the chain. */
+	tok=I9100_EHCI_TOK_LEN(data_len)|I9100_EHCI_TOK_CERR(3)|
+		(p->dir?I9100_EHCI_TOK_PID_IN:I9100_EHCI_TOK_PID_OUT)|
+		I9100_EHCI_TOK_ACTIVE|
+		(zlp?0:I9100_EHCI_TOK_IOC);
+	rc=td_build(e,tds[0],zlp?td_pa(e,tds[1]):0,
+		I9100_EHCI_LIST_END,tok,
+		dp+I9100_EHCI_STAGE_OFF,data_len);
+	if(rc)goto abort_dma;
+	if(zlp){
+		/* terminating zero packet: a second, empty OUT data
+		 * qTD that flips the toggle one last time. */
+		tok=I9100_EHCI_TOK_CERR(3)|I9100_EHCI_TOK_PID_OUT|
+			I9100_EHCI_TOK_IOC|I9100_EHCI_TOK_ACTIVE;
+		rc=td_build(e,tds[1],0,I9100_EHCI_LIST_END,tok,
+			dp+I9100_EHCI_STAGE_OFF,0);
+		if(rc)goto abort_dma;
+		wr32(td_cp(e,tds[0]),0,td_pa(e,tds[1]));
+	}
+	qh=qh_cp(e,qhs);
+	qh_clear_overlay(e,qhs);
+	wr32(qh,1,qh_info1(p->dev,p->epnum,p->mps,0));
+	wr32(qh,2,1U<<30);
+	/* Seed the overlay's toggle with the endpoint's proven state:
+	 * only bit31 - the HC manages it per-packet from here. */
+	wr32(qh,6,p->dt?I9100_EHCI_TOK_DT:0U);
+	wr32(qh,4,td_pa(e,tds[0]));
+	__sync_synchronize();
+	x->qh_slot=qhs;x->qhs=qhs;x->ntd=ntd;
+	for(i=0;i<ntd;i++)x->td_slot[i]=(unsigned)tds[i];
+	x->dev=(uint8_t)p->dev;x->ep=(uint8_t)p->epnum;
+	x->data_is_in=p->dir;x->data_len=data_len;
+	x->bulk=1;x->data_td=0;x->ep_idx=(uint8_t)ep_idx;
+	x->ch_ep=I9100_EHCI_MAX_EP;x->ch_gen=0;
+	x->residual=0;x->received=0;x->first_error=0;x->pend_state=0;
+	x->pend_error=0;x->spins=0;
+	x->deadline_ns=e->io.now_ns(e->io.cookie)+
+		(uint64_t)timeout_us*1000ULL;
+	/* A successful submit CONSUMES the reservation and its staged
+	 * authority: nothing downstream may reuse this slot's stage as
+	 * implicit proof, and a later reap/cancel/re-reserve starts
+	 * clean - a stale staged flag can never authorise an anonymous
+	 * control OUT on a freed slot. */
+	x->reserved=0;x->staged=0;
+	x->state=I9100_EHCI_X_LINKED;
+	async_link(e,qhs);
+	leave(e);
+	return (int)slot;
+abort_dma:
+	i9100_dma_abort(e->data[slot]);
+unwind:
+	for(i=0;i<(unsigned)ntake;i++)td_free(e,(unsigned)tds[i]);
+	leave(e);return rc?rc:I9100_EHCI_BUSY;
+}
+
+/* CLEAR_FEATURE(ENDPOINT_HALT) through the real credentialed control
+ * path: the request rides an ordinary EP0 control transfer whose
+ * receipt stays the caller's; only a DONE verdict (the status stage
+ * really landed) flips the endpoint back to DATA0/unhalted - and the
+ * ch_ep/ch_gen binding is stamped inside the SAME lock hold, before
+ * the chain goes live, so a fast HC can never complete unmarked. */
+int i9100_ehci_ep_clear_halt(struct i9100_ehci_host *e,uint64_t receipt,
+	uint64_t ep_handle,unsigned timeout_us)
+{
+	uint8_t setup8[8];
+	unsigned idx;int rc;
+	if(!valid(e)||!timeout_us)return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	/* ONE lock hold binds everything: handle magic/generation, the
+	 * endpoint's live binding, the pinned dev/ep/dir identity and
+	 * the credentialed control submit itself.  An unlocked window
+	 * here could retarget a stale handle's request at a freshly
+	 * re-registered pipe - the setup bytes are built from the entry
+	 * verified in THIS hold. */
+	rc=ep_check(e,ep_handle,&idx);
+	if(!rc&&!e->ep[idx].live)rc=I9100_EHCI_STATE;
+	/* One wire actor at a time: a CLEAR_FEATURE racing in-flight
+	 * bulk DATA on the same physical pipe could reset the toggle
+	 * under the running QH - and a second clear-halt could reorder
+	 * the reset itself.  The shared wire-busy criterion covers
+	 * both bound forms; BUSY keeps the caller's reservation
+	 * pinned untouched. */
+	if(!rc&&ep_wire_busy(e,idx))rc=I9100_EHCI_BUSY;
+	if(!rc){
+		struct i9100_ehci_ep *p=&e->ep[idx];
+		setup8[0]=0x02; /* host->device, standard, endpoint */
+		setup8[1]=0x01; /* CLEAR_FEATURE */
+		setup8[2]=0x00;setup8[3]=0x00; /* ENDPOINT_HALT */
+		setup8[4]=(uint8_t)(p->epnum|(p->dir?0x80U:0x00U));
+		setup8[5]=0x00;setup8[6]=0x00;setup8[7]=0x00;
+		rc=control_locked(e,&receipt,p->dev,0,64,setup8,0,0,
+			timeout_us,idx,p->generation);
+	}
+	leave(e);return rc;
 }
 
 int i9100_ehci_port_status(struct i9100_ehci_host *e,unsigned port,

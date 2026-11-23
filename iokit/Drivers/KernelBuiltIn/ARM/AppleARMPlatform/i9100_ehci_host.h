@@ -54,6 +54,7 @@ struct i9100_ehci_qh_hw { /* 17 words */
 #define I9100_EHCI_TD0      (1U+I9100_EHCI_MAX_XFER)
 #define I9100_EHCI_POOL_BYTES (I9100_EHCI_SLOT*(I9100_EHCI_TD0+I9100_EHCI_MAX_TD))
 #define I9100_EHCI_DATA_BYTES 4096U /* one page per transfer slot */
+#define I9100_EHCI_MAX_EP   8U    /* logical bulk endpoint slots */
 
 /* token fields */
 #define I9100_EHCI_TOK_LEN(x)   (((x)&0x7fffU)<<16)
@@ -151,6 +152,19 @@ struct i9100_ehci_xsw { /* software side, not DMA */
 	uint64_t last_ns;            /* previous poll observation for stall detect */
 	int first_error,pend_error;
 	uint8_t dev,ep;
+	/* generic-bulk binding (0 when the transfer is a control
+	 * exchange): bulk=1 marks PID-data-only chain on a DTC=0 QH;
+	 * data_td is the index of the DATA-stage qTD inside td_slot[]
+	 * (control data is 1, bulk data is 0); ep_idx names the owning
+	 * endpoint registration for toggle/halt/invalidate accounting;
+	 * qhs is the QH slot kept for post-IAA overlay readback;
+	 * ch_ep/ch_gen mark an endpoint clear-halt request so a DONE
+	 * status verdict can reset that endpoint's toggle. */
+	unsigned bulk;
+	unsigned data_td;
+	unsigned qhs;
+	uint8_t ep_idx,ch_ep;
+	unsigned ch_gen;
 };
 
 struct i9100_ehci_host {
@@ -179,6 +193,41 @@ struct i9100_ehci_host {
 	                              * asserted - recorded when the
 	                              * assert write landed and cleared
 	                              * only by deassert+readback proof */
+	/* Generic bulk endpoint registry: bounded, owner-scoped
+	 * registrations a future device-broker pins BEFORE any bulk
+	 * submit.  Each entry keeps its own toggle/halt state so the
+	 * finite transfer slots may be shared without leaking one
+	 * endpoint's data-toggle into another. */
+	struct i9100_ehci_ep {
+		unsigned registered;  /* slot occupied - close() retains */
+		unsigned live;        /* device binding admits new data */
+		unsigned generation;  /* per-registration handle stamp */
+		uintptr_t owner;      /* registering principal (broker) */
+		uint64_t dev_key;     /* upper-layer device identity */
+		unsigned dev_gen;     /* upper-layer device generation */
+		unsigned dev,epnum,dir,mps;
+		unsigned dt;          /* last proven overlay toggle */
+		unsigned dt_known;    /* 0 = never proven -> refuse data */
+		unsigned halted;      /* stalled pipe until clear-halt */
+	} ep[I9100_EHCI_MAX_EP];
+	unsigned ep_seq;             /* handle generation source */
+	/* Physical pipe memory: a closed logical registration leaves
+	 * its last PROVEN wire state (toggle/halt) here, keyed by the
+	 * physical identity (dev_key,dev_gen,dev,epnum,dir).  A
+	 * logical close+reopen of the same pipe inherits the real
+	 * device-side state instead of guessing DATA0; a new verified
+	 * device generation has no entry and starts clean. */
+	struct i9100_ehci_ep_phys {
+		unsigned valid;
+		uint64_t dev_key;
+		unsigned dev_gen,dev,epnum,dir;
+		unsigned dt,dt_known,halted;
+	} ep_phys[I9100_EHCI_MAX_EP];
+	unsigned ep_phys_ovf;        /* a close once found no slot -
+	                              * some pipe's proven state was
+	                              * dropped; later no-match opens
+	                              * must report dt UNKNOWN, not a
+	                              * guessed DATA0 */
 };
 
 struct i9100_ehci_status {
@@ -328,6 +377,80 @@ int i9100_ehci_dma_idle(struct i9100_ehci_host *e,unsigned which,unsigned slot);
 #define I9100_EHCI_IDLE_DATA 1U
 int i9100_ehci_status(struct i9100_ehci_host *e,struct i9100_ehci_status *out);
 int i9100_ehci_close(struct i9100_ehci_host *e);
+
+/* ---- generic high-speed bulk endpoints (additive, still
+ * default-OFF): a bounded registry of owner-scoped endpoint
+ * registrations.  Registration is by an upper-layer device
+ * key/generation pair (a future broker supplies it - this layer
+ * never enumerates), devaddr 1..127, endpoint 1..15, IN or OUT,
+ * HS MPS 512.  The returned opaque handle encodes controller
+ * incarnation + registration generation + slot index; stale,
+ * foreign or forged handles are refused, never aliased.  A live
+ * registration pins the controller like a consumer hold: close()
+ * retains while any is registered, and endpoint close refuses
+ * while its receipts/transfers are still owed - failed close
+ * keeps the registration and the borrow. */
+#define I9100_EHCI_EP_MAGIC 0xEB6BULL
+#define I9100_EHCI_EP_GEN_MAX 0xffffffU
+#define I9100_EHCI_EP_TOKEN(e,idx,gen) \
+	((I9100_EHCI_EP_MAGIC<<48)| \
+	 ((uint64_t)((e)->incarnation&0xffffU)<<32)| \
+	 ((uint64_t)((gen)&I9100_EHCI_EP_GEN_MAX)<<8)|(uint64_t)(idx))
+struct i9100_ehci_ep_status {
+	unsigned registered,live,halted,dt,dt_known;
+	unsigned dev,ep,dir,mps,dev_gen;
+	uint64_t dev_key;
+	uintptr_t owner;
+};
+/* Register a bulk endpoint.  Fresh registrations start DATA0 with
+ * the toggle marked known (a never-used pipe has no proven state
+ * to recover).  An identical live (dev_key,dev_gen,dev,ep,dir)
+ * registration is a duplicate and refuses. */
+int i9100_ehci_ep_open(struct i9100_ehci_host *e,uint64_t dev_key,
+	unsigned dev_gen,unsigned dev,unsigned ep,unsigned dir,
+	unsigned mps,uintptr_t owner,uint64_t *handle);
+/* Snapshot of one registration (handle-verified). */
+int i9100_ehci_ep_status(struct i9100_ehci_host *e,uint64_t handle,
+	struct i9100_ehci_ep_status *out);
+/* Device-binding invalidation for a future broker: every
+ * registration carrying `dev_key` stops admitting NEW bulk
+ * submits (live -> 0) but keeps its owner, receipts and cleanup
+ * rights - retired-path APIs stay legal until the owner collects
+ * and closes. */
+int i9100_ehci_ep_invalidate(struct i9100_ehci_host *e,
+	uint64_t dev_key);
+/* Owner-verified close: refuses while the endpoint still owns an
+ * in-flight transfer or an uncollected result, and a failed close
+ * keeps the registration (and its controller pin) intact. */
+int i9100_ehci_ep_close(struct i9100_ehci_host *e,uint64_t handle,
+	uintptr_t owner);
+/* Credentialed bulk submit on a live reservation: `receipt` is
+ * the slot receipt from i9100_ehci_reserve (payload staged via
+ * i9100_ehci_payload for OUT), `ep_handle` the live endpoint.
+ * Direction comes from the endpoint registration: IN requests
+ * must be an MPS multiple (1..3584; zero-length IN is refused),
+ * OUT takes the staged length (1..3840; a zero-length OUT is a
+ * single zero packet).  Chains are PID data only - no SETUP or
+ * STATUS stage - on a DTC=0 QH whose overlay toggle is seeded
+ * from the endpoint's proven state and whose final toggle is
+ * read back after quiesce/IAA into that same state. */
+#define I9100_EHCI_BULK_ZLP 1U /* OUT only: append one zero-length
+	* data qTD when the non-empty staged length is a multiple
+	* of MPS (vendor URB_ZERO_PACKET semantics); a non-multiple
+	* length never appends, and a zero-length OUT transfer is
+	* itself the single zero packet. */
+int i9100_ehci_bulk_on(struct i9100_ehci_host *e,uint64_t receipt,
+	uint64_t ep_handle,unsigned data_len,unsigned flags,
+	unsigned timeout_us);
+/* Endpoint-halt recovery through the REAL control path: submits
+ * CLEAR_FEATURE(ENDPOINT_HALT) for this endpoint on EP0 as a
+ * credentialed control transfer (the receipt stays the caller's
+ * to collect).  Only when that transfer's status stage lands
+ * DONE does the endpoint's toggle reset to DATA0 and the halt
+ * clear - a failed or stalled request changes nothing and is
+ * never retried implicitly. */
+int i9100_ehci_ep_clear_halt(struct i9100_ehci_host *e,
+	uint64_t receipt,uint64_t ep_handle,unsigned timeout_us);
 
 #ifdef __cplusplus
 }

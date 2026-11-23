@@ -59,6 +59,19 @@ struct i9100_ehci_model {
 	int (*answer)(void *cookie,unsigned devaddr,const uint8_t *req8,
 		uint8_t *dst,unsigned cap);
 	void *answer_cookie;
+	/* Bulk packet device: for DTC=0 QHs the executor runs one USB
+	 * packet per step (<= mps bytes), advances the buffer offset
+	 * and flips the overlay data-toggle on every ACK - a zero-
+	 * length packet flips too, a NAK'd packet does not.  `answer`
+	 * still supplies IN data per packet; `out_answer` (optional)
+	 * receives every OUT packet's bytes: 0 = ACK, -1 = STALL,
+	 * -2 = NAK.  act_* expose the packet's real address/endpoint/
+	 * direction/toggle so the device can check its own expected
+	 * data-toggle instead of trusting the QH. */
+	unsigned act_dev,act_ep,act_dir,act_dt;
+	int (*out_answer)(void *cookie,unsigned devaddr,
+		const uint8_t *src,unsigned len);
+	void *out_cookie;
 };
 static __attribute__((unused)) uint32_t *ereg(struct i9100_ehci_model *m,unsigned off)
 {return m->ext?m->ext+off/4U:&m->h.regs[I9100_HSIC_EHCI][off/4U];}
@@ -198,7 +211,10 @@ static __attribute__((unused)) uint32_t ehci_hash(const uint8_t *p)
 static __attribute__((unused)) void ehci_exec_qh(struct i9100_ehci_model *m,
 	uint8_t *qh,uint32_t *hash)
 {
-	unsigned steps=0;
+	uint32_t info1=ehci_d32(m,qh,1);
+	unsigned dtc=(info1>>14)&1U,mps=(info1>>16)&0x7ffU,steps=0;
+	m->act_dev=info1&0x7fU;m->act_ep=(info1>>8)&0xfU;
+	if(!mps)mps=512;
 	for(;steps<8;steps++){
 		uint32_t ov_tok=ehci_d32(m,qh,6);
 		if(ov_tok&I9100_EHCI_TOK_ACTIVE){
@@ -206,10 +222,11 @@ static __attribute__((unused)) void ehci_exec_qh(struct i9100_ehci_model *m,
 			uint32_t cur=ehci_d32(m,qh,3)&~0x1fU,alt,nxt;
 			uint8_t *td=ehci_cpu(m,cur);
 			uint32_t tok=ov_tok;
-			unsigned pid,len=0,done=0,shorty=0;
+			unsigned pid,len=0,done=0,shorty=0,step;
 			if(!td)break;
 			if(hash)*hash=*hash*33U+ehci_hash(td);
-			if(m->nak){m->nak--;return;} /* NAK: stays ACTIVE */
+			if(m->nak){m->nak--;return;} /* NAK: stays ACTIVE,
+				* no packet ACKed - toggle never flips */
 			if(m->stall){m->stall=0;
 				tok=(tok&~I9100_EHCI_TOK_ACTIVE)|
 					I9100_EHCI_TOK_HALT;}
@@ -218,42 +235,125 @@ static __attribute__((unused)) void ehci_exec_qh(struct i9100_ehci_model *m,
 					I9100_EHCI_TOK_HALT|I9100_EHCI_TOK_XACT;}
 			else{
 				pid=(tok>>8)&3U;
-				len=I9100_EHCI_TOK_LEN_GET(tok);done=len;
+				len=I9100_EHCI_TOK_LEN_GET(tok);
 				uint8_t *dp=ehci_dmap(m,ehci_d32(m,td,3));
 				/* SETUP stage lives inside the desc pool: buf0's
 				 * low 12 bits are the current offset - map it
 				 * exactly, never a page base. */
 				if(!dp)dp=ehci_cpu(m,ehci_d32(m,td,3));
-				if(pid==1U){
-					if(m->answer){
-						int ar=m->answer(m->answer_cookie,
-							(unsigned)(ehci_d32(m,qh,1)&0x7fU),
-							m->setup8,dp,len);
-						if(ar==-2){return;} /* NAK */
-						if(ar<0){tok=(tok&~I9100_EHCI_TOK_ACTIVE)|
-							I9100_EHCI_TOK_HALT;
-							ehci_d32w(m,td,2,tok);
-							ehci_d32w(m,qh,6,tok);
-							return;}
-						done=(unsigned)ar>len?len:(unsigned)ar;
-					}else if(m->short_len&&len)
-						done=len>m->short_len?
-							m->short_len:len;
-					else if(dp)memset(dp,m->fill,done);
+				m->act_dir=pid==1U;m->act_dt=(tok>>31)&1U;
+				if(!dtc&&pid!=2U){
+					/* DTC=0 bulk: ONE packet per step.  The
+					 * data-toggle lives in the QH overlay and
+					 * flips on every ACKed packet - including a
+					 * zero-length one. */
+					step=len<mps?len:mps;
+					if(pid==1U){
+						done=step;
+						if(m->answer){
+							int ar=m->answer(m->answer_cookie,
+								m->act_dev,m->setup8,dp,step);
+							if(ar==-2)return; /* NAK */
+							if(ar==-3){tok=(tok&
+								~I9100_EHCI_TOK_ACTIVE)|
+								I9100_EHCI_TOK_HALT|
+								I9100_EHCI_TOK_XACT;
+								ehci_d32w(m,td,2,tok);
+								ehci_d32w(m,qh,6,tok);
+								return;}
+							if(ar<0){tok=(tok&
+								~I9100_EHCI_TOK_ACTIVE)|
+								I9100_EHCI_TOK_HALT;
+								ehci_d32w(m,td,2,tok);
+								ehci_d32w(m,qh,6,tok);
+								return;}
+							done=(unsigned)ar>step?
+								step:(unsigned)ar;
+						}else if(dp)memset(dp,m->fill,done);
+					}else{ /* OUT packet */
+						int oar=0;
+						done=step;
+						if(m->out_answer){
+							oar=m->out_answer(m->out_cookie,
+								m->act_dev,dp,step);
+							if(oar==-2)return; /* NAK */
+							if(oar==-3){tok=(tok&
+								~I9100_EHCI_TOK_ACTIVE)|
+								I9100_EHCI_TOK_HALT|
+								I9100_EHCI_TOK_XACT;
+								ehci_d32w(m,td,2,tok);
+								ehci_d32w(m,qh,6,tok);
+								return;}
+							if(oar<0){tok=(tok&
+								~I9100_EHCI_TOK_ACTIVE)|
+								I9100_EHCI_TOK_HALT;
+								ehci_d32w(m,td,2,tok);
+								ehci_d32w(m,qh,6,tok);
+								return;}
+						}
+						if(dp&&step){
+							unsigned c=step>16U?16U:step;
+							memcpy(m->last_out,dp,c);
+							m->last_out_len=c;
+						}
+					}
+					/* packet ACKed: toggle flips, bytes and
+					 * buffer offset advance. */
+					tok^=I9100_EHCI_TOK_DT;
 					tok&=~(0x7fffU<<16);
 					tok|=I9100_EHCI_TOK_LEN(len-done);
-					shorty=(len>done)?1U:0;
-				}else if(pid==2U&&dp){
-					memcpy(m->setup8,dp,8);m->setup_len=8;
-				}else if(pid!=2U&&dp){
-					unsigned c=len>16U?16U:len;
-					memcpy(m->last_out,dp,c);
-					m->last_out_len=c;
+					if(dp&&(ehci_d32(m,td,3)&0xfffU)+done<=0xfffU)
+						ehci_d32w(m,td,3,
+							(ehci_d32(m,td,3)&~0xfffU)|
+							(((ehci_d32(m,td,3)&0xfffU)+done)&0xfffU));
+					if(pid==1U&&done<step){
+						/* IN short: device delivered less than a
+						 * full packet - the qTD retires early with
+						 * the honest remainder (alt link like HW). */
+						shorty=1;
+					}else if(len>done){
+						/* more full packets remain: stay ACTIVE */
+						ehci_d32w(m,td,2,tok);
+						ehci_d32w(m,qh,6,tok);
+						if(hash)*hash=*hash*33U+ehci_hash(td);
+						continue;
+					}
+					tok&=~I9100_EHCI_TOK_ACTIVE;
+				}else{ /* DTC=1 control: whole-qTD execute,
+				        * unchanged legacy semantics */
+					done=len;
+					if(pid==1U){
+						if(m->answer){
+							int ar=m->answer(m->answer_cookie,
+								m->act_dev,m->setup8,dp,len);
+							if(ar==-2){return;} /* NAK */
+							if(ar<0){tok=(tok&
+								~I9100_EHCI_TOK_ACTIVE)|
+								I9100_EHCI_TOK_HALT;
+								ehci_d32w(m,td,2,tok);
+								ehci_d32w(m,qh,6,tok);
+								return;}
+							done=(unsigned)ar>len?
+								len:(unsigned)ar;
+						}else if(m->short_len&&len)
+							done=len>m->short_len?
+								m->short_len:len;
+						else if(dp)memset(dp,m->fill,done);
+						tok&=~(0x7fffU<<16);
+						tok|=I9100_EHCI_TOK_LEN(len-done);
+						shorty=(len>done)?1U:0;
+					}else if(pid==2U&&dp){
+						memcpy(m->setup8,dp,8);m->setup_len=8;
+					}else if(pid!=2U&&dp){
+						unsigned c=len>16U?16U:len;
+						memcpy(m->last_out,dp,c);
+						m->last_out_len=c;
+					}
+					/* writeback len = bytes REMAINING: a fully
+					 * consumed OUT/SETUP reports 0. */
+					if(pid!=1U)tok&=~(0x7fffU<<16);
+					tok&=~I9100_EHCI_TOK_ACTIVE;
 				}
-				/* writeback len = bytes REMAINING: a fully
-				 * consumed OUT/SETUP reports 0. */
-				if(pid!=1U)tok&=~(0x7fffU<<16);
-				tok&=~I9100_EHCI_TOK_ACTIVE;
 			}
 			/* writeback: qTD token AND overlay token together */
 			ehci_d32w(m,td,2,tok);
@@ -268,12 +368,18 @@ static __attribute__((unused)) void ehci_exec_qh(struct i9100_ehci_model *m,
 			continue;
 		}
 		/* FETCH: copy the pending qTD into the overlay and mark
-		 * it current - the only path that sets ACTIVE here. */
+		 * it current - the only path that sets ACTIVE here.
+		 * On a DTC=0 QH the overlay's OWN data-toggle survives
+		 * the fetch: the qTD's dt bit is never adopted, because
+		 * the QH is the running toggle's home. */
 		{uint32_t nxt=ehci_d32(m,qh,4);
-		 uint8_t *td;unsigned w;
+		 uint8_t *td;unsigned w;uint32_t keep_dt;
 		 if(nxt&I9100_EHCI_LIST_END)return;
 		 td=ehci_cpu(m,nxt&~0x1fU);if(!td)return;
+		 keep_dt=dtc?0:(ehci_d32(m,qh,6)&I9100_EHCI_TOK_DT);
 		 for(w=0;w<13;w++)ehci_d32w(m,qh,4+w,ehci_d32(m,td,w));
+		 if(!dtc)ehci_d32w(m,qh,6,
+			(ehci_d32(m,qh,6)&~I9100_EHCI_TOK_DT)|keep_dt);
 		 ehci_d32w(m,qh,3,nxt&~0x1fU); /* hw current */
 		}
 	}

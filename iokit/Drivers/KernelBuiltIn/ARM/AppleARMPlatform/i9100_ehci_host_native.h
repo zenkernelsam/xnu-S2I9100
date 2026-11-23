@@ -85,6 +85,24 @@ int i9100_ehci_host_native_port_reset_budget(i9100_ehci_host_native *,
 	unsigned port,unsigned budget_us);
 int i9100_ehci_host_native_status(i9100_ehci_host_native *,
 	struct i9100_ehci_status *);
+/* Generic bulk endpoint passthroughs - same contracts as the C
+ * entries (see i9100_ehci_host.h): opaque endpoint handles,
+ * credentialed submits, owner-verified close, real CLEAR_FEATURE
+ * recovery. */
+int i9100_ehci_host_native_ep_open(i9100_ehci_host_native *,
+	uint64_t dev_key,unsigned dev_gen,unsigned dev,unsigned ep,
+	unsigned dir,unsigned mps,uintptr_t owner,uint64_t *handle);
+int i9100_ehci_host_native_ep_status(i9100_ehci_host_native *,
+	uint64_t handle,struct i9100_ehci_ep_status *out);
+int i9100_ehci_host_native_ep_invalidate(i9100_ehci_host_native *,
+	uint64_t dev_key);
+int i9100_ehci_host_native_ep_close(i9100_ehci_host_native *,
+	uint64_t handle,uintptr_t owner);
+int i9100_ehci_host_native_bulk_on(i9100_ehci_host_native *,
+	uint64_t receipt,uint64_t ep_handle,unsigned data_len,
+	unsigned flags,unsigned timeout_us);
+int i9100_ehci_host_native_ep_clear_halt(i9100_ehci_host_native *,
+	uint64_t receipt,uint64_t ep_handle,unsigned timeout_us);
 int i9100_ehci_host_native_close(i9100_ehci_host_native **);
 #ifdef __cplusplus
 }
