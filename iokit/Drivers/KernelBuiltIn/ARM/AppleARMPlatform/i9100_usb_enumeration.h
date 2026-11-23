@@ -136,7 +136,57 @@ struct i9100_usb_enum {
 	int debt_port;               /* port this object may owe a RESET
 	                              * deassert on (-1 = none) */
 	uint64_t deadline_ns;
+	/* Device lifetime: `dev_key` is THIS enumerator's own issued
+	 * identity (never a caller-supplied value); `device_epoch`
+	 * advances each time a SET_CONFIGURATION status actually
+	 * lands, so a re-enumerated device cannot alias the previous
+	 * generation's credentials; `device_valid` is the live binding
+	 * flag cleared before anything that changes device state;
+	 * `children` is the enumerator's OWN child-hold count (the
+	 * device broker pins it here - distinct from the EHCI
+	 * consumer lease in `held`). */
+	uint64_t dev_key;
+	unsigned device_epoch;
+	unsigned device_valid;
+	unsigned children;
+	/* `workers` is the transitory work-lease count: a consumer's
+	 * binding check and its real HC publish are serialized against
+	 * invalidate/re-enumerate inside THIS lock domain (lease
+	 * granted only for a live binding+epoch).  `claimed_port` is
+	 * the physical port grant taken on the controller (-1 none) -
+	 * a second EN object on the same wire port is refused before
+	 * it can write RESET.  `claimed_addr` is the controller-wide
+	 * device-address grant (-1 none): every port shares the bus,
+	 * so the configured address is exclusive on ANY port. */
+	unsigned workers;
+	int claimed_port;
+	int claimed_addr;
+	/* `closing` is the one-way terminal-lifecycle gate: set
+	 * inside the EN lock hold the instant i9100_usb_enum_close
+	 * passes its admission check and begins releasing identity
+	 * (receipt, RESET debt, address, port, consumer lease).  A
+	 * close that fails halfway leaves a partially released
+	 * object - with closing set it can never bind, hold
+	 * children, lease workers or re-enumerate; only a same-owner
+	 * close retry may finish it.  The early children/workers
+	 * BUSY never sets it, so a refused close with nothing
+	 * released keeps the live binding fully usable. */
+	unsigned closing;
 	struct i9100_usb_enum_result r;
+};
+
+/* Snapshot of the live device binding a broker may trust: `valid`
+ * is set ONLY when the enumeration really completed with a landed
+ * configuration and the XMM three-pipe profile - every field is
+ * copied out of the real result cache, never fabricated. */
+struct i9100_usb_enum_binding {
+	unsigned valid;
+	uint64_t dev_key;
+	unsigned dev_gen;      /* == device_epoch at snapshot */
+	uint8_t address;
+	uint16_t vid,pid;
+	unsigned profile;
+	struct i9100_xmm_profile xmm;
 };
 
 /* Attach: `enabled!=1` performs a full disabled attach (no consumer
@@ -156,8 +206,41 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 int i9100_usb_enum_cancel(struct i9100_usb_enum *en);
 /* Close: cancel own in-flight transfer, release the consumer lease.
  * Safe to repeat; a failed cleanup keeps the object for the same
- * owner to retry. */
+ * owner to retry.  A live child hold (device broker) refuses the
+ * close - the broker must fully unbind first. */
 int i9100_usb_enum_close(struct i9100_usb_enum *en);
+
+/* Read the REAL configured-device cache: `out->valid` only when a
+ * DONE sequence landed SET_CONFIGURATION on a NORMAL-profile
+ * device with a proven XMM three-pipe cache and the binding was
+ * not invalidated.  Callers never pass identity in - the result
+ * cache is the only source. */
+int i9100_usb_enum_binding(struct i9100_usb_enum *en,
+	struct i9100_usb_enum_binding *out);
+/* The enumerator's own child hold (device broker): while held,
+ * enumerate() and close() refuse with BUSY - no reset/re-
+ * configuration and no free of the EN/EHCI while a broker uses
+ * the binding.  Independent of the EHCI consumer lease. */
+int i9100_usb_enum_child_hold(struct i9100_usb_enum *en);
+int i9100_usb_enum_child_release(struct i9100_usb_enum *en);
+/* Ordered first half of any device-state change: drop the live
+ * binding flag so nothing new binds/submits on the stale epoch.
+ * Old credentials keep their settlement rights - this flag only
+ * closes the door on NEW work.  Idempotent. */
+int i9100_usb_enum_invalidate(struct i9100_usb_enum *en);
+/* Qualification work lease: work_begin() takes the EN lock AND
+ * KEEPS IT - the lease IS that ordered hold.  Under it the call
+ * verifies the binding is live and still (dev_key,dev_gen), then
+ * pins one worker; a concurrent invalidate/re-enumerate/close
+ * cannot even enter the lock domain until work_end().  The
+ * caller's subsequent real HC publish therefore runs inside the
+ * same lock hold that proved the binding - the release is the
+ * unconditional unlock in work_end(), which cannot be refused
+ * and can never be lost.  Old-owner settlement
+ * (collect/cancel/status/close) does NOT need the lease. */
+int i9100_usb_enum_work_begin(struct i9100_usb_enum *en,
+	uint64_t dev_key,unsigned dev_gen);
+int i9100_usb_enum_work_end(struct i9100_usb_enum *en);
 
 #ifdef __cplusplus
 }

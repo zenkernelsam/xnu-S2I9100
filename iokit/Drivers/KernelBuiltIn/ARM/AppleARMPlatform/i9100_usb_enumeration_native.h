@@ -23,8 +23,18 @@ int i9100_usb_enum_native_cancel(i9100_usb_enum_native *);
 /* Copy the latched result (stable when not running). */
 int i9100_usb_enum_native_result(i9100_usb_enum_native *,
 	struct i9100_usb_enum_result *out);
+/* Borrowed core for in-process consumers (the device broker):
+ * DIAGNOSTIC ONLY, never a lifetime guarantee - take a real
+ * borrow first so a concurrent close() reports BUSY instead of
+ * freeing the object under the consumer's feet.  The loan is
+ * discharged once the consumer's own hold has landed. */
+struct i9100_usb_enum *i9100_usb_enum_native_core(
+	i9100_usb_enum_native *);
+int i9100_usb_enum_native_borrow(i9100_usb_enum_native *);
+void i9100_usb_enum_native_unborrow(i9100_usb_enum_native *);
 /* Close: own-transfer cancel + consumer-lease release; the EHCI
- * controller can then close normally.  Idempotent. */
+ * controller can then close normally.  Idempotent.  Refuses
+ * BUSY while a borrow or a bound broker child hold lives. */
 int i9100_usb_enum_native_close(i9100_usb_enum_native **);
 #ifdef __cplusplus
 }

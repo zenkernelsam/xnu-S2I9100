@@ -1,6 +1,6 @@
 --- a/iokit/conf/files.arm
 +++ b/iokit/conf/files.arm
-@@ -58,6 +58,109 @@
+@@ -58,6 +58,111 @@
  # i9100 Exynos4210 SDMMC (SDHCI PIO) block device
  iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7I9100SDMMC.cpp optional iokitcpp
  iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sdmmc.c standard
@@ -60,6 +60,8 @@
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_ehci_host_native.cpp optional iokitcpp
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_enumeration.c standard
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_enumeration_native.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_device_broker.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_device_broker_native.cpp optional iokitcpp
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.c standard
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.cpp optional iokitcpp
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_writer.c standard

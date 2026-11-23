@@ -15,6 +15,8 @@ struct i9100_usb_enum_native {
 	IOLock *lifecycle,*work;
 	struct i9100_usb_enum core;
 	uint32_t reserved;
+	unsigned borrows;         /* live native-lifetime loans: close
+	                           * refuses while a borrow is out */
 };
 static volatile uint32_t enum_reserved;
 static int take(IOLock *l){return l&&ml_get_interrupts_enabled()&&
@@ -85,6 +87,40 @@ static int entry(i9100_usb_enum_native *n,struct i9100_usb_enum **ep)
 }
 static void leave(i9100_usb_enum_native *n)
 {IOLockUnlock(n->lifecycle);}
+struct i9100_usb_enum *i9100_usb_enum_native_core(
+	i9100_usb_enum_native *n)
+{
+	if(!n||!n->reserved)return 0;
+	return &n->core;
+}
+/* Native-lifetime loan for in-process consumers (the device
+ * broker): same atomic protocol as the EHCI parent - the lifecycle
+ * lock validates the object, the counter itself is always __sync
+ * (increment, close's observation, release) so a racing release is
+ * never lost and a saturated counter refuses rather than wraps. */
+int i9100_usb_enum_native_borrow(i9100_usb_enum_native *n)
+{
+	struct i9100_usb_enum *en;
+	int e=entry(n,&en);
+	if(e)return e;
+	if(__sync_fetch_and_add(&n->borrows,0)==~(unsigned)0)
+	{leave(n);return I9100_EHCI_BUSY;}
+	__sync_add_and_fetch(&n->borrows,1);
+	leave(n);return 0;
+}
+void i9100_usb_enum_native_unborrow(i9100_usb_enum_native *n)
+{
+	unsigned cur;
+	if(!n||!n->reserved)return;
+	/* The outstanding loan pins the object against free: an
+	 * atomic release needs no lock and can never touch a dead
+	 * object - paired exactly once per borrow, CAS refuses
+	 * underflow if that contract is ever broken. */
+	for(cur=__sync_fetch_and_add(&n->borrows,0);cur;
+		cur=__sync_fetch_and_add(&n->borrows,0))
+		if(__sync_val_compare_and_swap(&n->borrows,cur,cur-1)
+			==cur)break;
+}
 /* lifecycle is held for the whole call: a close cannot free the
  * object mid-sequence; the core serializes the transfer itself
  * through io.lock (the `work` lock). */
@@ -114,6 +150,10 @@ int i9100_usb_enum_native_close(i9100_usb_enum_native **pn)
 	i9100_usb_enum_native *n=*pn;
 	if(!n->reserved)return I9100_ENUM_ARGUMENT;
 	if(take(n->lifecycle))return I9100_EHCI_BUSY;
+	/* a live borrow (broker construction window) or a bound
+	 * broker child hold pins this object - BUSY, not free */
+	if(__sync_fetch_and_add(&n->borrows,0))
+	{IOLockUnlock(n->lifecycle);return I9100_EHCI_BUSY;}
 	/* a running sequence keeps io.lock busy: close reports BUSY
 	 * and stays open for the same owner to retry. */
 	int rc=i9100_usb_enum_close(&n->core);

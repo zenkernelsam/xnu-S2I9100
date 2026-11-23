@@ -23,6 +23,30 @@
 #define PID_BOOT      0x0041U
 #define PID_MAINT     0xa4a7U
 
+/* Enumerator-issued device identity: serial per attach so the
+ * (dev_key, device_epoch) pair handed to the broker is always an
+ * EN-verified identity - callers never supply it.  Issued
+ * atomically (concurrent inits cannot collide); bounded at
+ * 2^24-1 keys - exhaustion refuses instead of wrapping into an
+ * aliased key. */
+static unsigned en_key_seq;
+#define EN_KEY_MAGIC 0x454E554DULL /* "ENUM" */
+#define EN_KEY_BOUND 0xffffffU
+/* Saturated bounded issuer: a CAS claims the next serial only when
+ * it still fits the bound - past the bound the counter is NEVER
+ * advanced again, so an old dev_key can never be re-issued and
+ * repeated attaches keep refusing (same rule as the HC's
+ * next_incarnation). */
+static int en_key_issue(unsigned *out)
+{
+	unsigned old;
+	for(;;){
+		old=en_key_seq;
+		if(old>=EN_KEY_BOUND)return I9100_EHCI_BUSY;
+		if(__sync_bool_compare_and_swap(&en_key_seq,old,old+1)){
+			*out=old+1;return 0;}
+	}
+}
 static int evalid(struct i9100_usb_enum *en)
 {return en&&en->self==(uintptr_t)en;}
 
@@ -333,8 +357,20 @@ int i9100_usb_enum_init(struct i9100_usb_enum *en,int enabled,
 	if(evalid(en)&&en->initialized)return I9100_ENUM_STATE;
 	memset(en,0,sizeof(*en));
 	en->self=(uintptr_t)en;en->ehci=ehci;en->io=*io;
-	en->slot=-1;en->debt_port=-1;
-	en->enabled=enabled==1;en->initialized=1;
+	en->slot=-1;en->debt_port=-1;en->claimed_port=-1;
+	en->claimed_addr=-1;
+	en->enabled=enabled==1;
+	/* A disabled attach takes no device identity: the bounded key
+	 * space is only consumed by an object that may actually talk
+	 * to a device - OFF paths never burn a serial. */
+	if(en->enabled){
+		unsigned seq;
+		rc=en_key_issue(&seq);
+		if(rc)return rc; /* bounded key space saturated -
+		                  * never wraps into an old identity */
+		en->dev_key=(EN_KEY_MAGIC<<32)|(uint64_t)seq;
+	}
+	en->initialized=1;
 	if(en->enabled){
 		rc=i9100_ehci_consumer_acquire(ehci);
 		if(rc){en->initialized=0;return rc;}
@@ -356,9 +392,16 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 		port>=I9100_HSIC_MIN_PORTS)return I9100_ENUM_ARGUMENT;
 	rc=en->io.lock(en->io.cookie);
 	if(rc)return I9100_EHCI_BUSY;
-	if(!en->enabled||en->closed||!en->held)
+	if(!en->enabled||en->closed||en->closing||!en->held)
 	{en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
 	if(en->running){en->io.unlock(en->io.cookie);return I9100_EHCI_BUSY;}
+	/* A bound broker pins THIS object: a new sequence would reset
+	 * the port and re-address the device underneath it.  Refuse
+	 * while any child hold or transitory work lease lives - the
+	 * broker must fully unbind and every in-flight qualification
+	 * publish must end first. */
+	if(en->children||en->workers){en->io.unlock(en->io.cookie);
+		return I9100_EHCI_BUSY;}
 	/* Old debt first: a previous sequence that left a live receipt
 	 * (unretired LINKED or uncollected result) is explicitly settled
 	 * by the SAME owner before any new sequence - never silently
@@ -374,8 +417,9 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 	if(en->debt_port>=0&&
 		i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port)){
-		rc=i9100_ehci_port_reset_settle(en->ehci,
-			(unsigned)en->debt_port,left_us(en));
+		rc=i9100_ehci_enum_port_reset_settle(en->ehci,
+			(unsigned)en->debt_port,left_us(en),
+			(uintptr_t)en);
 		if(rc||i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port)){
 			en->io.unlock(en->io.cookie);
@@ -383,6 +427,40 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 		}
 		en->debt_port=-1;
 	}
+	/* Physical-port exclusivity BEFORE any device-state change:
+	 * the wire port (and the default address behind it) belongs
+	 * to one enumerator at a time - a second EN on this port is
+	 * refused here with zero register writes, while the old
+	 * binding, its children and its QH/result debt stay live. */
+	if(en->claimed_port<0){
+		rc=i9100_ehci_enum_port_claim(en->ehci,port,
+			(uintptr_t)en);
+		if(rc){en->io.unlock(en->io.cookie);return rc;}
+		en->claimed_port=(int)port;
+	}else if(en->claimed_port!=(int)port){
+		en->io.unlock(en->io.cookie);return I9100_EHCI_BUSY;
+	}
+	/* Bus-address exclusivity on the SAME controller: every port
+	 * is one shared bus - a configured address may belong to a
+	 * single live device.  The fixed CP address is claimed
+	 * controller-wide before anything changes state, so a second
+	 * enumerator on ANOTHER port cannot re-address the bus
+	 * underneath the live binding either. */
+	if(en->claimed_addr<0){
+		rc=i9100_ehci_enum_addr_claim(en->ehci,NEW_ADDR,
+			(uintptr_t)en);
+		if(rc){en->io.unlock(en->io.cookie);return rc;}
+		en->claimed_addr=(int)NEW_ADDR;
+	}else if(en->claimed_addr!=(int)NEW_ADDR){
+		en->io.unlock(en->io.cookie);return I9100_EHCI_BUSY;
+	}
+	/* Ordered state-change barrier: BEFORE the port can be reset
+	 * and the device re-addressed, the previous binding stops
+	 * admitting new work inside this same lock domain.  The epoch
+	 * only advances when a new SET_CONFIGURATION actually lands -
+	 * the old generation's credentials must still settle through
+	 * their own owner path. */
+	en->device_valid=0;
 	en->running=1;r=&en->r;
 	memset(r,0,sizeof(*r));r->phase=I9100_ENUM_PORT;
 	r->cdc_data_intf=0xff;
@@ -400,8 +478,8 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 			/* record the port BEFORE the call: an assert that
 			 * landed is this object's debt even on failure */
 			en->debt_port=(int)port;
-			rc=i9100_ehci_port_reset_budget(en->ehci,port,
-				left_us(en));
+			rc=i9100_ehci_enum_port_reset_budget(en->ehci,
+				port,left_us(en),(uintptr_t)en);
 			if(!i9100_ehci_port_reset_debt(en->ehci,port))
 				en->debt_port=-1;
 			if(rc)rc=fail(en,rc);
@@ -582,8 +660,17 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 				/* the SET_CONFIGURATION status may really have
 				 * landed while the whole sequence ran late: the
 				 * applied fact is recorded, but the sequence
-				 * still answers TIMEOUT/FAILED honestly. */
-				if(landed)r->configured=1;
+				 * still answers TIMEOUT/FAILED honestly.  A
+				 * landed configuration is also the device-
+				 * generation boundary: epoch++ so the previous
+				 * generation's endpoint/request credentials can
+				 * never be used against this device; epoch
+				 * exhaustion saturates (valid stays 0) instead
+				 * of aliasing generation zero. */
+				if(landed){r->configured=1;
+					if(++en->device_epoch)
+						en->device_valid=1;
+					else en->device_epoch=~0U;}
 				if(rc)rc=fail(en,rc);
 			}
 		}
@@ -609,8 +696,9 @@ int i9100_usb_enum_cancel(struct i9100_usb_enum *en)
 	if(!rc&&en->debt_port>=0&&
 		i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port)){
-		rc=i9100_ehci_port_reset_settle(en->ehci,
-			(unsigned)en->debt_port,60000U);
+		rc=i9100_ehci_enum_port_reset_settle(en->ehci,
+			(unsigned)en->debt_port,60000U,
+			(uintptr_t)en);
 		if(!rc&&!i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port))
 			en->debt_port=-1;
@@ -626,6 +714,21 @@ int i9100_usb_enum_close(struct i9100_usb_enum *en)
 	if(evalid(en)&&en->closed&&!en->initialized)return 0;
 	if(!evalid(en))return I9100_ENUM_ARGUMENT;
 	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	/* A bound broker pins this enumerator: the child hold must
+	 * drop (endpoints closed, debts settled) and no in-flight
+	 * qualification publish may be live before the EN - and with
+	 * it the EHCI consumer lease - can be released. */
+	if(en->children||en->workers){en->io.unlock(en->io.cookie);
+		return I9100_EHCI_BUSY;}
+	/* Terminal-lifecycle gate FIRST: everything below releases
+	 * identity this object may only partially hold after a
+	 * failed step - receipts, RESET debt, address, port,
+	 * consumer lease.  Seal new admissions in THIS same lock
+	 * hold so a half-released object can never bind, hold
+	 * children, lease workers or re-enumerate; a same-owner
+	 * close retry is the only way forward and a successful
+	 * close drops every reference. */
+	en->closing=1;
 	/* Our own debt first: a still-linked or uncollected result
 	 * means cleanup has to succeed before the consumer lease -
 	 * and with it the close barrier - may drop. */
@@ -641,8 +744,9 @@ int i9100_usb_enum_close(struct i9100_usb_enum *en)
 	if(en->debt_port>=0&&
 		i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port)){
-		rc=i9100_ehci_port_reset_settle(en->ehci,
-			(unsigned)en->debt_port,60000U);
+		rc=i9100_ehci_enum_port_reset_settle(en->ehci,
+			(unsigned)en->debt_port,60000U,
+			(uintptr_t)en);
 		if(rc||i9100_ehci_port_reset_debt(en->ehci,
 			(unsigned)en->debt_port)){
 			en->io.unlock(en->io.cookie);
@@ -651,12 +755,137 @@ int i9100_usb_enum_close(struct i9100_usb_enum *en)
 	}
 	en->debt_port=-1;
 	en->running=0;
+	/* Surrender the bus-address and wire-port grants only after
+	 * every own debt above is proven settled - a freed address or
+	 * port may be handed to the next enumerator immediately. */
+	if(en->claimed_addr>=0){
+		rc=i9100_ehci_enum_addr_release(en->ehci,
+			(unsigned)en->claimed_addr,(uintptr_t)en);
+		if(rc){en->io.unlock(en->io.cookie);return rc;}
+		en->claimed_addr=-1;
+	}
+	if(en->claimed_port>=0){
+		rc=i9100_ehci_enum_port_release(en->ehci,
+			(unsigned)en->claimed_port,(uintptr_t)en);
+		if(rc){en->io.unlock(en->io.cookie);return rc;}
+		en->claimed_port=-1;
+	}
 	if(en->held){
 		rc=i9100_ehci_consumer_release(en->ehci);
 		if(rc){en->io.unlock(en->io.cookie);return rc;}
 		en->held=0;
 	}
 	en->enabled=0;en->initialized=0;en->closed=1;
+	en->io.unlock(en->io.cookie);
+	return 0;
+}
+
+int i9100_usb_enum_binding(struct i9100_usb_enum *en,
+	struct i9100_usb_enum_binding *out)
+{
+	int rc;
+	if(!out)return I9100_ENUM_ARGUMENT;
+	memset(out,0,sizeof(*out));
+	if(!evalid(en))return I9100_ENUM_ARGUMENT;
+	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	/* The binding is only ever read out of the REAL result
+	 * cache: a DONE phase, no subject error, a landed
+	 * SET_CONFIGURATION, a proven XMM three-pipe profile and
+	 * the NORMAL identity - plus the live generation flag.
+	 * Nothing caller-supplied ever becomes device identity. */
+	if(en->initialized&&!en->closed&&!en->closing&&
+		en->device_valid&&
+		en->r.phase==I9100_ENUM_DONE&&!en->r.error&&
+		en->r.configured&&en->r.xmm_ok&&
+		en->r.profile==I9100_ENUM_PROF_NORMAL){
+		out->valid=1;
+		out->dev_key=en->dev_key;
+		out->dev_gen=en->device_epoch;
+		out->address=en->r.address;
+		out->vid=en->r.vid;out->pid=en->r.pid;
+		out->profile=en->r.profile;
+		out->xmm=en->r.xmm;
+	}
+	en->io.unlock(en->io.cookie);
+	return 0;
+}
+
+int i9100_usb_enum_child_hold(struct i9100_usb_enum *en)
+{
+	int rc;
+	if(!evalid(en)||!en->initialized||en->closed||en->closing)
+		return I9100_ENUM_STATE;
+	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	if(!en->initialized||en->closed||en->closing){
+		en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
+	if(en->children==~0U){en->io.unlock(en->io.cookie);
+		return I9100_EHCI_BUSY;}
+	en->children++;
+	en->io.unlock(en->io.cookie);
+	return 0;
+}
+
+int i9100_usb_enum_child_release(struct i9100_usb_enum *en)
+{
+	int rc;
+	if(!evalid(en))return I9100_ENUM_ARGUMENT;
+	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	if(!en->children){en->io.unlock(en->io.cookie);
+		return I9100_ENUM_STATE;}
+	en->children--;
+	en->io.unlock(en->io.cookie);
+	return 0;
+}
+
+int i9100_usb_enum_invalidate(struct i9100_usb_enum *en)
+{
+	int rc;
+	if(!evalid(en))return I9100_ENUM_ARGUMENT;
+	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	/* Linearized with the qualification lease: a consumer that
+	 * just proved the binding live may be mid-publish - while
+	 * any worker lease is held this answers BUSY and nothing is
+	 * invalidated, so a successful invalidate NEVER lands on a
+	 * freshly linked request. */
+	if(en->workers){en->io.unlock(en->io.cookie);
+		return I9100_EHCI_BUSY;}
+	/* Ordered first half of a device-state change: the binding
+	 * stops admitting new work NOW; old credentials keep their
+	 * settlement rights until their owner reaps them. */
+	en->device_valid=0;
+	en->io.unlock(en->io.cookie);
+	return 0;
+}
+
+int i9100_usb_enum_work_begin(struct i9100_usb_enum *en,
+	uint64_t dev_key,unsigned dev_gen)
+{
+	int rc;
+	if(!evalid(en)||!en->initialized)return I9100_ENUM_ARGUMENT;
+	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	/* The lease IS this lock hold: the binding validity check,
+	 * the pinned generation and the worker pin are one atomic
+	 * hold - an invalidate cannot slip between the read and the
+	 * publish, and the release below is an unconditional unlock
+	 * that can never be refused or lost. */
+	if(en->closed||en->closing||!en->device_valid||
+		en->dev_key!=dev_key||en->device_epoch!=dev_gen){
+		en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
+	if(en->workers==~0U){en->io.unlock(en->io.cookie);
+		return I9100_EHCI_BUSY;}
+	en->workers++;
+	/* en->io.lock STAYS HELD - dropped only by work_end(). */
+	return 0;
+}
+
+int i9100_usb_enum_work_end(struct i9100_usb_enum *en)
+{
+	/* Infallible release: the matching work_begin left the EN
+	 * lock held, so this always ends in the same ordered unlock -
+	 * no acquire, no refusal, no lost lease.  Callers pair this
+	 * exactly once per successful begin. */
+	if(!en)return I9100_ENUM_ARGUMENT;
+	if(en->workers)en->workers--;
 	en->io.unlock(en->io.cookie);
 	return 0;
 }

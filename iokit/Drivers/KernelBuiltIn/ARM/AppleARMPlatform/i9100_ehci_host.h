@@ -228,6 +228,19 @@ struct i9100_ehci_host {
 	                              * dropped; later no-match opens
 	                              * must report dt UNKNOWN, not a
 	                              * guessed DATA0 */
+	/* Physical-port enumeration grant: the wire port is a single
+	 * shared resource - while one enumerator owns it, a second
+	 * EN object's reset/re-address sequence is BUSY before the
+	 * first register write, so address-6 reuse can never
+	 * collide with the old binding's live debt. */
+	uintptr_t enum_port[I9100_HSIC_MIN_PORTS];
+	/* USB device-address grant: every port on this controller is
+	 * the SAME shared bus - a configured device address may be
+	 * owned by exactly one enumerator at a time, on ANY port.
+	 * The fixed CP address behind a live binding is claimed
+	 * controller-wide, so a second device on another port can
+	 * never be configured onto an address that still answers. */
+	uintptr_t enum_addr[128];
 };
 
 struct i9100_ehci_status {
@@ -369,6 +382,37 @@ unsigned i9100_ehci_port_reset_debt(struct i9100_ehci_host *e,
 	unsigned port);
 int i9100_ehci_port_reset_settle(struct i9100_ehci_host *e,
 	unsigned port,unsigned budget_us);
+/* Physical enumeration-port grant: claim() marks `port` as owned
+ * by `owner` and refuses BUSY while another principal holds it;
+ * release() drops the grant only for the same owner (idempotent -
+ * releasing an unheld or self-held port is a no-op, a foreign
+ * owner is STATE).  Pure lock-domain state, zero register I/O. */
+int i9100_ehci_enum_port_claim(struct i9100_ehci_host *e,
+	unsigned port,uintptr_t owner);
+int i9100_ehci_enum_port_release(struct i9100_ehci_host *e,
+	unsigned port,uintptr_t owner);
+/* Device-address grant on this controller's shared bus: claim()
+ * marks `addr` (1..127) as owned and refuses BUSY while another
+ * principal holds it - the grant outlives one failed sequence and
+ * is surrendered only at the owner's close, so a live binding's
+ * address can never be re-assigned to a device on another port.
+ * release() drops the grant only for the same owner.  Pure
+ * lock-domain state, zero register I/O. */
+int i9100_ehci_enum_addr_claim(struct i9100_ehci_host *e,
+	unsigned addr,uintptr_t owner);
+int i9100_ehci_enum_addr_release(struct i9100_ehci_host *e,
+	unsigned addr,uintptr_t owner);
+/* Credentialed RESET path: identical to the public budget/settle
+ * entries but carries the enumeration-port owner.  While
+ * enum_port[port] is granted, only that owner may assert or
+ * settle RESET on the port - the uncredentialed entries pass
+ * owner 0 and are refused BUSY on a granted port BEFORE any
+ * register I/O, so a raw caller can never drive device-state
+ * change underneath a live enumeration. */
+int i9100_ehci_enum_port_reset_budget(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us,uintptr_t owner);
+int i9100_ehci_enum_port_reset_settle(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us,uintptr_t owner);
 /* Engine-idle probe for the DMA guard: returns 0 only when the HC
  * provably cannot touch the given buffer (desc = pool, data = slot).
  * This is the only legitimate is_idle source for the bound buffers. */

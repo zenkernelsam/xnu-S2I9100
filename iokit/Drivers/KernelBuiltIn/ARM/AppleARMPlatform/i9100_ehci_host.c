@@ -1347,8 +1347,8 @@ static int port_reset_settle_locked(struct i9100_ehci_host *e,
 	return rc;
 }
 
-int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
-	unsigned port,unsigned budget_us)
+int i9100_ehci_enum_port_reset_budget(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us,uintptr_t owner)
 {
 	uint32_t psc;int rc;
 	uint64_t start,dl,last;unsigned stall;
@@ -1361,6 +1361,12 @@ int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
 	if(budget_us<=50000U)return I9100_EHCI_ARGUMENT;
 	rc=enter(e);if(rc)return rc;
 	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	/* RESET drives a device-state change: while the wire port is
+	 * granted to an enumerator, only that owner may pulse it - a
+	 * raw or foreign caller is refused inside this same lock hold,
+	 * before the first read or write. */
+	if(e->enum_port[port]&&e->enum_port[port]!=owner){
+		leave(e);return I9100_EHCI_BUSY;}
 	start=e->io.now_ns(e->io.cookie);
 	dl=start+(uint64_t)budget_us*1000ULL;
 	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
@@ -1416,6 +1422,13 @@ int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
 	leave(e);return rc;
 }
 
+int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us)
+{
+	/* Uncredentialed caller: refused on a granted port. */
+	return i9100_ehci_enum_port_reset_budget(e,port,budget_us,0);
+}
+
 unsigned i9100_ehci_port_reset_debt(struct i9100_ehci_host *e,
 	unsigned port)
 {
@@ -1426,24 +1439,97 @@ unsigned i9100_ehci_port_reset_debt(struct i9100_ehci_host *e,
 	leave(e);return d;
 }
 
-int i9100_ehci_port_reset_settle(struct i9100_ehci_host *e,
-	unsigned port,unsigned budget_us)
+int i9100_ehci_enum_port_reset_settle(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us,uintptr_t owner)
 {
 	int rc;
 	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return I9100_EHCI_ARGUMENT;
 	if(!e->initialized||e->closed)return I9100_EHCI_DISABLED;
 	rc=enter(e);if(rc)return rc;
+	/* Same grant gate as the assert path: deasserting another
+	 * enumerator's line is a device-state change too. */
+	if(e->enum_port[port]&&e->enum_port[port]!=owner){
+		leave(e);return I9100_EHCI_BUSY;}
 	(void)budget_us; /* a single bounded deassert + readback
 	 * attempt - the caller may retry within ITS budget */
 	rc=port_reset_settle_locked(e,port);
 	leave(e);return rc;
 }
 
+int i9100_ehci_port_reset_settle(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us)
+{
+	return i9100_ehci_enum_port_reset_settle(e,port,budget_us,0);
+}
+
 int i9100_ehci_port_reset(struct i9100_ehci_host *e,unsigned port)
 {
 	/* Classic entry: the original worst case - the 50ms pulse plus
 	 * the full 80ms PE bias window. */
-	return i9100_ehci_port_reset_budget(e,port,130000U);
+	return i9100_ehci_enum_port_reset_budget(e,port,130000U,0);
+}
+
+/* Wire-port enumeration grant: the physical port and the default
+ * device address behind it are a single shared resource.  A second
+ * enumerator must be refused BEFORE it can write RESET - pure
+ * lock-domain state, no register I/O at all.  The grant outlives
+ * one failed sequence and is only surrendered at the owner's
+ * close, so a stale binding's live debt can never be re-addressed
+ * underneath by a competing EN object. */
+int i9100_ehci_enum_port_claim(struct i9100_ehci_host *e,
+	unsigned port,uintptr_t owner)
+{
+	int rc;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS||!owner)
+		return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(e->enum_port[port]&&e->enum_port[port]!=owner)
+		{leave(e);return I9100_EHCI_BUSY;}
+	e->enum_port[port]=owner;
+	leave(e);return 0;
+}
+
+int i9100_ehci_enum_port_release(struct i9100_ehci_host *e,
+	unsigned port,uintptr_t owner)
+{
+	int rc;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS||!owner)
+		return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(e->enum_port[port]&&e->enum_port[port]!=owner)
+		{leave(e);return I9100_EHCI_STATE;}
+	e->enum_port[port]=0;
+	leave(e);return 0;
+}
+
+/* Shared-bus device-address grant: ports are only wires onto the
+ * same address space - while a configured address is owned, no
+ * other enumerator may hand it to a device on ANY port.  Pure
+ * lock-domain state, zero register I/O. */
+int i9100_ehci_enum_addr_claim(struct i9100_ehci_host *e,
+	unsigned addr,uintptr_t owner)
+{
+	int rc;
+	if(!valid(e)||!addr||addr>127U||!owner)
+		return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(e->enum_addr[addr]&&e->enum_addr[addr]!=owner)
+		{leave(e);return I9100_EHCI_BUSY;}
+	e->enum_addr[addr]=owner;
+	leave(e);return 0;
+}
+
+int i9100_ehci_enum_addr_release(struct i9100_ehci_host *e,
+	unsigned addr,uintptr_t owner)
+{
+	int rc;
+	if(!valid(e)||!addr||addr>127U||!owner)
+		return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(e->enum_addr[addr]&&e->enum_addr[addr]!=owner)
+		{leave(e);return I9100_EHCI_STATE;}
+	e->enum_addr[addr]=0;
+	leave(e);return 0;
 }
 
 /* Engine-idle truth for the DMA guard: the pool is idle only when the
