@@ -24,6 +24,9 @@ int main(void){
  assert(!i9100_ls_file_match("/var/mobile/Library/CachesElsewhere") && !i9100_ls_file_match("/Applications/AppStore.app.extra"));
  assert(i9100_ls_file_match("/Applications/Maps.app/Icon@2x.png"));
  assert(i9100_ls_file_match("/Library/Wallpaper/iPhone/100@2x~iphone.png"));
+ assert(i9100_ls_file_match("/System/Library/PreferenceBundles/Wallpaper.bundle/Info.plist"));
+ assert(i9100_ls_file_match("/System/Library/PreferenceBundles/Wallpaper.bundle/Wallpaper"));
+ assert(!i9100_ls_file_match("/System/Library/PreferenceBundles/Wallpaper.bundle.backup/Wallpaper"));
  assert(i9100_ls_file_match("/private/var/mobile/Library/SpringBoard/HomeBackground.cpbitmap"));
  assert(!i9100_ls_file_match("/Library/WallpaperOld/image.png"));
  i9100_ls_file_publish(69,0x1234,5,0,7,0xffffffff,0x601,0600,0,path,0,0,0,0x123,0x456,1);

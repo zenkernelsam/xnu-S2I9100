@@ -18,6 +18,7 @@ static int i9100_ls_file_match(const char *path)
         "/var/mobile/Library/SpringBoard",
         "/var/mobile/Library/Preferences/com.apple.springboard.plist",
         "/Library/Wallpaper",
+        "/System/Library/PreferenceBundles/Wallpaper.bundle",
         "/Applications/AppStore.app",
         "/Applications/Maps.app",
         "/Applications/MobileNotes.app",
