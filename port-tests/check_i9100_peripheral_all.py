@@ -42,10 +42,11 @@ C_SOURCES = [
     "i9100_modem_cp.c",
     "i9100_hsic_host.c",
     "i9100_ehci_host.c",
+    "i9100_usb_enumeration.c",
     "i9100_usb_phy_shared.c",
 ]
 CPP_SOURCES = ["i9100_dma_native.cpp", "i9100_peripheral_native.cpp", "i9100_emmc_boot.cpp", "i9100_emmc_clock_native.cpp", "i9100_emmc_worker.cpp",
-               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_ehci_host_native.cpp", "i9100_usb_phy_shared_native.cpp"]
+               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_ehci_host_native.cpp", "i9100_usb_enumeration_native.cpp", "i9100_usb_phy_shared_native.cpp"]
 TESTS = [
     ("i9100_emmc_clock_test.c", ["i9100_emmc_clock.c"]),
     ("i9100_emmc_clock_native_test.cpp", ["i9100_emmc_clock.c","i9100_emmc_host.c","i9100_emmc.c",
@@ -151,6 +152,14 @@ TESTS = [
         "i9100_peripheral_board.c", "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
         "i9100_irq_cascade.c", "i9100_hsic_host.c", "i9100_dma_guard.c", "i9100_ehci_host.c",
         "i9100_hsic_host_native.cpp", "i9100_dma_native.cpp", "i9100_ehci_host_native.cpp"]),
+    ("i9100_usb_enumeration_test.c", ["i9100_hsic_host.c", "i9100_dma_guard.c", "i9100_ehci_host.c",
+        "i9100_usb_enumeration.c", "i9100_modem_sipc4.c"]),
+    ("i9100_usb_enumeration_native_test.cpp", ["i9100_gpio_broker.c", "i9100_clock_gates.c", "i9100_irq_registry.c",
+        "i9100_peripheral_board.c", "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
+        "i9100_irq_cascade.c", "i9100_hsic_host.c", "i9100_dma_guard.c", "i9100_ehci_host.c",
+        "i9100_usb_enumeration.c", "i9100_modem_sipc4.c",
+        "i9100_hsic_host_native.cpp", "i9100_dma_native.cpp", "i9100_ehci_host_native.cpp",
+        "i9100_usb_enumeration_native.cpp"]),
     ("i9100_usb_phy_shared_test.c", ["i9100_usb_phy_shared.c"]),
     ("i9100_usb_phy_shared_native_test.cpp", ["i9100_gpio_broker.c", "i9100_clock_gates.c", "i9100_irq_registry.c",
         "i9100_peripheral_board.c", "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
@@ -289,7 +298,7 @@ def main():
                         from check_i9100_emmc_matching import prepare as prepare_matching
                         test_override,_,_=prepare_matching(e);host_defines=('I9100_EMMC_MATCH_ENGINE=1',)
                         (test_override.parent/'i9100_emmc_dma_facade.inc').write_bytes((REPO/'port-tests/i9100_emmc_dma_facade.inc').read_bytes())
-                if test=='i9100_ehci_host_native_test.cpp':
+                if test in ('i9100_ehci_host_native_test.cpp','i9100_usb_enumeration_native_test.cpp'):
                     from i9100_emmc_dma_model import prepare as prepare_dma
                     overrides=prepare_dma(e)
                 if test in ('i9100_mfc_native_test.cpp','i9100_mfc_board_native_test.cpp','i9100_mfc_worker_test.cpp','i9100_mfc_ownership_regression_test.cpp'):
@@ -300,7 +309,7 @@ def main():
                             [name for name in sources if name.endswith(".cpp")],
                             libraries=["crypto","pthread"] if test in ("i9100_mfc_worker_test.cpp","i9100_mfc_ownership_regression_test.cpp") else ["crypto"] if test in ("i9100_bcm_worker_test.cpp","i9100_bt_worker_test.cpp","i9100_bt_control_test.cpp","i9100_mfc_native_test.cpp","i9100_mfc_board_native_test.cpp") else ["pthread"] if test in emmc_native or test in ("i9100_power_shared_test.cpp","i9100_power_haptic_test.cpp","i9100_haptic_worker_test.cpp","i9100_emmc_clock_native_test.cpp") else (),
                             source_overrides=overrides,
-                            wrapped_functions=("i9100_hsic_host_child_read","i9100_hsic_host_child_write") if test=="i9100_ehci_host_native_test.cpp" else
+                            wrapped_functions=("i9100_hsic_host_child_read","i9100_hsic_host_child_write") if test in ("i9100_ehci_host_native_test.cpp","i9100_usb_enumeration_native_test.cpp") else
                             ("i9100_gpio_output","i9100_gpio_release") if test=="i9100_modem_cp_native_test.cpp" else
                             ("i9100_sdio_init",) if test=="i9100_native_sdio_success_test.cpp" else
                             ("i9100_uart_bt_init","i9100_bt_worker_stream_open") if test=="i9100_bt_control_test.cpp" else
@@ -312,7 +321,7 @@ def main():
                             ("i9100_camera_mmio_read","i9100_camera_mmio_write") if test in emmc_native or test in ("i9100_camera_native_test.cpp","i9100_mfc_native_test.cpp","i9100_mfc_board_native_test.cpp","i9100_mfc_worker_test.cpp","i9100_mfc_ownership_regression_test.cpp","i9100_emmc_clock_native_test.cpp") else
                             ("i9100_ring_mmio_read","i9100_ring_mmio_write") if test in
                             ("i9100_pl330_ring_native_test.cpp","i9100_audio_gated_pipeline_test.cpp","i9100_audio_gated_user_test.cpp") else (),
-                            extra_sdk=REPO/'port-tests/emmc-native-sdk' if test=='i9100_ehci_host_native_test.cpp' else
+                            extra_sdk=REPO/'port-tests/emmc-native-sdk' if test in ('i9100_ehci_host_native_test.cpp','i9100_usb_enumeration_native_test.cpp') else
                             REPO/'port-tests/bt-control-sdk' if test=='i9100_bt_control_test.cpp' else
                             REPO/'port-tests/emmc-storage-sdk' if test in ('i9100_emmc_storage_test.cpp','i9100_emmc_boot_test.cpp','i9100_emmc_matching_test.cpp','i9100_emmc_clock_native_test.cpp','i9100_emmc_worker_test.cpp') else
                             REPO/'port-tests/emmc-native-sdk' if test in ('i9100_emmc_native_test.cpp','i9100_emmc_sdr_native_test.cpp','i9100_emmc_idmac_native_test.cpp') else

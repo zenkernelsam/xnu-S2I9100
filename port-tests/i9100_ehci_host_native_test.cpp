@@ -257,10 +257,46 @@ static void cancel_xfer(void)
 	assert(x.state==I9100_EHCI_X_CANCELLED);
 	teardown(c,h,e);
 }
+/* RESET debt across a dying clock: the assert landed before the
+ * provider dropped, so the line may still be asserted.  Close is
+ * refused while the deassert is unproven; once the clock returns the
+ * same-owner settle performs a real deassert + readback, clears the
+ * debt and the object, and the model shows RESET released. */
+static void reset_debt(void)
+{
+	i9100_peripheral_native *c=setup_all();
+	i9100_hsic_host_native *h=open_hsic(c);
+	i9100_ehci_host_native *e=open_ehci(c,h);
+	assert(!i9100_ehci_host_native_enable(e));
+	static int once;once=0;
+	i9100_iodelay_pump=[](unsigned us){(void)us;
+		if(!once){once=1;nprov.clock_held=0;}};
+	assert(i9100_ehci_host_native_port_reset_budget(e,1,60000)!=0);
+	assert(nm.portsc[1]&I9100_EHCI_PSC_RESET); /* still asserted */
+	assert(i9100_ehci_host_native_port_reset_debt(e,1)==1);
+	assert(i9100_ehci_host_native_close(&e)!=0&&e); /* retained */
+	i9100_iodelay_pump=0;nprov.clock_held=1;
+	assert(!i9100_ehci_host_native_port_reset_settle(e,1,60000));
+	assert(!(nm.portsc[1]&I9100_EHCI_PSC_RESET));
+	assert(!i9100_ehci_host_native_port_reset_debt(e,1));
+	/* phase 2: the controller's OWN close must settle a fresh debt
+	 * inside its locked section once the clock returns - no explicit
+	 * settle call, no re-entering public entry. */
+	once=0;i9100_iodelay_pump=[](unsigned us){(void)us;
+		if(!once){once=1;nprov.clock_held=0;}};
+	assert(i9100_ehci_host_native_port_reset_budget(e,1,60000)!=0);
+	assert(nm.portsc[1]&I9100_EHCI_PSC_RESET);
+	assert(i9100_ehci_host_native_port_reset_debt(e,1)==1);
+	i9100_iodelay_pump=0;nprov.clock_held=1;
+	assert(!i9100_ehci_host_native_close(&e)&&!e); /* self-settled */
+	assert(!(nm.portsc[1]&I9100_EHCI_PSC_RESET));
+	teardown(c,h,e);
+}
 int main()
 {
 	disabled();control_in();control_out();close_barrier();
 	iaa_dead();clock_lost();concurrent_cdc();cancel_xfer();
+	reset_debt();
 	printf("ehci-native: all scenarios passed\n");
 	return 0;
 }

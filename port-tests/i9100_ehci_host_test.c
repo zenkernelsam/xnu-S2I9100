@@ -317,6 +317,88 @@ static void t_child_barrier(void)
 	CHK(i9100_ehci_close(&T.e)==0);
 	CHK(i9100_hsic_host_close(&T.host)==0);
 }
+/* RESET hardware debt: the assert write landed before the clock
+ * dropped, so the deassert can never be proven - the debt is
+ * recorded on OUR port, controller close retains the object, and a
+ * same-owner settle after the clock returns performs a real
+ * deassert + readback before the object may die. */
+static unsigned debt_once;
+static void debt_delay(void *c,unsigned us)
+{
+	struct i9100_ehci_model *m=c;
+	if(us==1000U&&!debt_once){debt_once=1;m->h.clock_held=0;}
+	m->h.ns+=(uint64_t)us*1000ULL;ehci_tick(m);
+}
+static void t_reset_debt(void)
+{
+	uint32_t psc;
+	CHK(setup_running()==0);
+	debt_once=0;T.e.io.delay_us=debt_delay;
+	CHK(i9100_ehci_port_reset_budget(&T.e,I9100_HSIC_MODEM_PORT,
+		200000)!=0);
+	CHK(T.m.portsc[1]&I9100_EHCI_PSC_RESET); /* possibly held */
+	CHK(i9100_ehci_port_reset_debt(&T.e,I9100_HSIC_MODEM_PORT)==1);
+	CHK(i9100_ehci_port_reset_debt(&T.e,2)==0); /* never foreign */
+	CHK(i9100_ehci_close(&T.e)!=0); /* unproven line: retained */
+	CHK(T.e.initialized==1&&!T.e.closed);
+	T.e.io.delay_us=ehci_delay2;T.m.h.clock_held=1;
+	CHK(i9100_ehci_port_reset_settle(&T.e,I9100_HSIC_MODEM_PORT,
+		60000)==0);
+	CHK(i9100_ehci_port_status(&T.e,I9100_HSIC_MODEM_PORT,&psc)==0);
+	CHK(!(psc&I9100_EHCI_PSC_RESET)); /* model: line released */
+	CHK(i9100_ehci_port_reset_debt(&T.e,I9100_HSIC_MODEM_PORT)==0);
+	/* phase 2: a FRESH debt must be settled by the controller's
+	 * own close inside its locked section - no explicit settle,
+	 * no re-entering public entry on a held lock. */
+	debt_once=0;T.e.io.delay_us=debt_delay;
+	CHK(i9100_ehci_port_reset_budget(&T.e,I9100_HSIC_MODEM_PORT,
+		200000)!=0);
+	CHK(T.m.portsc[1]&I9100_EHCI_PSC_RESET);
+	CHK(i9100_ehci_port_reset_debt(&T.e,I9100_HSIC_MODEM_PORT)==1);
+	T.e.io.delay_us=ehci_delay2;T.m.h.clock_held=1;
+	CHK(i9100_ehci_close(&T.e)==0); /* close self-settles */
+	CHK(!(T.m.portsc[1]&I9100_EHCI_PSC_RESET));
+	CHK(T.e.closed==1);
+	CHK(i9100_hsic_host_close(&T.host)==0);
+}
+/* Backwards monotonic clock during the pulse is an immediate
+ * bounded failure, never an unsigned wrap into a completed 50ms. */
+static unsigned back_once;
+static void back_delay(void *c,unsigned us)
+{
+	struct i9100_ehci_model *m=c;
+	if(us==1000U&&!back_once){back_once=1;m->h.ns--;ehci_tick(m);return;}
+	m->h.ns+=(uint64_t)us*1000ULL;ehci_tick(m);
+}
+static void t_reset_backwards(void)
+{
+	uint64_t begin;
+	CHK(setup_running()==0);
+	T.m.h.ns=1000000000ULL;back_once=0;T.e.io.delay_us=back_delay;
+	begin=T.m.h.ns;
+	CHK(i9100_ehci_port_reset_budget(&T.e,I9100_HSIC_MODEM_PORT,
+		200000)!=0);
+	CHK(!(T.m.portsc[1]&I9100_EHCI_PSC_RESET)); /* deasserted */
+	CHK(i9100_ehci_port_reset_debt(&T.e,I9100_HSIC_MODEM_PORT)==0);
+	T.e.io.delay_us=ehci_delay2;
+	CHK(i9100_ehci_close(&T.e)==0);
+	CHK(i9100_hsic_host_close(&T.host)==0);
+	(void)begin;
+}
+/* A budget that cannot cover the spec pulse is refused before any
+ * register I/O at all. */
+static void t_reset_short_budget(void)
+{
+	unsigned reads,writes;
+	CHK(setup_running()==0);
+	reads=T.m.h.reads;writes=T.m.h.writes;
+	CHK(i9100_ehci_port_reset_budget(&T.e,I9100_HSIC_MODEM_PORT,0)!=0);
+	CHK(i9100_ehci_port_reset_budget(&T.e,I9100_HSIC_MODEM_PORT,1)!=0);
+	CHK(T.m.h.reads==reads&&T.m.h.writes==writes);
+	CHK(!(T.m.portsc[1]&I9100_EHCI_PSC_RESET));
+	CHK(i9100_ehci_close(&T.e)==0);
+	CHK(i9100_hsic_host_close(&T.host)==0);
+}
 static void t_no_boot_reject(void)
 {
 	struct i9100_ehci_xsw x;
@@ -397,6 +479,7 @@ int main(void)
 	t_short_in();t_stall();t_xact();t_nak_timeout();t_cancel();
 	t_w1c();t_iaa_dead();t_unreadable();t_clock_lost();
 	t_inflight_write();t_port();t_child_barrier();t_no_boot_reject();
+	t_reset_debt();t_reset_backwards();t_reset_short_budget();
 	t_two_reservations();t_disabled();
 	if(fails){printf("ehci-host: %u FAILURES\n",fails);return 1;}
 	printf("ehci-host: all scenarios passed\n");return 0;

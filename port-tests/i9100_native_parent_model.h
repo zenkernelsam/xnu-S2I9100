@@ -27,7 +27,8 @@ extern "C" int ml_get_interrupts_enabled(){return interrupts;}
 extern "C" int ml_set_interrupts_enabled(int value){int saved=interrupts;interrupts=value!=0;return saved;}
 extern "C" uint64_t mach_absolute_time(){return ns;}
 extern "C" void absolutetime_to_nanoseconds(uint64_t value,uint64_t *out){*out=value;}
-void IODelay(unsigned us){if(!freeze_model_time)ns+=(uint64_t)us*1000U;}
+void (*i9100_iodelay_pump)(unsigned)=0;
+void IODelay(unsigned us){if(!freeze_model_time)ns+=(uint64_t)us*1000U;if(i9100_iodelay_pump)i9100_iodelay_pump(us);}
 void OSSynchronizeIO()
 {
  barriers++;
@@ -54,7 +55,7 @@ void IOMemoryMap::release(){assert(active_allocations);active_allocations--;dele
 void IOMemoryDescriptor::release(){assert(active_allocations);active_allocations--;delete this;}
 static void setup()
 {
- assert(!active_allocations);memory.clear();allocations=fail_alloc=barriers=drop_sdio_release=0;drop_i2c_release=i2c_gate_seen=0;sdio_gate_seen=freeze_model_time=false;ns=0;interrupts=true;
+ assert(!active_allocations);memory.clear();allocations=fail_alloc=barriers=drop_sdio_release=0;drop_i2c_release=i2c_gate_seen=0;sdio_gate_seen=freeze_model_time=false;ns=0;interrupts=true;i9100_iodelay_pump=0;
  memory[0x13800000U].resize(1024);memory[0x13800000U][16/4]=4U;memory[0x13800000U][56/4]=15U;
 }
 static i9100_peripheral_native *parent()

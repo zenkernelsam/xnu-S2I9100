@@ -24,6 +24,8 @@ struct i9100_ehci_host_native {
 	i9100_dma_native *pool,*data[I9100_EHCI_MAX_XFER];
 	struct i9100_ehci_idle_ctx idle_ctx[1+I9100_EHCI_MAX_XFER];
 	uint32_t reserved;
+	unsigned borrows;         /* live native-lifetime loans: close
+	                           * refuses while any are outstanding */
 };
 static volatile uint32_t ehci_reserved;
 static int take(IOLock *l){return l&&ml_get_interrupts_enabled()&&IOLockTryLock(l)?0:-1;}
@@ -207,6 +209,72 @@ int i9100_ehci_host_native_xfer(i9100_ehci_host_native *n,unsigned slot,
 	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
 	rc=i9100_ehci_xfer_status(e,slot,out);leave(n);return rc;
 }
+int i9100_ehci_host_native_collect(i9100_ehci_host_native *n,
+	uint64_t token,struct i9100_ehci_xsw *verdict,
+	uint8_t *dst,unsigned dstcap,unsigned *dstlen)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_collect(e,token,verdict,dst,dstcap,dstlen);
+	leave(n);return rc;
+}
+int i9100_ehci_host_native_consumer_acquire(i9100_ehci_host_native *n)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_consumer_acquire(e);leave(n);return rc;
+}
+int i9100_ehci_host_native_consumer_release(i9100_ehci_host_native *n)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_consumer_release(e);leave(n);return rc;
+}
+struct i9100_ehci_host *i9100_ehci_host_native_core(
+	i9100_ehci_host_native *n)
+{
+	if(!n||!n->reserved)return 0;
+	if(n->core.self!=(uintptr_t)&n->core||n->core.io.cookie!=(void *)n)
+		return 0;
+	return &n->core;
+}
+/* A real native-lifetime loan for in-process consumers: the borrow
+ * pins the object against close/dispose until `unborrow` runs or the
+ * borrower's own C-level hold lands.  A dead object refuses the loan
+ * BEFORE its raw core is ever touched; a live one counts exactly
+ * once per call and is never double-counted or leaked.
+ *
+ * Counter discipline is a single atomic protocol on ALL three
+ * access points: increment and close's observation use the same
+ * __sync builtins as release - a lock-held plain store can never
+ * overwrite a concurrent CAS release, and a release can never be
+ * lost between an observer's load and add. */
+int i9100_ehci_host_native_borrow(i9100_ehci_host_native *n)
+{
+	int e;
+	if(!n||!n->reserved)return I9100_EHCI_ARGUMENT;
+	e=take(n->lifecycle);if(e)return I9100_EHCI_BUSY;
+	if(n->core.self!=(uintptr_t)&n->core||!n->core.initialized||
+		n->core.io.cookie!=(void *)n)
+	{leave(n);return I9100_EHCI_ARGUMENT;}
+	/* lifecycle lock validates the object; the counter itself is
+	 * always __sync so a racing release cannot be lost - and a
+	 * saturated counter refuses rather than wrapping. */
+	if(__sync_fetch_and_add(&n->borrows,0)==~(unsigned)0)
+	{leave(n);return I9100_EHCI_BUSY;}
+	__sync_add_and_fetch(&n->borrows,1);
+	leave(n);return 0;
+}
+void i9100_ehci_host_native_unborrow(i9100_ehci_host_native *n)
+{
+	unsigned cur;
+	if(!n||!n->reserved)return;
+	/* The outstanding loan itself pins the object against free, so
+	 * an atomic release needs no lock and can never touch a dead
+	 * object.  Paired exactly once per borrow - the CAS refuses to
+	 * underflow if that contract is ever broken. */
+	for(cur=__sync_fetch_and_add(&n->borrows,0);cur;
+		cur=__sync_fetch_and_add(&n->borrows,0))
+		if(__sync_val_compare_and_swap(&n->borrows,cur,cur-1)==cur)
+			break;
+}
 int i9100_ehci_host_native_port(i9100_ehci_host_native *n,unsigned port,
 	uint32_t *out)
 {
@@ -217,6 +285,26 @@ int i9100_ehci_host_native_port_reset(i9100_ehci_host_native *n,unsigned port)
 {
 	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
 	rc=i9100_ehci_port_reset(e,port);leave(n);return rc;
+}
+unsigned i9100_ehci_host_native_port_reset_debt(
+	i9100_ehci_host_native *n,unsigned port)
+{
+	struct i9100_ehci_host *e;unsigned d;
+	if(entry(n,&e))return 1;
+	d=i9100_ehci_port_reset_debt(e,port);leave(n);return d;
+}
+int i9100_ehci_host_native_port_reset_settle(
+	i9100_ehci_host_native *n,unsigned port,unsigned budget_us)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_port_reset_settle(e,port,budget_us);
+	leave(n);return rc;
+}
+int i9100_ehci_host_native_port_reset_budget(i9100_ehci_host_native *n,
+	unsigned port,unsigned budget_us)
+{
+	struct i9100_ehci_host *e;int rc=entry(n,&e);if(rc)return rc;
+	rc=i9100_ehci_port_reset_budget(e,port,budget_us);leave(n);return rc;
 }
 int i9100_ehci_host_native_status(i9100_ehci_host_native *n,
 	struct i9100_ehci_status *out)
@@ -231,6 +319,8 @@ int i9100_ehci_host_native_close(i9100_ehci_host_native **owner)
 	if(!n->reserved||take(n->lifecycle))return I9100_EHCI_BUSY;
 	if(n->core.self!=(uintptr_t)&n->core)
 	{leave(n);return I9100_EHCI_ARGUMENT;}
+	if(__sync_fetch_and_add(&n->borrows,0))
+	{leave(n);return I9100_EHCI_BUSY;}
 	int e=i9100_ehci_close(&n->core);
 	if(e){leave(n);return e;}
 	if(n->core.initialized||!n->core.closed)

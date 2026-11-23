@@ -51,6 +51,14 @@ struct i9100_ehci_model {
 	uint8_t *data_cpu[4];uint32_t data_phys[4];
 	uint8_t setup8[8];unsigned setup_len;
 	uint8_t last_out[16];unsigned last_out_len;
+	/* USB device answerer: called on every IN-pid qTD (including the
+	 * len==0 status IN) when set - the hook writes real payload
+	 * bytes into dst and returns the count; -1 = STALL the qTD,
+	 * -2 = NAK (stays ACTIVE).  devaddr is the QH info1 address so
+	 * the device can only answer its own effective address. */
+	int (*answer)(void *cookie,unsigned devaddr,const uint8_t *req8,
+		uint8_t *dst,unsigned cap);
+	void *answer_cookie;
 };
 static __attribute__((unused)) uint32_t *ereg(struct i9100_ehci_model *m,unsigned off)
 {return m->ext?m->ext+off/4U:&m->h.regs[I9100_HSIC_EHCI][off/4U];}
@@ -217,10 +225,21 @@ static __attribute__((unused)) void ehci_exec_qh(struct i9100_ehci_model *m,
 				 * exactly, never a page base. */
 				if(!dp)dp=ehci_cpu(m,ehci_d32(m,td,3));
 				if(pid==1U){
-					if(m->short_len&&len)
+					if(m->answer){
+						int ar=m->answer(m->answer_cookie,
+							(unsigned)(ehci_d32(m,qh,1)&0x7fU),
+							m->setup8,dp,len);
+						if(ar==-2){return;} /* NAK */
+						if(ar<0){tok=(tok&~I9100_EHCI_TOK_ACTIVE)|
+							I9100_EHCI_TOK_HALT;
+							ehci_d32w(m,td,2,tok);
+							ehci_d32w(m,qh,6,tok);
+							return;}
+						done=(unsigned)ar>len?len:(unsigned)ar;
+					}else if(m->short_len&&len)
 						done=len>m->short_len?
 							m->short_len:len;
-					if(dp)memset(dp,m->fill,done);
+					else if(dp)memset(dp,m->fill,done);
 					tok&=~(0x7fffU<<16);
 					tok|=I9100_EHCI_TOK_LEN(len-done);
 					shorty=(len>done)?1U:0;

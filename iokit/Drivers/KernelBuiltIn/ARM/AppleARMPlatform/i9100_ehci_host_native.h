@@ -52,9 +52,37 @@ int i9100_ehci_host_native_poll(i9100_ehci_host_native *);
 int i9100_ehci_host_native_cancel(i9100_ehci_host_native *,unsigned slot);
 int i9100_ehci_host_native_xfer(i9100_ehci_host_native *,unsigned slot,
 	struct i9100_ehci_xsw *);
+/* Protected collect (see i9100_ehci_collect): verdict + payload
+ * copied inside the receipt's lock, then the slot reaps. */
+int i9100_ehci_host_native_collect(i9100_ehci_host_native *,
+	uint64_t token,struct i9100_ehci_xsw *verdict,
+	uint8_t *dst,unsigned dstcap,unsigned *dstlen);
+/* Controller-consumer hold passthrough (see
+ * i9100_ehci_consumer_acquire/release). */
+int i9100_ehci_host_native_consumer_acquire(i9100_ehci_host_native *);
+int i9100_ehci_host_native_consumer_release(i9100_ehci_host_native *);
+/* Borrowed core for in-process consumers (enumeration): the pointer
+ * is stable for the object's lifetime; every call still runs the
+ * core's own lock + lifecycle gates.  NULL when the object is dead.
+ * DIAGNOSTIC ONLY - it is never a lifetime guarantee: consumers must
+ * first take a real borrow (or hold the lifecycle lock) so a
+ * concurrent close() reports BUSY instead of freeing the object. */
+struct i9100_ehci_host *i9100_ehci_host_native_core(
+	i9100_ehci_host_native *);
+int i9100_ehci_host_native_borrow(i9100_ehci_host_native *);
+void i9100_ehci_host_native_unborrow(i9100_ehci_host_native *);
 int i9100_ehci_host_native_port(i9100_ehci_host_native *,unsigned port,
 	uint32_t *);
 int i9100_ehci_host_native_port_reset(i9100_ehci_host_native *,unsigned port);
+unsigned i9100_ehci_host_native_port_reset_debt(i9100_ehci_host_native *,
+	unsigned port);
+int i9100_ehci_host_native_port_reset_settle(i9100_ehci_host_native *,
+	unsigned port,unsigned budget_us);
+/* Bounded variant: the whole reset (pulse + PE wait) must fit inside
+ * `budget_us` of real monotonic time; frozen clocks, stuck PE and an
+ * exhausted budget are bounded TIMEOUTs. */
+int i9100_ehci_host_native_port_reset_budget(i9100_ehci_host_native *,
+	unsigned port,unsigned budget_us);
 int i9100_ehci_host_native_status(i9100_ehci_host_native *,
 	struct i9100_ehci_status *);
 int i9100_ehci_host_native_close(i9100_ehci_host_native **);

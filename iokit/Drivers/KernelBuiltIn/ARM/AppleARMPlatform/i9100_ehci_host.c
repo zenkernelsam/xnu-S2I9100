@@ -210,13 +210,26 @@ static int sched_stopped(struct i9100_ehci_host *e,int *stopped)
 /* Latch the pending verdict once, BEFORE any handback step: the
  * terminal state/first error/residual then survives a failed IAA
  * retry - a retried retire must never re-read the async head's
- * overlay (qh_slot is already 0 by then) looking for a verdict. */
+ * overlay (qh_slot is already 0 by then) looking for a verdict.
+ * The IN byte count is latched here too, straight from the data
+ * qTD's hardware length field (bytes the HC still owed = bytes it
+ * never delivered): a SETUP-stage failure leaves the data qTD
+ * untouched so received==0, a STATUS-stage failure still counts a
+ * completed DATA stage, a short or partially-executed stage counts
+ * exactly the bytes written.  The initial residual of ZERO must
+ * never be mistaken for "everything arrived". */
 static void xfer_verdict(struct i9100_ehci_host *e,unsigned slot,
 	unsigned final_state,int err,unsigned residual)
 {
 	struct i9100_ehci_xsw *x=&e->x[slot];
-	if(!x->pend_state){x->pend_state=final_state;
-		x->pend_error=err;x->residual=residual;}
+	if(!x->pend_state){unsigned left=x->data_len;
+		x->pend_state=final_state;
+		x->pend_error=err;x->residual=residual;
+		if(x->data_is_in&&x->data_len&&x->ntd>=2U)
+			left=I9100_EHCI_TOK_LEN_GET(
+				rd32(td_cp(e,x->td_slot[1]),2));
+		x->received=x->data_is_in&&left<x->data_len?
+			x->data_len-left:0;}
 }
 /* Retire an xfer: unlink its QH, prove IAA, reclaim descriptor slots,
  * hand the data buffer back to the CPU, publish the latched verdict.
@@ -609,7 +622,7 @@ static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
 	for(i=0;i<ntd;i++)x->td_slot[i]=(unsigned)tds[i];
 	x->dev=(uint8_t)dev;x->ep=(uint8_t)ep;
 	x->data_is_in=data_is_in;x->data_len=data_len;
-	x->residual=0;x->first_error=0;x->pend_state=0;
+	x->residual=0;x->received=0;x->first_error=0;x->pend_state=0;
 	x->pend_error=0;x->spins=0;
 	x->deadline_ns=e->io.now_ns(e->io.cookie)+
 		(uint64_t)timeout_us*1000ULL;
@@ -651,17 +664,39 @@ int i9100_ehci_control_on(struct i9100_ehci_host *e,uint64_t token,
 
 int i9100_ehci_cancel_on(struct i9100_ehci_host *e,uint64_t token)
 {
-	unsigned slot;int rc;
+	struct i9100_ehci_xsw *x;unsigned slot;int rc;
 	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!token||(token&0xffU)>=I9100_EHCI_MAX_XFER||
+		((token>>48)&0xffffU)!=I9100_EHCI_RES_MAGIC)
+		return I9100_EHCI_ARGUMENT;
 	if(!ready(e))return I9100_EHCI_DISABLED;
 	rc=enter(e);if(rc)return rc;
 	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
-	rc=res_check(e,token,&slot);
-	if(rc){leave(e);return rc;}
-	e->x[slot].state=I9100_EHCI_X_FREE;
-	e->x[slot].reserved=0;e->x[slot].staged=0;
-	e->x[slot].res_owner=0;e->x[slot].res_tok=0;
-	leave(e);return 0;
+	slot=(unsigned)(token&0xffU);x=&e->x[slot];
+	/* Exact live-receipt identity inside this lock hold: a stale,
+	 * foreign, forged or same-low-8bit token never names another
+	 * owner's reservation, transfer or result - there is simply no
+	 * live transfer under this receipt to cancel. */
+	if(x->res_tok!=token||x->res_owner!=(uintptr_t)e)
+		{leave(e);return I9100_EHCI_STATE;}
+	if(x->state==I9100_EHCI_X_RESERVED){
+		x->state=I9100_EHCI_X_FREE;x->reserved=0;
+		x->staged=0;x->res_owner=0;x->res_tok=0;
+		leave(e);return 0;
+	}
+	if(x->state!=I9100_EHCI_X_LINKED){
+		/* A terminal result still belongs to this receipt: only
+		 * collect() may reap it - never a bare free. */
+		leave(e);return I9100_EHCI_STATE;
+	}
+	/* Real cancellation: latch the verdict, unlink the QH, prove
+	 * IAA (or HC quiescence), hand the DMA buffers back.  On an
+	 * IAA/guard failure the whole debt - receipt, slot state,
+	 * pend verdict - stays owned for a same-owner retry. */
+	xfer_verdict(e,slot,I9100_EHCI_X_CANCELLED,
+		I9100_EHCI_CANCELLED,x->residual);
+	rc=xfer_retire(e,slot);
+	leave(e);return rc;
 }
 
 /* Per-qTD chain verdict: walk the transfer's OWN descriptor chain in
@@ -775,12 +810,72 @@ int i9100_ehci_xfer_status(struct i9100_ehci_host *e,unsigned slot,
 		return I9100_EHCI_ARGUMENT;
 	*out=e->x[slot];
 	/* A terminal state is reaped by the reader: the slot returns to
-	 * FREE so the finite queue can accept new work.  RESERVED is not
-	 * terminal - a read must never unpin someone else's staging. */
+	 * FREE so the finite queue can accept new work - its receipt
+	 * dies with it.  RESERVED is not terminal - a read must never
+	 * unpin someone else's staging. */
 	if(e->x[slot].state>=I9100_EHCI_X_DONE&&
-		e->x[slot].state<I9100_EHCI_X_RESERVED)
+		e->x[slot].state<I9100_EHCI_X_RESERVED){
 		e->x[slot].state=I9100_EHCI_X_FREE;
+		e->x[slot].res_owner=0;e->x[slot].res_tok=0;}
 	return 0;
+}
+
+/* Protected collect: identity + verdict + payload copied inside ONE
+ * lock hold, then and only then the slot reaps - a result can never
+ * belong to a slot's next owner. */
+int i9100_ehci_collect(struct i9100_ehci_host *e,uint64_t token,
+	struct i9100_ehci_xsw *verdict,uint8_t *dst,unsigned dstcap,
+	unsigned *dstlen)
+{
+	struct i9100_ehci_xsw *x;uint8_t *cpu;
+	unsigned slot,n;int rc;
+	if(!valid(e)||!verdict)return I9100_EHCI_ARGUMENT;
+	if(!token||(token&0xffU)>=I9100_EHCI_MAX_XFER||
+		((token>>48)&0xffffU)!=I9100_EHCI_RES_MAGIC)
+		return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	slot=(unsigned)(token&0xffU);x=&e->x[slot];
+	if(x->res_tok!=token||x->res_owner!=(uintptr_t)e)
+		{leave(e);return I9100_EHCI_OWNER;}
+	if(x->state<I9100_EHCI_X_DONE||x->state>=I9100_EHCI_X_RESERVED)
+		{leave(e);return I9100_EHCI_STATE;}
+	*verdict=*x;
+	/* Honest byte count: `received` is what the data qTD proved it
+	 * wrote - 0 when the DATA stage never ran (SETUP failure), the
+	 * full length on a clean stage, the exact partial count on a
+	 * short or halted one.  Never the optimistic data_len-0. */
+	n=x->data_is_in?x->received:0;
+	if(n&&!dst){leave(e);return I9100_EHCI_ARGUMENT;} /* retain */
+	if(n>dstcap)n=dstcap;
+	if(n){
+		cpu=i9100_ehci_data_cpu(e,slot,0);
+		if(!cpu){leave(e);return I9100_EHCI_IO;} /* retain */
+		memcpy(dst,cpu+I9100_EHCI_STAGE_OFF,n);
+	}
+	if(dstlen)*dstlen=n;
+	x->state=I9100_EHCI_X_FREE; /* reap AFTER the protected copy */
+	x->res_owner=0;x->res_tok=0;
+	leave(e);return 0;
+}
+
+int i9100_ehci_consumer_acquire(struct i9100_ehci_host *e)
+{
+	int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	e->consumers++;
+	leave(e);return 0;
+}
+
+int i9100_ehci_consumer_release(struct i9100_ehci_host *e)
+{
+	int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(e->consumers)e->consumers--;
+	leave(e);return 0;
 }
 
 int i9100_ehci_port_status(struct i9100_ehci_host *e,unsigned port,
@@ -797,38 +892,125 @@ int i9100_ehci_port_status(struct i9100_ehci_host *e,unsigned port,
 	leave(e);return rc;
 }
 
-int i9100_ehci_port_reset(struct i9100_ehci_host *e,unsigned port)
+/* Locked reset-debt settle: the caller already holds the core lock.
+ * A single bounded rd -> deassert-write -> rd proof attempt; clears
+ * our port's bit only on real readback.  Shared by the budget
+ * reset's own cleanup, the public settle entry and controller
+ * close's in-lock debt barrier - never re-enters the lock. */
+static int port_reset_settle_locked(struct i9100_ehci_host *e,
+	unsigned port)
 {
-	uint32_t psc;unsigned i;int rc;
-	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return I9100_EHCI_ARGUMENT;
-	if(!ready(e))return I9100_EHCI_DISABLED;
-	if(!e->enabled||!e->running)return I9100_EHCI_DISABLED;
-	rc=enter(e);if(rc)return rc;
-	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	uint32_t psc;int rc;
+	if(!(e->reset_debt&(1U<<port)))return 0;
 	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
-	/* PORT_RESET is a host-driven bit8 pulse, not a PE write: assert
-	 * it, W1C-clear the change bits, hold the line ~50ms with a
-	 * bounded delay chain, then deassert and prove PE/PEC.  OWNER is
-	 * never touched - the port stays routed to EHCI. */
-	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
-		(psc|I9100_EHCI_PSC_CSC|I9100_EHCI_PSC_PEC|
-		I9100_EHCI_PSC_OCC|I9100_EHCI_PSC_RESET)&
-		~I9100_EHCI_PSC_OWNER);
-	for(i=0;!rc&&i<50;i++)e->io.delay_us(e->io.cookie,1000);
 	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
 		(psc|I9100_EHCI_PSC_CSC|I9100_EHCI_PSC_PEC|
 		I9100_EHCI_PSC_OCC)&~I9100_EHCI_PSC_RESET&
 		~I9100_EHCI_PSC_OWNER);
-	if(!rc&&(psc&I9100_EHCI_PSC_CCS))
-		rc=e_wait(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+	if(!rc)rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
+	if(!rc&&!(psc&I9100_EHCI_PSC_RESET))
+		e->reset_debt&=~(1U<<port);
+	else if(!rc)rc=I9100_EHCI_STATE; /* wrote but cannot prove */
+	return rc;
+}
+
+int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us)
+{
+	uint32_t psc;int rc;
+	uint64_t start,dl,last;unsigned stall;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	if(!e->enabled||!e->running)return I9100_EHCI_DISABLED;
+	/* The spec pulse alone needs a real 50ms; a budget that cannot
+	 * even cover it is refused BEFORE any register I/O - a 0/1us
+	 * caller never gets a read or a write. */
+	if(budget_us<=50000U)return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	start=e->io.now_ns(e->io.cookie);
+	dl=start+(uint64_t)budget_us*1000ULL;
+	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
+	/* PORT_RESET is a host-driven bit8 pulse, not a PE write: assert
+	 * it, W1C-clear the change bits, then hold the line a REAL 50ms
+	 * measured from the monotonic clock.  A frozen clock is a
+	 * bounded stall refusal; ANY backwards step (now<start or
+	 * now<last) is an immediate failure - unsigned delta arithmetic
+	 * never wraps a rewind into a completed pulse.  OWNER is never
+	 * touched - the port stays routed to EHCI. */
+	if(!rc){
+		rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+			(psc|I9100_EHCI_PSC_CSC|I9100_EHCI_PSC_PEC|
+			I9100_EHCI_PSC_OCC|I9100_EHCI_PSC_RESET)&
+			~I9100_EHCI_PSC_OWNER);
+		/* possibly asserted even if the write errored: a posted
+		 * write dropped on a dying clock cannot be proven absent.
+		 * Debt owed until deassert + readback proof, on every
+		 * exit path, and only ever on OUR port. */
+		e->reset_debt|=1U<<port;
+	}
+	for(last=start,stall=0;!rc;){
+		uint64_t now=e->io.now_ns(e->io.cookie);
+		if(now<start||now<last){rc=I9100_EHCI_TIMEOUT;break;}
+		if(now>=dl||stall>=256U){rc=I9100_EHCI_TIMEOUT;break;}
+		if(now-start>=50000000ULL)break;
+		if(now<=last)stall++;else stall=0;
+		last=now;
+		e->io.delay_us(e->io.cookie,1000);
+	}
+	/* Once we may have asserted, a deassert is owed on EVERY path -
+	 * success or failure.  The bit only clears when the write
+	 * applies AND the readback proves RESET released; a refused
+	 * write or an unreadable bus keeps the debt for a same-owner
+	 * settle, and the FIRST error stays latched. */
+	if(e->reset_debt&(1U<<port)){
+		int drc=port_reset_settle_locked(e,port);
+		if(!rc)rc=drc;
+	}
+	if(!rc&&(psc&I9100_EHCI_PSC_CCS)){
+		uint64_t now=e->io.now_ns(e->io.cookie);
+		uint64_t left=now>=dl||now<start?0:dl-now;
+		rc=left?e_wait(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
 			I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_PE,
-			I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_PE,PRST_NS);
+			I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_PE,
+			left<PRST_NS?left:PRST_NS):I9100_EHCI_TIMEOUT;
+	}
 	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
 		I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_CSC|
 		I9100_EHCI_PSC_OCC); /* W1C acknowledge */
 	if(rc){latch(e,rc);leave(e);return rc;}
 	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
 	leave(e);return rc;
+}
+
+unsigned i9100_ehci_port_reset_debt(struct i9100_ehci_host *e,
+	unsigned port)
+{
+	unsigned d;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return 0;
+	if(enter(e))return 1; /* cannot inspect - assume owed */
+	d=(e->reset_debt>>port)&1U;
+	leave(e);return d;
+}
+
+int i9100_ehci_port_reset_settle(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us)
+{
+	int rc;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return I9100_EHCI_ARGUMENT;
+	if(!e->initialized||e->closed)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	(void)budget_us; /* a single bounded deassert + readback
+	 * attempt - the caller may retry within ITS budget */
+	rc=port_reset_settle_locked(e,port);
+	leave(e);return rc;
+}
+
+int i9100_ehci_port_reset(struct i9100_ehci_host *e,unsigned port)
+{
+	/* Classic entry: the original worst case - the 50ms pulse plus
+	 * the full 80ms PE bias window. */
+	return i9100_ehci_port_reset_budget(e,port,130000U);
 }
 
 /* Engine-idle truth for the DMA guard: the pool is idle only when the
@@ -877,6 +1059,23 @@ int i9100_ehci_close(struct i9100_ehci_host *e)
 	if(valid(e)&&e->closed&&!e->initialized)return 0;
 	if(!valid(e))return I9100_EHCI_ARGUMENT;
 	rc=enter(e);if(rc)return rc;
+	/* A live consumer hold pins the controller's objects: the
+	 * controller refuses to tear down underneath a consumer that may
+	 * still own in-flight transfers or uncollected results. */
+	if(e->consumers){leave(e);return I9100_EHCI_BUSY;}
+	/* An unproven RESET release is owed hardware cleanup before the
+	 * object may die: settle each recorded port (deassert+readback)
+	 * while the controller is still alive; any unprovable line keeps
+	 * the object for a same-owner retry. */
+	for(i=0;i<I9100_HSIC_MIN_PORTS&&e->reset_debt;i++)
+		if(e->reset_debt&(1U<<i)){
+			/* already inside the core lock: use the locked
+			 * helper, never the public re-entering entry */
+			rc=port_reset_settle_locked(e,i);
+			if(!rc&&e->reset_debt&(1U<<i))
+				rc=I9100_EHCI_STATE;
+			if(rc)goto retain;
+		}
 	/* Retire every linked xfer first: unlink + IAA per transfer. */
 	for(i=0;i<I9100_EHCI_MAX_XFER;i++)
 		if(e->x[i].state==I9100_EHCI_X_LINKED){

@@ -134,6 +134,12 @@ struct i9100_ehci_xsw { /* software side, not DMA */
 	unsigned need_iaa;           /* unlinked, IAA proof still owed */
 	unsigned td_slot[4],ntd;     /* qTD slots, chain order */
 	unsigned data_is_in,data_len,residual;
+	unsigned received;           /* IN bytes actually written by the
+	                              * data qTD (data_len - its live
+	                              * residual), latched at verdict:
+	                              * a SETUP-stage failure = 0, a
+	                              * STATUS-stage failure still counts
+	                              * the completed DATA stage. */
 	unsigned pend_state;         /* verdict owed once IAA/reclaim lands */
 	unsigned spins;              /* consecutive non-advancing-clock polls */
 	unsigned reserved;           /* slot pinned by i9100_ehci_next_free */
@@ -168,6 +174,11 @@ struct i9100_ehci_host {
 	unsigned generation;
 	unsigned incarnation;        /* controller lifetime epoch (per init) */
 	unsigned res_seq;            /* reservation generation source */
+	unsigned consumers;          /* attached consumer holds (enum) */
+	uint32_t reset_debt;         /* per-port: RESET may still be
+	                              * asserted - recorded when the
+	                              * assert write landed and cleared
+	                              * only by deassert+readback proof */
 };
 
 struct i9100_ehci_status {
@@ -248,13 +259,67 @@ int i9100_ehci_control_on(struct i9100_ehci_host *e,uint64_t token,
 int i9100_ehci_poll(struct i9100_ehci_host *e);
 /* Release a reservation or cancel an in-flight transfer by slot. */
 int i9100_ehci_cancel(struct i9100_ehci_host *e,unsigned slot);
-/* Credentialed release: token must be the live receipt. */
+/* Credentialed release: token must be the live receipt of THIS
+ * controller's slot - a stale, foreign or forged token refuses with
+ * OWNER and touches nothing.  A RESERVED slot releases to FREE
+ * immediately.  A LINKED slot runs the real cancellation: terminal
+ * verdict latch -> unlink -> attributed IAA (or quiescence proof) ->
+ * DMA handback -> X_CANCELLED terminal that keeps its receipt for
+ * collect(); it is never freed without the hardware debt being
+ * settled.  A terminal slot refuses with STATE: its uncollected
+ * result belongs to the receipt holder and cannot be freed here. */
 int i9100_ehci_cancel_on(struct i9100_ehci_host *e,uint64_t token);
-/* xfer outcome: state + residual + first_error (0 while LINKED). */
+/* xfer outcome: state + residual + first_error (0 while LINKED).
+ * Diagnostic snapshot only: a terminal state is REAPED to FREE by
+ * this read, so a later i9100_ehci_data_cpu() on the slot races a
+ * new reservation.  Result-collecting consumers must use
+ * i9100_ehci_collect() instead. */
 int i9100_ehci_xfer_status(struct i9100_ehci_host *e,unsigned slot,
 	struct i9100_ehci_xsw *out);
+/* Protected result collect: under the SAME lock hold, verify that
+ * `token` is the exact stored receipt of this slot's transfer
+ * (slot field, res_owner and res_tok all must agree), then copy the
+ * terminal verdict into *verdict and the ACTUALLY DELIVERED IN
+ * payload (x->received bytes - the data qTD's real byte count, 0
+ * when the data stage never ran, clamped to dstcap) into dst.
+ * Only then is the slot reaped to FREE - never freed-then-read.
+ * A non-terminal slot (FREE/RESERVED/LINKED) refuses with STATE and
+ * reaps nothing; a wrong, stale, foreign or anonymous token is
+ * refused with OWNER and touches nothing.  When received>0 a NULL
+ * dst or an unavailable CPU view refuses and RETAINS the terminal
+ * result - the verdict is never silently dropped.  Results stay
+ * collectible after close() (the buffers are CPU-owned again) but
+ * never cross to another producer. */
+int i9100_ehci_collect(struct i9100_ehci_host *e,uint64_t token,
+	struct i9100_ehci_xsw *verdict,uint8_t *dst,unsigned dstcap,
+	unsigned *dstlen);
+/* Controller-consumer hold: an enumeration layer acquires a hold so
+ * a close() of the controller cannot drop a consumer with transfers
+ * or uncollected results in flight - close refuses BUSY while any
+ * hold lives.  Acquire requires a ready controller; release always
+ * succeeds for a valid object (0 when none is held). */
+int i9100_ehci_consumer_acquire(struct i9100_ehci_host *e);
+int i9100_ehci_consumer_release(struct i9100_ehci_host *e);
 int i9100_ehci_port_status(struct i9100_ehci_host *e,unsigned port,uint32_t *out);
 int i9100_ehci_port_reset(struct i9100_ehci_host *e,unsigned port);
+/* Bounded variant: the WHOLE reset operation (assert pulse + PE
+ * wait) must fit inside `budget_us` of real monotonic time.  A
+ * frozen/backwards clock, a stuck PE or an exhausted budget is a
+ * bounded TIMEOUT with the RESET line deasserted on the way out;
+ * a reset that cannot complete never pretends to be ready.  The
+ * classic entry keeps its original worst-case bound. */
+int i9100_ehci_port_reset_budget(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us);
+/* RESET-debt truth + same-owner settlement.  `debt` reports whether
+ * our assert may still stand on `port` (deassert never proven);
+ * `settle` issues a real deassert + readback under its own bounded
+ * budget and clears the bit only on proof - a dead clock or dropped
+ * write keeps the debt for a same-owner retry.  Foreign ports are
+ * never touched. */
+unsigned i9100_ehci_port_reset_debt(struct i9100_ehci_host *e,
+	unsigned port);
+int i9100_ehci_port_reset_settle(struct i9100_ehci_host *e,
+	unsigned port,unsigned budget_us);
 /* Engine-idle probe for the DMA guard: returns 0 only when the HC
  * provably cannot touch the given buffer (desc = pool, data = slot).
  * This is the only legitimate is_idle source for the bound buffers. */
