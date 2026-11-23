@@ -255,7 +255,7 @@ static void i9100_assets_exception_note(const struct I9100AbortTrace *record,uns
 {
     unsigned slide=record->frames[0]-0x39280973U;
     i9100_assets_exception_diag[2]=1;i9100_assets_exception_diag[15]=objc_fp;
-    if(record->count<5 || slide>0x02800000U || (slide&4095U) ||
+    if(record->count<5 || slide>0x0375b000U || (slide&4095U) ||
        record->frames[3]!=0x38dcfa77U+slide || record->frames[4]!=0x3881c07bU+slide ||
        objc_fp<record->sp+160U || objc_fp>0x3ffffff0U)goto done;
     unsigned local=((objc_fp+8U-96U)&~15U)-64U;uint32_t w[16];
