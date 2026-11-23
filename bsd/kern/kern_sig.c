@@ -226,7 +226,68 @@ volatile uint32_t i9100_tccd_error_diag[4 + 32];
  * Only this held user task's ordinary postsig context can publish it. */
 volatile struct I9100AbortTrace i9100_assets_abort_trace;
 volatile uint32_t i9100_assets_abort_diag[4+17+256]={1,0,0,0};
+/* Exact iOS6 Objective-C terminate chain; no method calls or return changes.
+ * Original __cxa_begin_catch takes adjustedPtr at unwind-header minus8. */
+volatile uint32_t i9100_assets_exception_diag[240]={1,0};
 static volatile UInt32 i9100_assets_abort_guard;
+static int i9100_assets_exception_string(unsigned address,unsigned slide,
+    unsigned header_word,unsigned text_word,unsigned capacity,unsigned length_word,
+    unsigned encoding_word)
+{
+    uint32_t h[8];
+    if(address<4096 || address>0x3fffffe0U || copyin(address,h,sizeof(h)))return EFAULT;
+    if(h[0]!=0x3942b904U+slide && h[0]!=0x3942b918U+slide &&
+       h[0]!=0x39527948U+slide)return EINVAL;
+    memcpy((void *)&i9100_assets_exception_diag[header_word],h,sizeof(h));
+    unsigned flags=h[1]&255U,chars=0,count=0,eight=(flags&8U)!=0;
+    if(flags&0x60U){chars=h[2];count=h[3];}
+    else if(eight && (flags&4U)){chars=address+9U;count=((unsigned char *)h)[8];}
+    else{chars=address+12U;count=h[2];}
+    if(!eight){if(count>UINT32_MAX/2U)return EINVAL;count*=2U;}
+    if(count>capacity-2U)count=(capacity-2U)&~(eight?0U:1U);
+    if(chars<4096 || chars>0x40000000U-count)return EFAULT;
+    int error=count?copyin(chars,(void *)&i9100_assets_exception_diag[text_word],count):0;
+    if(!error){i9100_assets_exception_diag[length_word]=count;
+        i9100_assets_exception_diag[encoding_word]=eight?1:2;}
+    return error;
+}
+static void i9100_assets_exception_note(const struct I9100AbortTrace *record,unsigned objc_fp)
+{
+    unsigned slide=record->frames[0]-0x39280973U;
+    i9100_assets_exception_diag[2]=1;i9100_assets_exception_diag[15]=objc_fp;
+    if(record->count<5 || slide>0x02800000U || (slide&4095U) ||
+       record->frames[3]!=0x38dcfa77U+slide || record->frames[4]!=0x3881c07bU+slide ||
+       objc_fp<record->sp+160U || objc_fp>0x3ffffff0U)goto done;
+    unsigned local=((objc_fp+8U-96U)&~15U)-64U;uint32_t w[16];
+    if(local<record->sp || copyin(local,w,sizeof(w)) || w[6]!=2)goto done;
+    unsigned wrapper=w[5];i9100_assets_exception_diag[3]=wrapper;
+    i9100_assets_exception_diag[2]=2;
+    if(wrapper<4104U || wrapper>0x3ffffff8U || (wrapper&3U))goto done;
+    uint32_t magic[2],adjusted=0;
+    if(copyin(wrapper,magic,8) || (magic[0]&0xffffff00U)!=0x432b2b00U ||
+       magic[1]!=0x474e5543U || copyin(wrapper-8U,&adjusted,4))goto done;
+    i9100_assets_exception_diag[4]=adjusted;i9100_assets_exception_diag[2]=3;
+    if(adjusted<4096 || adjusted>0x3fffffe0U || (adjusted&3U))goto done;
+    uint32_t object[8];if(copyin(adjusted,object,sizeof(object)))goto done;
+    unsigned address=adjusted;
+    if(object[0]!=0x3942beccU+slide){
+        address=object[0];
+        if(address<4096 || address>0x3fffffe0U || (address&3U) ||
+           copyin(address,object,sizeof(object)) || object[0]!=0x3942beccU+slide)goto done;
+        i9100_assets_exception_diag[14]=1;
+    }
+    i9100_assets_exception_diag[5]=address;
+    memcpy((void *)&i9100_assets_exception_diag[16],object,sizeof(object));
+    unsigned nameoff=0,reasonoff=0;i9100_assets_exception_diag[2]=4;
+    if(copyin(0x394441f4U+slide,&nameoff,4) || copyin(0x394441f8U+slide,&reasonoff,4) ||
+       nameoff!=4 || reasonoff!=8)goto done;
+    i9100_assets_exception_diag[6]=object[1];i9100_assets_exception_diag[7]=object[2];
+    i9100_assets_exception_diag[12]=i9100_assets_exception_string(object[1],slide,32,48,256,8,10);
+    i9100_assets_exception_diag[13]=i9100_assets_exception_string(object[2],slide,40,112,512,9,11);
+    i9100_assets_exception_diag[2]=0;
+done:
+    OSMemoryBarrier();i9100_assets_exception_diag[1]=1;
+}
 /* Called only after postsig releases signal/proc locks and before its original
  * coredump, while this task's other threads are already held. Never copyin from
  * proc_prepareexit: that later lifecycle point must not acquire new VM faults. */
@@ -250,7 +311,7 @@ static void i9100_springboard_abort_note(proc_t p, int signum)
     record.pid = (unsigned)p->p_pid; record.task = (unsigned)(uintptr_t)p->task;
     record.pc = state->pc; record.lr = state->lr;
     record.sp = state->sp; record.fp = state->r[7];
-    unsigned fp = record.fp, assert_fp = 0, allocator_fp = 0;
+    unsigned fp = record.fp, assert_fp = 0, allocator_fp = 0, assets_objc_fp=0;
     for (unsigned n = 0; n < I9100_ABORT_FRAMES && fp; n++) {
         unsigned frame[2];
         if ((fp & 3U) || fp < record.sp || fp > 0x3ffffff8U ||
@@ -279,6 +340,7 @@ static void i9100_springboard_abort_note(proc_t p, int signum)
         }
         if (n == 2) assert_fp = fp;
         if (n == 3) allocator_fp = fp;
+        if (n == 4) assets_objc_fp=fp;
         if (!frame[1] || (frame[1] & ~1U) >= 0x40000000U) { record.error = 3; break; }
         record.frames[record.count++] = frame[1];
         if (frame[0] && frame[0] <= fp) { record.error = 4; break; }
@@ -295,6 +357,7 @@ static void i9100_springboard_abort_note(proc_t p, int signum)
                 (void *)&i9100_assets_abort_diag[21],1024);
             if(!i9100_assets_abort_diag[2])i9100_assets_abort_diag[3]=1024;
         }else i9100_assets_abort_diag[2]=EINVAL;
+        i9100_assets_exception_note(&record,assets_objc_fp);
         OSMemoryBarrier();i9100_assets_abort_diag[1]=1;
         return;
     }
