@@ -46,8 +46,13 @@ static void i9100_assets_note(proc_t p,unsigned code,void *arguments,
     if(!PE_parse_boot_argn("i9100xpcdiag",&enabled,sizeof(enabled)) || enabled!=1)return;
     unsigned actor=i9100_assets_name_match(p->p_comm),selected=0,extra=0,child=0,copy_error=0;
     char path[80]={0},policy[32]={0};size_t copied=0;user_addr_t target=0;
-    if(!argument_error && code==SYS_execve)target=((const struct execve_args *)arguments)->fname;
-    if(!argument_error && code==SYS_posix_spawn)target=((const struct posix_spawn_args *)arguments)->path;
+    /* SETEXEC posix_spawn can replace this context in-place. Its old user
+     * arguments are no longer valid after the new assetsd image is installed. */
+    unsigned replaced=actor && stage==2 && !error &&
+        (code==SYS_execve || code==SYS_posix_spawn);
+    if(!argument_error && !replaced && code==SYS_execve)target=((const struct execve_args *)arguments)->fname;
+    if(!argument_error && !replaced && code==SYS_posix_spawn)target=((const struct posix_spawn_args *)arguments)->path;
+    if(replaced)extra=1;
     if(target){
         copy_error=copyinstr(target,path,sizeof(path),&copied);path[79]=0;
         selected=!copy_error && i9100_assets_path_match(path);

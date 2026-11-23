@@ -222,6 +222,11 @@ static void i9100_ios6_slab_bytes(const struct I9100AbortTrace *record, unsigned
 /* Latest candidate sandbox error buffer from the real tccd main abort site.
  * {sequence,pid,user-pointer,copy-status,text[128]}; never treated as stderr. */
 volatile uint32_t i9100_tccd_error_diag[4 + 32];
+/* First assetsd SIGABRT, independent of the SpringBoard/backboard slots.
+ * Only this held user task's ordinary postsig context can publish it. */
+volatile struct I9100AbortTrace i9100_assets_abort_trace;
+volatile uint32_t i9100_assets_abort_diag[4+17+256]={1,0,0,0};
+static volatile UInt32 i9100_assets_abort_guard;
 /* Called only after postsig releases signal/proc locks and before its original
  * coredump, while this task's other threads are already held. Never copyin from
  * proc_prepareexit: that later lifecycle point must not acquire new VM faults. */
@@ -229,10 +234,11 @@ static void i9100_springboard_abort_note(proc_t p, int signum)
 {
     int tccd = !strcmp(p->p_comm, "tccd");
     int backboard = !strcmp(p->p_comm, "backboardd");
-    if (signum != SIGABRT || (strcmp(p->p_comm, "SpringBoard") && !tccd && !backboard) ||
+    int assets = !strcmp(p->p_comm, "assetsd");
+    if (signum != SIGABRT || (strcmp(p->p_comm, "SpringBoard") && !tccd && !backboard && !assets) ||
         current_proc() != p || get_threadtask(current_thread()) != p->task ||
         ml_at_interrupt_context() || !ml_get_interrupts_enabled()) return;
-    if (tccd || backboard) {
+    if (tccd || backboard || assets) {
         int enabled = 0;
         if (!PE_parse_boot_argn("i9100xpcdiag", &enabled, sizeof(enabled)) ||
             enabled != 1) return;
@@ -277,6 +283,20 @@ static void i9100_springboard_abort_note(proc_t p, int signum)
         record.frames[record.count++] = frame[1];
         if (frame[0] && frame[0] <= fp) { record.error = 4; break; }
         fp = frame[0];
+    }
+    if(assets){
+        if(!OSCompareAndSwap(0U,1U,&i9100_assets_abort_guard))return;
+        memcpy((void *)&i9100_assets_abort_trace,&record,sizeof(record));
+        for(unsigned n=0;n<13;n++)i9100_assets_abort_diag[4+n]=state->r[n];
+        i9100_assets_abort_diag[17]=state->sp;i9100_assets_abort_diag[18]=state->lr;
+        i9100_assets_abort_diag[19]=state->pc;i9100_assets_abort_diag[20]=state->cpsr;
+        if(state->sp>=4096 && state->sp<=0x3ffffc00U){
+            i9100_assets_abort_diag[2]=copyin((user_addr_t)state->sp,
+                (void *)&i9100_assets_abort_diag[21],1024);
+            if(!i9100_assets_abort_diag[2])i9100_assets_abort_diag[3]=1024;
+        }else i9100_assets_abort_diag[2]=EINVAL;
+        OSMemoryBarrier();i9100_assets_abort_diag[1]=1;
+        return;
     }
     /* Exact local iOS7.1.2 native call sequence from sbexit3.jpg. Infer the
      * shared-cache slide from abort's saved LR and require all four callers.
