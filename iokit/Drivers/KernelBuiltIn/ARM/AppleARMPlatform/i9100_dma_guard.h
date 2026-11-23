@@ -21,6 +21,7 @@ int i9100_dma_bind(struct i9100_dma_buffer *,const struct i9100_dma_io *,uintptr
 int i9100_dma_enable(struct i9100_dma_buffer *,int);
 int i9100_dma_prepare(struct i9100_dma_buffer *,enum i9100_dma_direction);
 int i9100_dma_complete(struct i9100_dma_buffer *);
+int i9100_dma_refresh(struct i9100_dma_buffer *); /* DEVICE-state invalidate for token/status reads */
 int i9100_dma_abort(struct i9100_dma_buffer *);
 int i9100_dma_quarantine(struct i9100_dma_buffer *); /* Retain memory after failed engine/verification. */
 int i9100_dma_release(struct i9100_dma_buffer *);

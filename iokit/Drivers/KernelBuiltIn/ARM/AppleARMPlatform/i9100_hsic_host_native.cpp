@@ -173,6 +173,12 @@ int i9100_hsic_host_native_status(i9100_hsic_host_native *n,
 	struct i9100_hsic_host *h;int e=entry(n,&h);if(e)return e;
 	e=i9100_hsic_host_status(h,out);leave(n);return e;
 }
+struct i9100_hsic_host *i9100_hsic_host_native_core(i9100_hsic_host_native *n)
+{
+	if(!n||!n->reserved)return 0;
+	if(n->host.self!=(uintptr_t)&n->host||!n->host.initialized)return 0;
+	return &n->host;
+}
 int i9100_hsic_host_native_close(i9100_hsic_host_native **owner)
 {
 	if(!owner||!*owner)return I9100_HSIC_ARGUMENT;

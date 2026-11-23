@@ -46,6 +46,11 @@ int i9100_hsic_host_native_enable(i9100_hsic_host_native *);
 int i9100_hsic_host_native_status(i9100_hsic_host_native *,
 	struct i9100_hsic_host_status *);
 int i9100_hsic_host_native_close(i9100_hsic_host_native **);
+/* Borrow the embedded core object for a child module (the EHCI
+ * schedule owner).  The returned pointer is valid while the native
+ * object is reserved; the child must close before this object does -
+ * the core itself refuses close() while a child is registered. */
+struct i9100_hsic_host *i9100_hsic_host_native_core(i9100_hsic_host_native *);
 /* Single controller, default OFF, opt-in only.  A live parent hold is kept
  * for the whole lifetime.  Resources arrive through `res`: with no
  * provider or no clock gate the object still opens (map/read-only) but

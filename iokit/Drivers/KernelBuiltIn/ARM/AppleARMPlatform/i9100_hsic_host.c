@@ -768,6 +768,9 @@ int i9100_hsic_host_close(struct i9100_hsic_host *h)
 		return 0;
 	if(!valid(h))return I9100_HSIC_ARGUMENT;
 	if(h->io.lock(h->io.cookie))return I9100_HSIC_BUSY;
+	/* A live child owns the schedule/EHCI window: releasing clocks or
+	 * restoring PHY under it would strand in-flight descriptors. */
+	if(h->children){h->io.unlock(h->io.cookie);return I9100_HSIC_BUSY;}
 	if(!h->configured&&!h->clock_held&&!h->phy_held&&
 		!h->lease.active&&!h->modified){
 		h->enabled=0;h->initialized=0;h->closed=1;
@@ -903,4 +906,70 @@ int i9100_hsic_host_status(const struct i9100_hsic_host *h,
 	h->io.unlock(h->io.cookie);
 	*out=s;
 	return 0;
+}
+
+/* ---- Child borrow (EHCI schedule owner) ------------------------------
+ * The child (i9100_ehci_host) does not own clocks/provider lease - it
+ * borrows the enabled host's usbhost qualification for every EHCI
+ * register access.  Registration is bounded by CHILD_MAX and keeps
+ * close() BUSY until the child leaves. */
+static int child_registered(struct i9100_hsic_host *h,const void *id)
+{
+	unsigned i;
+	for(i=0;i<h->children;i++)if(h->child_ids[i]==id)return 1;
+	return 0;
+}
+int i9100_hsic_host_child_open(struct i9100_hsic_host *h,void *id)
+{
+	int e;
+	if(!valid(h)||!id||id==(void*)h||id==(void*)h->io.cookie)
+		return I9100_HSIC_ARGUMENT;
+	if(h->io.lock(h->io.cookie))return I9100_HSIC_BUSY;
+	if(!h->enabled||h->closed||h->closing||!h->configured)
+		e=I9100_HSIC_STATE;
+	else if(child_registered(h,id)||h->children>=I9100_HSIC_CHILD_MAX)
+		e=I9100_HSIC_BUSY;
+	else{h->child_ids[h->children]=id;h->children++;e=0;}
+	h->io.unlock(h->io.cookie);
+	return e;
+}
+int i9100_hsic_host_child_close(struct i9100_hsic_host *h,void *id)
+{
+	unsigned i;
+	if(!valid(h)||!id)return I9100_HSIC_ARGUMENT;
+	if(h->io.lock(h->io.cookie))return I9100_HSIC_BUSY;
+	for(i=0;i<h->children;i++)if(h->child_ids[i]==id)break;
+	if(i==h->children){h->io.unlock(h->io.cookie);return I9100_HSIC_ARGUMENT;}
+	for(;i+1<h->children;i++)h->child_ids[i]=h->child_ids[i+1];
+	h->children--;
+	h->io.unlock(h->io.cookie);
+	return 0;
+}
+static int child_gate(struct i9100_hsic_host *h,const void *id,unsigned off)
+{
+	if(off>=0x100U||(off&3))return I9100_HSIC_ARGUMENT;
+	if(!child_registered(h,id))return I9100_HSIC_OWNER;
+	return 0;
+}
+int i9100_hsic_host_child_read(struct i9100_hsic_host *h,void *id,
+	unsigned off,uint32_t *out)
+{
+	int e;
+	if(!valid(h)||!id||!out)return I9100_HSIC_ARGUMENT;
+	if(h->io.lock(h->io.cookie))return I9100_HSIC_BUSY;
+	e=child_gate(h,id,off);
+	if(!e)e=q_rd(h,I9100_HSIC_EHCI,off,out); /* live usbhost proof */
+	h->io.unlock(h->io.cookie);
+	return e;
+}
+int i9100_hsic_host_child_write(struct i9100_hsic_host *h,void *id,
+	unsigned off,uint32_t v)
+{
+	int e;
+	if(!valid(h)||!id)return I9100_HSIC_ARGUMENT;
+	if(h->io.lock(h->io.cookie))return I9100_HSIC_BUSY;
+	e=child_gate(h,id,off);
+	if(!e)e=q_wr(h,I9100_HSIC_EHCI,off,v);
+	h->io.unlock(h->io.cookie);
+	return e;
 }

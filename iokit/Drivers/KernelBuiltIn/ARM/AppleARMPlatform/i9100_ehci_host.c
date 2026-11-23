@@ -1,0 +1,931 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Default-OFF EHCI async/control core.  Borrows an enabled
+ * i9100_hsic_host via its child API; owns no MMIO/clock/IRQ/PHY lease.
+ * Every register access is usbhost-qualified by the parent per access.
+ * Scope: async schedule + control transfers, high-speed, 32-bit DMA32
+ * (buf_hi pinned 0), polled completion, no periodic schedule. */
+#include "i9100_ehci_host.h"
+#include <string.h>
+
+#define EOPS(e,o)         ((e)->ops+(o))
+#define IAAD_NS           (5ULL*1000*1000ULL)   /* bounded IAA doorbell */
+#define ASS_NS            (20ULL*1000*1000ULL)  /* async stat handshake */
+#define HALT_NS           (5ULL*1000*1000ULL)   /* halt handshake 2ms+bias */
+#define RESET_NS          (300ULL*1000*1000ULL) /* vendor ~250ms bound */
+#define PRST_NS           (80ULL*1000*1000ULL)  /* port reset ~50ms+bias */
+#define POLL_STEP_US      20U
+
+static int valid(struct i9100_ehci_host *e)
+{return e&&e->self==(uintptr_t)e;}
+/* A ready-to-mutate controller: identity + real init + enabled +
+ * not closed + a published incarnation.  Diagnostics/cleanup gate
+ * on valid() only; every mutating/credentialed entry (reserve,
+ * receipt, payload, submit, cancel, poll, port ops) gates on this,
+ * so a disabled/partial/closed object can never mint a new
+ * reservation or a writable payload.  The same check is repeated
+ * inside the lock: a race that flips enabled/closed between the
+ * gate and enter() must still refuse. */
+static int ready(struct i9100_ehci_host *e)
+{return valid(e)&&e->initialized&&e->enabled&&!e->closed&&e->incarnation;}
+static int enter(struct i9100_ehci_host *e)
+{return e->io.lock(e->io.cookie)?I9100_EHCI_BUSY:0;}
+static void leave(struct i9100_ehci_host *e){e->io.unlock(e->io.cookie);}
+static void latch(struct i9100_ehci_host *e,int err)
+{if(!e->error)e->error=err;}
+
+static int e_rd(struct i9100_ehci_host *e,unsigned off,uint32_t *out)
+{
+	int rc=i9100_hsic_host_child_read(e->host,e,off,out);
+	if(!rc&&*out==0xffffffffU){rc=I9100_EHCI_IO;latch(e,rc);}
+	else if(rc)latch(e,rc);
+	return rc;
+}
+static int e_wr(struct i9100_ehci_host *e,unsigned off,uint32_t v)
+{
+	int rc=i9100_hsic_host_child_write(e->host,e,off,v);
+	if(rc)latch(e,rc);
+	return rc;
+}
+/* Bounded poll of a masked register field; the unreadable all-ones
+ * check happens inside e_rd before every mask test (a pulled-up dead
+ * bus must never satisfy a wait). */
+static int e_wait(struct i9100_ehci_host *e,unsigned off,
+	uint32_t mask,uint32_t want,uint64_t budget_ns)
+{
+	uint64_t start=e->io.now_ns(e->io.cookie),dl=start+budget_ns;
+	unsigned spins=0,limit=(unsigned)(budget_ns/
+		((uint64_t)POLL_STEP_US*1000ULL))+2U;
+	for(;;){
+		uint32_t v;int rc=e_rd(e,off,&v);if(rc)return rc;
+		if((v&mask)==want)return 0;
+		/* A frozen, backwards or overflowing monotonic source and a
+		 * delay that does not actually delay must still bound the
+		 * wait: the spin budget is the worst-case poll count the
+		 * nominal cadence allows, independent of the clock. */
+		if(++spins>=limit)return I9100_EHCI_TIMEOUT;
+		if(e->io.now_ns(e->io.cookie)>=dl)return I9100_EHCI_TIMEOUT;
+		e->io.delay_us(e->io.cookie,POLL_STEP_US);
+	}
+}
+/* W1C status clear: only interrupt-class bits are ever written back;
+ * read-only schedule-state bits (ASS/PSS/HALT/RECL) are never part of
+ * a read-modify-write. */
+static int sts_clear(struct i9100_ehci_host *e,uint32_t bits)
+{return e_wr(e,EOPS(e,I9100_EHCI_USBSTS),bits&I9100_EHCI_STS_W1C);}
+
+static uint32_t qh_pa(struct i9100_ehci_host *e,unsigned s)
+{return e->desc->physical+s*I9100_EHCI_SLOT;}
+static uint8_t *qh_cp(struct i9100_ehci_host *e,unsigned s)
+{return (uint8_t *)(uintptr_t)e->desc->cpu+s*I9100_EHCI_SLOT;}
+static uint32_t td_pa(struct i9100_ehci_host *e,unsigned s)
+{return e->desc->physical+(I9100_EHCI_TD0+s)*I9100_EHCI_SLOT;}
+static uint8_t *td_cp(struct i9100_ehci_host *e,unsigned s)
+{return (uint8_t *)(uintptr_t)e->desc->cpu+(I9100_EHCI_TD0+s)*I9100_EHCI_SLOT;}
+static void wr32(uint8_t *p,unsigned w,uint32_t v)
+{((volatile uint32_t *)p)[w]=v;}
+static uint32_t rd32(const uint8_t *p,unsigned w)
+{return ((volatile uint32_t *)p)[w];}
+
+/* qTD slot constructor: buf[0] keeps the raw start (12-bit current
+ * offset), buf[1..4] successive 4KiB page bases, buf_hi pinned 0. */
+static int td_build(struct i9100_ehci_host *e,unsigned s,
+	uint32_t next,uint32_t alt,uint32_t token,
+	uint32_t addr,unsigned len)
+{
+	uint8_t *p=td_cp(e,s);
+	uint32_t page=addr&~0xfffU;
+	unsigned i;
+	if(len>0x5000U)return I9100_EHCI_ARGUMENT;
+	wr32(p,0,next);wr32(p,1,alt);wr32(p,2,token);wr32(p,3,addr);
+	for(i=1;i<5;i++){page+=0x1000U;wr32(p,3+i,page);}
+	for(i=0;i<5;i++)wr32(p,8+i,0);
+	return 0;
+}
+static int td_alloc(struct i9100_ehci_host *e)
+{
+	unsigned i;
+	for(i=0;i<I9100_EHCI_MAX_TD;i++)
+		if(!(e->td_used&(1U<<i))){e->td_used|=1U<<i;return (int)i;}
+	return -1;
+}
+static void td_free(struct i9100_ehci_host *e,unsigned s)
+{e->td_used&=~(1U<<s);}
+
+/* QH info1: dev[6:0] ep[11:8] eps HS=2 [13:12] dtc[14] mps[26:16].
+ * The c-flag[27] belongs to full/low-speed endpoints routed through a
+ * transaction translator only - a high-speed QH must NEVER set it.
+ * QH_HEAD bit15 is set only on the async head, never on xfer QHs. */
+static uint32_t qh_info1(unsigned dev,unsigned ep,unsigned mps)
+{return (dev&0x7fU)|((ep&0xfU)<<8)|(2U<<12)|(1U<<14)|
+	((mps&0x7ffU)<<16);}
+
+static void qh_clear_overlay(struct i9100_ehci_host *e,unsigned s)
+{
+	uint8_t *p=qh_cp(e,s);
+	unsigned i;
+	wr32(p,3,0);                    /* hw_current */
+	wr32(p,4,I9100_EHCI_LIST_END);  /* overlay qtd_next */
+	wr32(p,5,I9100_EHCI_LIST_END);  /* overlay alt_next */
+	wr32(p,6,0);                    /* overlay token: inactive */
+	for(i=0;i<10;i++)wr32(p,7+i,0); /* overlay buf/hi */
+}
+
+/* Publish a completed xfer QH after the async head: body writes are
+ * ordered before the head link becomes visible. */
+static void async_link(struct i9100_ehci_host *e,unsigned s)
+{
+	uint8_t *head=qh_cp(e,0),*qh=qh_cp(e,s);
+	wr32(qh,0,rd32(head,0));
+	__sync_synchronize();
+	wr32(head,0,qh_pa(e,s)|I9100_EHCI_TYPE_QH);
+	__sync_synchronize();
+}
+/* Splice a xfer QH out of the ring (walk from head).  The caller must
+ * still doorbell IAAD before the slot may be reused - hardware may be
+ * mid-traversal until IAA lands. */
+static int async_unlink(struct i9100_ehci_host *e,unsigned s)
+{
+	uint32_t target=qh_pa(e,s);
+	uint8_t *prev=qh_cp(e,0);
+	unsigned hops=0;
+	for(;;){
+		uint32_t nx=rd32(prev,0),d;
+		if(nx&I9100_EHCI_LIST_END)return -1;
+		if((nx&~0x1fU)==target)break;
+		d=(nx&~0x1fU)-e->desc->physical;
+		if(d%I9100_EHCI_SLOT||d/I9100_EHCI_SLOT>=I9100_EHCI_TD0)
+			return -1;
+		prev=qh_cp(e,d/I9100_EHCI_SLOT);
+		if(++hops>I9100_EHCI_MAX_XFER+1)return -1;
+	}
+	wr32(prev,0,rd32(qh_cp(e,s),0));
+	__sync_synchronize();
+	return 0;
+}
+/* Freshness attribution: a stale STS_IAA left by an earlier doorbell
+ * must never count as THIS unlink's acknowledgement.  Consume the old
+ * W1C event first, ring the doorbell, then wait for the bit that only
+ * this doorbell can raise. */
+static int iaa_doorbell(struct i9100_ehci_host *e)
+{
+	uint32_t cmd;int rc;
+	rc=e_rd(e,EOPS(e,I9100_EHCI_USBSTS),&cmd);if(rc)return rc;
+	if(cmd&I9100_EHCI_STS_IAA){ /* consume stale event first */
+		rc=sts_clear(e,I9100_EHCI_STS_IAA);if(rc)return rc;
+		/* A store that "wrote" is not a store that landed: prove by
+		 * bounded readback that the stale event is actually gone.
+		 * If it still reads set, the write was lost - the bit must
+		 * NOT be counted as this doorbell's acknowledgement, and
+		 * the debt stays owned for same-owner recovery. */
+		rc=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),
+			I9100_EHCI_STS_IAA,0,IAAD_NS);
+		if(rc)return rc;
+	}
+	rc=e_rd(e,EOPS(e,I9100_EHCI_USBCMD),&cmd);if(rc)return rc;
+	rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),cmd|I9100_EHCI_CMD_IAAD);
+	if(rc)return rc;
+	rc=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),I9100_EHCI_STS_IAA,
+		I9100_EHCI_STS_IAA,IAAD_NS);
+	if(rc)return rc;
+	return sts_clear(e,I9100_EHCI_STS_IAA|I9100_EHCI_STS_INT);
+}
+/* Quiescence proof: an already-stopped HC cannot produce an IAA ack,
+ * and does not need one - it provably does not traverse anything.
+ * Proof is register-truth, not a software flag: clock/owner live
+ * (the e_rd itself), no RUN/ASE/PSE/RESET outstanding in USBCMD,
+ * STS_HALT set, no ASS/PSS schedule state.  Any missing fact is an
+ * error that retains, never an assumption. */
+static int sched_stopped(struct i9100_ehci_host *e,int *stopped)
+{
+	uint32_t cmd,sts;int rc;
+	rc=e_rd(e,EOPS(e,I9100_EHCI_USBCMD),&cmd);if(rc)return rc;
+	rc=e_rd(e,EOPS(e,I9100_EHCI_USBSTS),&sts);if(rc)return rc;
+	*stopped=!(cmd&(I9100_EHCI_CMD_RUN|I9100_EHCI_CMD_ASE|
+		I9100_EHCI_CMD_PSE|I9100_EHCI_CMD_RESET))&&
+		(sts&I9100_EHCI_STS_HALT)&&
+		!(sts&(I9100_EHCI_STS_ASS|I9100_EHCI_STS_PSS));
+	return 0;
+}
+
+/* Latch the pending verdict once, BEFORE any handback step: the
+ * terminal state/first error/residual then survives a failed IAA
+ * retry - a retried retire must never re-read the async head's
+ * overlay (qh_slot is already 0 by then) looking for a verdict. */
+static void xfer_verdict(struct i9100_ehci_host *e,unsigned slot,
+	unsigned final_state,int err,unsigned residual)
+{
+	struct i9100_ehci_xsw *x=&e->x[slot];
+	if(!x->pend_state){x->pend_state=final_state;
+		x->pend_error=err;x->residual=residual;}
+}
+/* Retire an xfer: unlink its QH, prove IAA, reclaim descriptor slots,
+ * hand the data buffer back to the CPU, publish the latched verdict.
+ * Every step is independently retryable; nothing is reclaimed before
+ * the step that proves the HC cannot still touch it. */
+static int xfer_retire(struct i9100_ehci_host *e,unsigned slot)
+{
+	struct i9100_ehci_xsw *x=&e->x[slot];
+	int rc;
+	if(!x->pend_state)return I9100_EHCI_STATE;
+	if(x->qh_slot){
+		rc=async_unlink(e,x->qh_slot);
+		if(rc){latch(e,I9100_EHCI_STATE);return I9100_EHCI_STATE;}
+		x->qh_slot=0;x->need_iaa=1;
+	}
+	if(x->need_iaa){
+		int stopped=0;
+		rc=sched_stopped(e,&stopped);
+		if(rc){latch(e,rc);return rc;}
+		/* A stopped schedule needs no doorbell - and could not
+		 * answer one.  A live one gets a fresh, attributed IAA. */
+		if(!stopped){rc=iaa_doorbell(e);
+			if(rc){latch(e,rc);return rc;}}
+		x->need_iaa=0;
+	}
+	{unsigned i;for(i=0;i<x->ntd;i++)td_free(e,x->td_slot[i]);}
+	x->ntd=0;
+	if(e->data[slot]->state==I9100_DMA_DEVICE)
+		rc=i9100_dma_complete(e->data[slot]);
+	else if(e->data[slot]->state==I9100_DMA_QUARANTINED)
+		rc=i9100_dma_abort(e->data[slot]);
+	else rc=0;
+	if(rc){latch(e,I9100_EHCI_IO);return rc;}
+	x->state=x->pend_state;
+	x->first_error=x->pend_error;
+	return 0;
+}
+
+static int io_ok(const struct i9100_ehci_io *io)
+{return io&&io->cookie&&io->lock&&io->unlock&&io->now_ns&&io->delay_us;}
+
+/* Controller lifetime epoch: a process-global, never-reset counter.
+ * Each legitimate init CAS-claims the next incarnation - a closed and
+ * reopened controller at the same address can never be confused with
+ * its predecessor, and two controllers sharing low pointer bits can
+ * never alias.  32-bit CAS compiles to inline LDREX/STREX on ARMv7 -
+ * no libatomic call.  Exhaustion refuses init rather than wrap. */
+static volatile unsigned res_epoch;
+#define I9100_EHCI_EPOCH_MAX 0xffffU
+static int next_incarnation(unsigned *out)
+{
+	unsigned old;
+	for(;;){
+		old=res_epoch;
+		if(old>=I9100_EHCI_EPOCH_MAX)return I9100_EHCI_BUSY;
+		if(__sync_bool_compare_and_swap(&res_epoch,old,old+1)){
+			*out=old+1;return 0;
+		}
+	}
+}
+
+int i9100_ehci_init(struct i9100_ehci_host *e,int enabled,
+	struct i9100_hsic_host *host,const struct i9100_ehci_io *io,
+	struct i9100_dma_buffer *desc,
+	struct i9100_dma_buffer *const data[I9100_EHCI_MAX_XFER],
+	int verified)
+{
+	uint32_t cap,hcs;
+	unsigned i;
+	int rc;
+	if(!e||!io_ok(io)||!desc||!data)return I9100_EHCI_ARGUMENT;
+	if(e->self==(uintptr_t)e&&e->initialized)return I9100_EHCI_STATE;
+	if(desc->bytes<I9100_EHCI_POOL_BYTES||
+		(desc->physical&(I9100_EHCI_SLOT-1))||
+		(desc->cpu&(I9100_EHCI_SLOT-1)))
+		return I9100_EHCI_ARGUMENT;
+	memset(e,0,sizeof(*e));
+	e->self=(uintptr_t)e;e->io=*io;e->desc=desc;e->initialized=1;
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++){
+		if(!data[i]||data[i]->bytes<I9100_EHCI_DATA_BYTES||
+			(data[i]->physical&0xfffU))
+		{e->initialized=0;return I9100_EHCI_ARGUMENT;}
+		e->data[i]=data[i];
+	}
+	if(!verified||enabled!=1||!host)
+	{e->enabled=0;return I9100_EHCI_DISABLED;}
+	/* Borrow the enabled host: child registration pins its clocks and
+	 * refuses host close for our whole lifetime. */
+	rc=i9100_hsic_host_child_open(host,e);
+	if(rc){e->initialized=0;
+		return rc==I9100_HSIC_NOT_READY?I9100_EHCI_NOT_READY:rc;}
+	e->host=host;
+	rc=enter(e);if(rc){e->initialized=0;
+		i9100_hsic_host_child_close(host,e);return rc;}
+	rc=e_rd(e,0,&cap); /* capability dword: caplength | HCIVER<<16 */
+	if(!rc){
+		e->ops=cap&0xffU;
+		if(!e->ops||e->ops>0x40U||
+			((cap>>16)&0xffffU)!=I9100_HSIC_HCIVERSION)
+			rc=I9100_EHCI_IO;
+	}
+	if(!rc)rc=e_rd(e,4,&hcs); /* HCSPARAMS, absolute cap offset 4 */
+	if(!rc){
+		e->n_ports=hcs&0xfU;
+		if(e->n_ports<I9100_HSIC_MIN_PORTS)rc=I9100_EHCI_IO;
+	}
+	for(i=0;i<I9100_EHCI_TD0;i++){e->qh_phys[i]=qh_pa(e,i);
+		e->qh_cpu[i]=qh_cp(e,i);}
+	for(i=0;i<I9100_EHCI_MAX_TD;i++){e->td_phys[i]=td_pa(e,i);
+		e->td_cpu[i]=td_cp(e,i);}
+	leave(e);
+	if(rc){latch(e,rc);return rc;} /* child stays: same-owner retry */
+	/* Publish the fresh incarnation only now: data, verified/host,
+	 * child registration and the capability reads all passed, so
+	 * disabled/invalid/caps-failed inits never consume an epoch and
+	 * a repeated disabled call can never drain the counter.  A
+	 * failed claim retains every borrowed resource for cleanup. */
+	rc=next_incarnation(&e->incarnation);
+	if(rc){latch(e,rc);return rc;}
+	e->enabled=1;
+	return 0;
+}
+
+/* Vendor-bounded HC reset (~250ms) then async head publish + RUN|ASE
+ * with bounded ASS proof. */
+static int hc_reset(struct i9100_ehci_host *e)
+{
+	uint32_t cmd;int rc;
+	rc=e_rd(e,EOPS(e,I9100_EHCI_USBCMD),&cmd);if(rc)return rc;
+	if(cmd&I9100_EHCI_CMD_RUN){
+		rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),
+			cmd&~I9100_EHCI_CMD_RUN);
+		if(rc)return rc;
+		rc=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),I9100_EHCI_STS_HALT,
+			I9100_EHCI_STS_HALT,HALT_NS);
+		if(rc)return rc;
+	}
+	rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),
+		(cmd&~(I9100_EHCI_CMD_RUN|I9100_EHCI_CMD_ASE|
+		I9100_EHCI_CMD_PSE|I9100_EHCI_CMD_IAAD))|
+		I9100_EHCI_CMD_RESET);
+	if(rc)return rc;
+	return e_wait(e,EOPS(e,I9100_EHCI_USBCMD),I9100_EHCI_CMD_RESET,
+		0,RESET_NS);
+}
+
+int i9100_ehci_enable(struct i9100_ehci_host *e)
+{
+	int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!e->enabled||e->closed)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(e->running){leave(e);return 0;}
+	rc=hc_reset(e);
+	if(!rc)rc=i9100_dma_prepare(e->desc,I9100_DMA_BIDIRECTIONAL);
+	if(!rc){
+		uint8_t *head=e->qh_cpu[0];
+		qh_clear_overlay(e,0);
+		wr32(head,0,qh_pa(e,0)|I9100_EHCI_TYPE_QH);
+		wr32(head,1,I9100_EHCI_QH_HEAD);
+		wr32(head,2,1U<<30);
+		wr32(head,6,I9100_EHCI_TOK_HALT); /* overlay: halted, empty */
+		__sync_synchronize();
+		rc=e_wr(e,EOPS(e,I9100_EHCI_SEGMENT),0); /* DMA32 only */
+	}
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PERIODIC),0);
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_FRINDEX),0);
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_ASYNCLIST),qh_pa(e,0));
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_USBINTR),0); /* polled only */
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_CFGFLAG),1);
+	if(!rc)rc=sts_clear(e,I9100_EHCI_STS_W1C);
+	if(!rc){rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),
+		I9100_EHCI_CMD_RUN|I9100_EHCI_CMD_ASE);
+		/* The write reached the bus: the HC may already be running
+		 * even if the ASS handshake below never lands.  This
+		 * ledger, not `running`, decides whether close() owes a
+		 * real stop proof. */
+		if(!rc)e->issued=1;}
+	if(!rc)rc=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),
+		I9100_EHCI_STS_ASS|I9100_EHCI_STS_HALT,
+		I9100_EHCI_STS_ASS,ASS_NS);
+	if(rc){latch(e,rc);leave(e);return rc;} /* retain: same-owner retry */
+	e->running=1;e->halted=0;e->generation++;
+	leave(e);return 0;
+}
+
+uint8_t *i9100_ehci_data_cpu(struct i9100_ehci_host *e,unsigned slot,
+	uint32_t *phys)
+{
+	if(!valid(e)||slot>=I9100_EHCI_MAX_XFER)return 0;
+	if(e->data[slot]->state!=I9100_DMA_CPU)return 0;
+	if(phys)*phys=e->data[slot]->physical;
+	return (uint8_t *)(uintptr_t)e->data[slot]->cpu;
+}
+
+/* Stage layout: the SETUP packet lives inside the descriptor pool
+ * (QH slot tail, the only bidirectional window); the data page then
+ * carries exactly one direction and its guard direction is honest. */
+#define QH_SETUP_OFF 68U /* bytes past the 17-word hardware prefix */
+
+/* Receipt validation, INSIDE the lock the caller holds: the token
+ * must be the exact receipt this slot's live reservation issued -
+ * magic, slot, incarnation, generation all encoded in res_tok -
+ * plus a full-pointer owner match.  A stale, forged, foreign or
+ * same-low-8bit-address token can never name another live
+ * reservation; a closed/reopened controller's old receipt fails
+ * because the new incarnation mints a different res_tok. */
+static int res_check(struct i9100_ehci_host *e,uint64_t tok,unsigned *out)
+{
+	unsigned slot;
+	if((tok>>48)!=I9100_EHCI_RES_MAGIC)return I9100_EHCI_ARGUMENT;
+	slot=(unsigned)(tok&0xffU);
+	if(slot>=I9100_EHCI_MAX_XFER)return I9100_EHCI_ARGUMENT;
+	if(e->x[slot].state!=I9100_EHCI_X_RESERVED||
+		e->x[slot].res_tok!=tok||
+		e->x[slot].res_owner!=(uintptr_t)e)
+		return I9100_EHCI_STATE;
+	*out=slot;return 0;
+}
+
+/* Reserve, not merely report: the returned slot is pinned to
+ * X_RESERVED and its receipt carries slot+generation+owner, so a
+ * later credentialed submit provably binds the payload staged HERE -
+ * a reap, cancel or another producer can never silently substitute
+ * a different buffer underneath it. */
+int i9100_ehci_reserve(struct i9100_ehci_host *e,uint64_t *token)
+{
+	unsigned slot;int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	/* Exhaustion refuses BEFORE touching anything: no wrap to zero,
+	 * no slot/state/owner/counter mutation. */
+	if(e->res_seq>=I9100_EHCI_RES_GEN_MAX){
+		leave(e);return I9100_EHCI_BUSY;
+	}
+	for(slot=0;slot<I9100_EHCI_MAX_XFER;slot++)
+		if(e->x[slot].state==I9100_EHCI_X_FREE){
+			struct i9100_ehci_xsw *x=&e->x[slot];
+			x->state=I9100_EHCI_X_RESERVED;
+			x->reserved=1;x->staged=0;
+			x->res_gen=++e->res_seq;
+			x->res_owner=(uintptr_t)e;
+			x->res_tok=I9100_EHCI_RES_TOKEN(e,slot,x->res_gen);
+			if(token)*token=x->res_tok;
+			leave(e);return (int)slot;
+		}
+	leave(e);return I9100_EHCI_BUSY;
+}
+int i9100_ehci_next_free(struct i9100_ehci_host *e)
+{
+	return i9100_ehci_reserve(e,0);
+}
+uint64_t i9100_ehci_receipt(struct i9100_ehci_host *e,unsigned slot)
+{
+	if(!valid(e)||!ready(e)||slot>=I9100_EHCI_MAX_XFER)return 0;
+	if(e->x[slot].state!=I9100_EHCI_X_RESERVED||
+		e->x[slot].res_owner!=(uintptr_t)e)return 0;
+	return e->x[slot].res_tok;
+}
+
+/* The staging window is bound to the receipt: an OUT payload may
+ * be staged only on a live reservation the token names.  Anything
+ * else - never-reserved, cancelled, reaped, foreign, forged - is
+ * refused and touches nothing. */
+uint8_t *i9100_ehci_payload(struct i9100_ehci_host *e,uint64_t token,
+	unsigned *max)
+{
+	uint8_t *cpu;unsigned slot;int rc;
+	if(!ready(e))return 0;
+	rc=enter(e);if(rc)return 0; /* BUSY: never acquired - never unlock */
+	if(!ready(e)){leave(e);return 0;}
+	if(res_check(e,token,&slot)){leave(e);return 0;}
+	cpu=i9100_ehci_data_cpu(e,slot,0);
+	if(cpu){e->x[slot].staged=1;if(max)*max=I9100_EHCI_STAGE_MAX;}
+	leave(e);
+	return cpu?cpu+I9100_EHCI_STAGE_OFF:0;
+}
+
+static int do_control(struct i9100_ehci_host *e,const uint64_t *token,
+	unsigned dev,unsigned ep,unsigned mps,const uint8_t setup8[8],
+	unsigned data_is_in,unsigned data_len,unsigned timeout_us)
+{
+	struct i9100_ehci_xsw *x;
+	uint8_t *qh;
+	uint32_t dp,tok,spid;
+	unsigned was_staged;
+	unsigned slot,i,qhs,ntd,need,wlen;
+	int tds[4]={0,0,0,0},rc,ntake=0;
+	if(!valid(e)||!setup8||dev>127||ep>15||mps!=64||
+		data_is_in>1||data_len>I9100_EHCI_STAGE_MAX||!timeout_us)
+		return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	/* The packet defines the transfer: wLength must equal the data
+	 * stage length and bmRequestType bit7 its direction - a
+	 * contradictory request is rejected before touching a slot. */
+	wlen=(unsigned)setup8[6]|((unsigned)setup8[7]<<8);
+	if(wlen!=data_len||(data_len&&((setup8[0]>>7)&1U)!=data_is_in))
+		return I9100_EHCI_ARGUMENT;
+	if(!e->enabled||e->closed)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	if(e->error){leave(e);return e->error;}
+	if(!e->running){leave(e);return I9100_EHCI_STATE;}
+	/* Publishing RAM descriptors is also a host access: prove the
+	 * borrowed clock/engine is live BEFORE any slot is taken or
+	 * the data page changes ownership. */
+	{uint32_t v;rc=e_rd(e,EOPS(e,I9100_EHCI_USBSTS),&v);
+	 if(rc){leave(e);return rc;}}
+	/* Slot identity: a credentialed submit verifies the receipt in
+	 * THIS lock hold (magic/slot/owner/live-RESERVED/generation all
+	 * must agree).  The anonymous convenience path NEVER consumes a
+	 * reservation - it cannot prove whose staged payload it would
+	 * send, so any live X_RESERVED refuses it; it only takes an
+	 * anonymous FREE slot. */
+	if(token){
+		rc=res_check(e,*token,&slot);
+		if(rc){leave(e);return rc;}
+	}else{
+		for(i=0;i<I9100_EHCI_MAX_XFER;i++)
+			if(e->x[i].state==I9100_EHCI_X_RESERVED){
+				leave(e);return I9100_EHCI_ARGUMENT;
+			}
+		for(slot=0;slot<I9100_EHCI_MAX_XFER;slot++)
+			if(e->x[slot].state==I9100_EHCI_X_FREE)break;
+		if(slot==I9100_EHCI_MAX_XFER){
+			leave(e);return I9100_EHCI_BUSY;
+		}
+	}
+	x=&e->x[slot];
+	/* An OUT data stage must come from a staged reservation: never
+	 * ship an unstaged buffer's contents.  The reservation survives
+	 * a refusal so the caller can stage and retry. */
+	if(data_len&&!data_is_in&&!x->staged){
+		leave(e);return I9100_EHCI_ARGUMENT;
+	}
+	was_staged=x->staged;
+	x->reserved=0;x->staged=0;
+	ntd=data_len?3U:2U; /* setup + optional data + status */
+	need=ntd;
+	for(i=0;i<need;i++){int t=td_alloc(e);
+		if(t<0)goto unwind;tds[i]=t;ntake++;}
+	qhs=slot+1; /* xfer slot s owns QH slot s+1 exclusively */
+	memcpy(qh_cp(e,qhs)+QH_SETUP_OFF,setup8,8);
+	rc=i9100_dma_prepare(e->data[slot],
+		(data_len&&data_is_in)?I9100_DMA_FROM_DEVICE:I9100_DMA_TO_DEVICE);
+	if(rc)goto unwind;
+	dp=e->data[slot]->physical;
+	/* SETUP qTD: 8-byte OUT of the descriptor-pool stage, DATA0 */
+	tok=I9100_EHCI_TOK_LEN(8)|I9100_EHCI_TOK_CERR(3)|
+		I9100_EHCI_TOK_PID_SETUP|I9100_EHCI_TOK_ACTIVE;
+	rc=td_build(e,tds[0],0,I9100_EHCI_LIST_END,tok,
+		qh_pa(e,qhs)+QH_SETUP_OFF,8);
+	if(rc)goto abort_dma;
+	if(data_len){
+		/* DATA qTD: requested direction, DATA1 start; alt_next
+		 * jumps to the STATUS qTD so a short data stage still
+		 * executes status (it must never HALT). */
+		tok=I9100_EHCI_TOK_LEN(data_len)|I9100_EHCI_TOK_CERR(3)|
+			(data_is_in?I9100_EHCI_TOK_PID_IN:I9100_EHCI_TOK_PID_OUT)|
+			I9100_EHCI_TOK_DT|I9100_EHCI_TOK_ACTIVE;
+		rc=td_build(e,tds[1],0,td_pa(e,tds[ntd-1]),tok,
+			dp+I9100_EHCI_STAGE_OFF,data_len);
+		if(rc)goto abort_dma;
+	}
+	/* STATUS qTD: len 0, opposite direction of the data stage;
+	 * a no-data control takes an IN status. */
+	spid=(data_len&&data_is_in)?I9100_EHCI_TOK_PID_OUT:
+		I9100_EHCI_TOK_PID_IN;
+	tok=I9100_EHCI_TOK_CERR(0)|spid|I9100_EHCI_TOK_IOC|
+		I9100_EHCI_TOK_DT|I9100_EHCI_TOK_ACTIVE;
+	rc=td_build(e,tds[ntd-1],0,I9100_EHCI_LIST_END,tok,
+		dp+I9100_EHCI_STAGE_OFF,0);
+	if(rc)goto abort_dma;
+	for(i=0;i+1<ntd;i++)wr32(td_cp(e,tds[i]),0,td_pa(e,tds[i+1]));
+	wr32(td_cp(e,tds[ntd-1]),0,I9100_EHCI_LIST_END);
+	wr32(td_cp(e,tds[ntd-1]),1,I9100_EHCI_LIST_END);
+	qh=qh_cp(e,qhs);
+	qh_clear_overlay(e,qhs);
+	wr32(qh,1,qh_info1(dev,ep,mps));
+	wr32(qh,2,1U<<30);
+	/* qh_update contract: overlay qtd_next points at the chain
+	 * head and the overlay token stays INACTIVE - only a real HC
+	 * fetch copies the qTD into the overlay and marks it active.
+	 * Pre-staging ACTIVE would fake a fetch that never happened. */
+	wr32(qh,4,td_pa(e,tds[0]));
+	__sync_synchronize();
+	x->qh_slot=qhs;x->ntd=ntd;
+	for(i=0;i<ntd;i++)x->td_slot[i]=(unsigned)tds[i];
+	x->dev=(uint8_t)dev;x->ep=(uint8_t)ep;
+	x->data_is_in=data_is_in;x->data_len=data_len;
+	x->residual=0;x->first_error=0;x->pend_state=0;
+	x->pend_error=0;x->spins=0;
+	x->deadline_ns=e->io.now_ns(e->io.cookie)+
+		(uint64_t)timeout_us*1000ULL;
+	x->state=I9100_EHCI_X_LINKED;
+	async_link(e,qhs);
+	leave(e);
+	return (int)slot;
+abort_dma:
+	i9100_dma_abort(e->data[slot]);
+unwind:
+	for(i=0;i<(unsigned)ntake;i++)td_free(e,(unsigned)tds[i]);
+	/* the reservation belongs to the caller: on a failed submit it
+	 * survives so the same slot can be retried or released via
+	 * cancel/close - it is never silently freed or reassigned. */
+	if(e->x[slot].state!=I9100_EHCI_X_FREE&&
+		e->x[slot].state!=I9100_EHCI_X_LINKED){
+		e->x[slot].state=I9100_EHCI_X_RESERVED;
+		e->x[slot].reserved=1;
+		e->x[slot].staged=was_staged;
+	}
+	leave(e);return rc?rc:I9100_EHCI_BUSY;
+}
+
+int i9100_ehci_control(struct i9100_ehci_host *e,unsigned dev,unsigned ep,
+	unsigned mps,const uint8_t setup8[8],unsigned data_is_in,
+	unsigned data_len,unsigned timeout_us)
+{
+	return do_control(e,0,dev,ep,mps,setup8,data_is_in,data_len,
+		timeout_us);
+}
+
+int i9100_ehci_control_on(struct i9100_ehci_host *e,uint64_t token,
+	unsigned dev,unsigned ep,unsigned mps,const uint8_t setup8[8],
+	unsigned data_is_in,unsigned data_len,unsigned timeout_us)
+{
+	return do_control(e,&token,dev,ep,mps,setup8,data_is_in,
+		data_len,timeout_us);
+}
+
+int i9100_ehci_cancel_on(struct i9100_ehci_host *e,uint64_t token)
+{
+	unsigned slot;int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	rc=res_check(e,token,&slot);
+	if(rc){leave(e);return rc;}
+	e->x[slot].state=I9100_EHCI_X_FREE;
+	e->x[slot].reserved=0;e->x[slot].staged=0;
+	e->x[slot].res_owner=0;e->x[slot].res_tok=0;
+	leave(e);return 0;
+}
+
+/* Per-qTD chain verdict: walk the transfer's OWN descriptor chain in
+ * order.  A qTD token is authoritative memory the HC wrote back.
+ * ACTIVE = in flight; HALT with hardware error bits = transaction
+ * error; HALT without error bits = STALL regardless of direction;
+ * a retired IN token with residual bytes = short data stage (the
+ * chain still owes its STATUS qTD before any terminal verdict). */
+static int scan_chain(struct i9100_ehci_host *e,unsigned slot)
+{
+	struct i9100_ehci_xsw *x=&e->x[slot];
+	unsigned i,data_idx=x->data_len?1U:0U;
+	/* pass 1: a HALTED qTD anywhere is a terminal event - the HC
+	 * executes strictly in order, so a halt can only be real; an
+	 * earlier ACTIVE token is just a not-yet-written-back stage. */
+	for(i=0;i<x->ntd;i++){
+		uint32_t tok=rd32(td_cp(e,x->td_slot[i]),2);
+		if(tok&I9100_EHCI_TOK_HALT){
+			if(tok&(I9100_EHCI_TOK_XACT|I9100_EHCI_TOK_DBE|
+				I9100_EHCI_TOK_BABBLE|I9100_EHCI_TOK_MME))
+				xfer_verdict(e,slot,I9100_EHCI_X_ERROR,
+					I9100_EHCI_IO,x->residual);
+			else
+				xfer_verdict(e,slot,I9100_EHCI_X_STALL,
+					I9100_EHCI_STALL,x->residual);
+			return 1;
+		}
+		/* clean stage completion: bank a short data-stage
+		 * residual; the STATUS qTD still must execute. */
+		if(!(tok&I9100_EHCI_TOK_ACTIVE)&&i==data_idx){
+			unsigned left=I9100_EHCI_TOK_LEN_GET(tok);
+			if(left)x->residual=left;
+		}
+	}
+	/* pass 2: any still-ACTIVE qTD keeps the transfer in flight */
+	for(i=0;i<x->ntd;i++)
+		if(rd32(td_cp(e,x->td_slot[i]),2)&I9100_EHCI_TOK_ACTIVE)
+			return 0;
+	/* every qTD retired: short data stage reports X_SHORT with the
+	 * residual preserved; a clean full chain is X_DONE. */
+	xfer_verdict(e,slot,
+		x->residual?I9100_EHCI_X_SHORT:I9100_EHCI_X_DONE,
+		x->residual?I9100_EHCI_SHORT:0,x->residual);
+	return 1;
+}
+
+int i9100_ehci_poll(struct i9100_ehci_host *e)
+{
+	unsigned slot;
+	int rc;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	if(!e->running&&!e->issued){leave(e);return I9100_EHCI_STATE;}
+	/* Coherent ownership proof: refresh the still-device-owned pool
+	 * before ANY token read in this pass. */
+	rc=i9100_dma_refresh(e->desc);
+	if(rc){latch(e,I9100_EHCI_IO);leave(e);return I9100_EHCI_IO;}
+	for(slot=0;slot<I9100_EHCI_MAX_XFER;slot++){
+		struct i9100_ehci_xsw *x=&e->x[slot];
+		if(x->state!=I9100_EHCI_X_LINKED)continue;
+		if(!x->pend_state&&!scan_chain(e,slot)){
+			/* A healthy monotonic clock answers to the absolute
+			 * deadline ONLY - poll cadence must never shorten it.
+			 * A clock that does not advance between polls (frozen,
+			 * backwards, overflowed) is bounded separately by a
+			 * large consecutive-stall budget. */
+			uint64_t now=e->io.now_ns(e->io.cookie);
+			if(now<=x->last_ns)x->spins++;else x->spins=0;
+			x->last_ns=now;
+			if(now>=x->deadline_ns||x->spins>=65536U)
+				xfer_verdict(e,slot,I9100_EHCI_X_TIMEOUT,
+					I9100_EHCI_TIMEOUT,x->residual);
+			else continue;
+		}
+		rc=xfer_retire(e,slot);
+		if(rc){leave(e);return rc;}
+	}
+	leave(e);return 0;
+}
+
+int i9100_ehci_cancel(struct i9100_ehci_host *e,unsigned slot)
+{
+	struct i9100_ehci_xsw *x;
+	int rc;
+	if(!valid(e)||slot>=I9100_EHCI_MAX_XFER)return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	x=&e->x[slot];
+	/* A pinned-but-never-submitted reservation carries no hardware
+	 * debt: no QH was linked, the data page never left CPU ownership -
+	 * release it straight back to FREE. */
+	if(x->state==I9100_EHCI_X_RESERVED){
+		x->state=I9100_EHCI_X_FREE;x->reserved=0;
+		x->staged=0;x->res_owner=0;x->res_tok=0;
+		leave(e);return 0;
+	}
+	if(x->state!=I9100_EHCI_X_LINKED){leave(e);return I9100_EHCI_STATE;}
+	xfer_verdict(e,slot,I9100_EHCI_X_CANCELLED,
+		I9100_EHCI_CANCELLED,x->residual);
+	rc=xfer_retire(e,slot);
+	leave(e);return rc;
+}
+
+int i9100_ehci_xfer_status(struct i9100_ehci_host *e,unsigned slot,
+	struct i9100_ehci_xsw *out)
+{
+	if(!valid(e)||slot>=I9100_EHCI_MAX_XFER||!out)
+		return I9100_EHCI_ARGUMENT;
+	*out=e->x[slot];
+	/* A terminal state is reaped by the reader: the slot returns to
+	 * FREE so the finite queue can accept new work.  RESERVED is not
+	 * terminal - a read must never unpin someone else's staging. */
+	if(e->x[slot].state>=I9100_EHCI_X_DONE&&
+		e->x[slot].state<I9100_EHCI_X_RESERVED)
+		e->x[slot].state=I9100_EHCI_X_FREE;
+	return 0;
+}
+
+int i9100_ehci_port_status(struct i9100_ehci_host *e,unsigned port,
+	uint32_t *out)
+{
+	int rc;
+	if(!valid(e)||!out||port>=I9100_HSIC_MIN_PORTS)
+		return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	if(!e->enabled)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),out);
+	leave(e);return rc;
+}
+
+int i9100_ehci_port_reset(struct i9100_ehci_host *e,unsigned port)
+{
+	uint32_t psc;unsigned i;int rc;
+	if(!valid(e)||port>=I9100_HSIC_MIN_PORTS)return I9100_EHCI_ARGUMENT;
+	if(!ready(e))return I9100_EHCI_DISABLED;
+	if(!e->enabled||!e->running)return I9100_EHCI_DISABLED;
+	rc=enter(e);if(rc)return rc;
+	if(!ready(e)){leave(e);return I9100_EHCI_DISABLED;}
+	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
+	/* PORT_RESET is a host-driven bit8 pulse, not a PE write: assert
+	 * it, W1C-clear the change bits, hold the line ~50ms with a
+	 * bounded delay chain, then deassert and prove PE/PEC.  OWNER is
+	 * never touched - the port stays routed to EHCI. */
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+		(psc|I9100_EHCI_PSC_CSC|I9100_EHCI_PSC_PEC|
+		I9100_EHCI_PSC_OCC|I9100_EHCI_PSC_RESET)&
+		~I9100_EHCI_PSC_OWNER);
+	for(i=0;!rc&&i<50;i++)e->io.delay_us(e->io.cookie,1000);
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+		(psc|I9100_EHCI_PSC_CSC|I9100_EHCI_PSC_PEC|
+		I9100_EHCI_PSC_OCC)&~I9100_EHCI_PSC_RESET&
+		~I9100_EHCI_PSC_OWNER);
+	if(!rc&&(psc&I9100_EHCI_PSC_CCS))
+		rc=e_wait(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+			I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_PE,
+			I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_PE,PRST_NS);
+	if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),
+		I9100_EHCI_PSC_PEC|I9100_EHCI_PSC_CSC|
+		I9100_EHCI_PSC_OCC); /* W1C acknowledge */
+	if(rc){latch(e,rc);leave(e);return rc;}
+	rc=e_rd(e,EOPS(e,I9100_EHCI_PORTSC0+4*port),&psc);
+	leave(e);return rc;
+}
+
+/* Engine-idle truth for the DMA guard: the pool is idle only when the
+ * async schedule provably stopped AND no xfer QH remains linked; a
+ * data slot is idle while its QH slot is unlinked. */
+int i9100_ehci_dma_idle(struct i9100_ehci_host *e,unsigned which,
+	unsigned slot)
+{
+	unsigned i;
+	if(!valid(e)||!e->initialized)return 0; /* no engine: idle */
+	if(which==I9100_EHCI_IDLE_DESC){
+		if((e->issued||e->running)&&!e->halted)return 1;
+		for(i=0;i<I9100_EHCI_MAX_XFER;i++)
+			if(e->x[i].qh_slot||e->x[i].need_iaa)return 1;
+		return 0;
+	}
+	if(which==I9100_EHCI_IDLE_DATA&&slot<I9100_EHCI_MAX_XFER)
+		return (e->x[slot].qh_slot||e->x[slot].need_iaa)?1:0;
+	return 1;
+}
+
+int i9100_ehci_status(struct i9100_ehci_host *e,
+	struct i9100_ehci_status *out)
+{
+	unsigned i;
+	if(!valid(e)||!out)return I9100_EHCI_ARGUMENT;
+	memset(out,0,sizeof(*out));
+	out->initialized=e->initialized;out->enabled=e->enabled;
+	out->running=e->running;out->closed=e->closed;
+	out->halted=e->halted;out->n_ports=e->n_ports;out->ops=e->ops;
+	out->error=e->error;
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++){
+		out->xstate[i]=e->x[i].state;
+		if(e->x[i].state==I9100_EHCI_X_LINKED)out->active++;
+	}
+	{unsigned f=0;for(i=0;i<I9100_EHCI_MAX_TD;i++)
+		if(!(e->td_used&(1U<<i)))f++;
+	 out->linked_free_td=f;}
+	return 0;
+}
+
+int i9100_ehci_close(struct i9100_ehci_host *e)
+{
+	unsigned i;
+	int rc;
+	if(valid(e)&&e->closed&&!e->initialized)return 0;
+	if(!valid(e))return I9100_EHCI_ARGUMENT;
+	rc=enter(e);if(rc)return rc;
+	/* Retire every linked xfer first: unlink + IAA per transfer. */
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++)
+		if(e->x[i].state==I9100_EHCI_X_LINKED){
+			xfer_verdict(e,i,I9100_EHCI_X_CANCELLED,
+				I9100_EHCI_CANCELLED,e->x[i].residual);
+			rc=xfer_retire(e,i);
+			if(rc)goto retain;
+		}
+	/* `issued`, not `running`: a failed enable may already have
+	 * pushed RUN|ASE to the HC.  Every stop step is attempted and
+	 * every proof is required - close only succeeds when the async
+	 * and periodic schedules and the run bit are all provably off. */
+	if(e->running||e->issued){
+		uint32_t cmd;
+		int bad=0,step;
+		rc=e_rd(e,EOPS(e,I9100_EHCI_USBCMD),&cmd);
+		if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),
+			cmd&~(I9100_EHCI_CMD_ASE|I9100_EHCI_CMD_PSE));
+		step=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),
+			I9100_EHCI_STS_ASS|I9100_EHCI_STS_PSS,0,ASS_NS);
+		if(!bad)bad=rc?rc:step;
+		if(!rc)rc=e_rd(e,EOPS(e,I9100_EHCI_USBCMD),&cmd);
+		if(!rc)rc=e_wr(e,EOPS(e,I9100_EHCI_USBCMD),
+			cmd&~I9100_EHCI_CMD_RUN);
+		step=e_wait(e,EOPS(e,I9100_EHCI_USBSTS),
+			I9100_EHCI_STS_HALT,I9100_EHCI_STS_HALT,HALT_NS);
+		if(!bad)bad=rc?rc:step;
+		if(bad){rc=bad;goto retain;}
+		e->halted=1;e->running=0;e->issued=0;
+	}
+	/* Descriptors back to the CPU: is_idle (i9100_ehci_dma_idle) is
+	 * now provably 0 - halted schedule, no linked QHs. */
+	if(e->desc->state==I9100_DMA_DEVICE)
+	{rc=i9100_dma_complete(e->desc);if(rc)goto retain_io;}
+	else if(e->desc->state==I9100_DMA_QUARANTINED)
+	{rc=i9100_dma_abort(e->desc);if(rc)goto retain_io;}
+	for(i=0;i<I9100_EHCI_MAX_XFER;i++){
+		struct i9100_dma_buffer *d=e->data[i];
+		if(d->state==I9100_DMA_DEVICE)
+		{rc=i9100_dma_complete(d);if(rc)goto retain_io;}
+		else if(d->state==I9100_DMA_QUARANTINED)
+		{rc=i9100_dma_abort(d);if(rc)goto retain_io;}
+	}
+	rc=i9100_hsic_host_child_close(e->host,e);
+	if(rc)goto retain_io;
+	e->enabled=0;e->initialized=0;e->closed=1;e->generation++;
+	leave(e);return 0;
+retain_io:
+	latch(e,I9100_EHCI_IO);goto retain;
+retain:
+	leave(e);return rc;
+}

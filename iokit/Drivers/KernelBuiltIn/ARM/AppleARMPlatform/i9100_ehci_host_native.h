@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+#ifndef I9100_EHCI_HOST_NATIVE_H
+#define I9100_EHCI_HOST_NATIVE_H
+#include "i9100_ehci_host.h"
+#include "i9100_hsic_host_native.h"
+#include "i9100_peripheral_native.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct i9100_ehci_host_native i9100_ehci_host_native;
+/* EHCI schedule owner adapter.  Borrows an already-open HSIC host
+ * native (child registration on its core object - the host refuses
+ * close while we live), owns a single 4KiB descriptor pool plus one
+ * 4KiB data page per transfer slot, all through the real
+ * i9100_dma_native allocator + guard.  Default OFF, opt-in only, no
+ * self-registration, no IRQ arming, polled completion.
+ * The engine_idle callback handed to every buffer is a lock-free
+ * proof (schedule-halted + no linked QH / slot unlinked) - it is
+ * invoked under the guard's lock and must never take the core lock. */
+int i9100_ehci_host_native_open(int enabled,i9100_peripheral_native *parent,
+	i9100_hsic_host_native *hsic,int verified,
+	i9100_ehci_host_native **out);
+int i9100_ehci_host_native_enable(i9100_ehci_host_native *);
+/* CPU view of a slot's data page for payload staging/readback; NULL
+ * while the buffer is device-owned. */
+uint8_t *i9100_ehci_host_native_data(i9100_ehci_host_native *,
+	unsigned slot,uint32_t *phys);
+/* Data-stage payload area bound to a live reservation receipt
+ * (see i9100_ehci_payload). */
+uint8_t *i9100_ehci_host_native_payload(i9100_ehci_host_native *,
+	uint64_t token,unsigned *max);
+int i9100_ehci_host_native_next_free(i9100_ehci_host_native *);
+/* Atomic reserve + receipt; fetch an existing reservation's receipt
+ * with native_receipt. */
+int i9100_ehci_host_native_reserve(i9100_ehci_host_native *,uint64_t *);
+int i9100_ehci_host_native_receipt(i9100_ehci_host_native *,
+	unsigned slot,uint64_t *);
+int i9100_ehci_host_native_control(i9100_ehci_host_native *,
+	unsigned dev,unsigned ep,unsigned mps,const uint8_t setup8[8],
+	unsigned data_is_in,unsigned data_len,unsigned timeout_us);
+/* Identity-bound submit on a caller-pinned reservation receipt
+ * (see i9100_ehci_control_on): required whenever two or more
+ * reservations could be outstanding. */
+int i9100_ehci_host_native_control_on(i9100_ehci_host_native *,
+	uint64_t token,unsigned dev,unsigned ep,unsigned mps,
+	const uint8_t setup8[8],unsigned data_is_in,unsigned data_len,
+	unsigned timeout_us);
+/* Credentialed release of a reservation by its live receipt. */
+int i9100_ehci_host_native_cancel_on(i9100_ehci_host_native *,
+	uint64_t token);
+int i9100_ehci_host_native_poll(i9100_ehci_host_native *);
+int i9100_ehci_host_native_cancel(i9100_ehci_host_native *,unsigned slot);
+int i9100_ehci_host_native_xfer(i9100_ehci_host_native *,unsigned slot,
+	struct i9100_ehci_xsw *);
+int i9100_ehci_host_native_port(i9100_ehci_host_native *,unsigned port,
+	uint32_t *);
+int i9100_ehci_host_native_port_reset(i9100_ehci_host_native *,unsigned port);
+int i9100_ehci_host_native_status(i9100_ehci_host_native *,
+	struct i9100_ehci_status *);
+int i9100_ehci_host_native_close(i9100_ehci_host_native **);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -96,7 +96,11 @@ enum i9100_hsic_window { I9100_HSIC_EHCI=0,I9100_HSIC_PHY=1,
 #define I9100_HSIC_STS_PSS	(1U<<14)
 #define I9100_HSIC_STS_ASS	(1U<<15)
 #define I9100_HSIC_HCIVERSION	0x0100U	/* EHCI 1.0 only */
-#define I9100_HSIC_MIN_PORTS	3U	/* HSIC sits on port index 2 */
+#define I9100_HSIC_MIN_PORTS	3U	/* total PORTSC capability is 3 */
+/* Vendor CP_PORT=2 selects port_status[CP_PORT-1]: the modem is array
+ * index 1 - numbering and index must not be conflated. */
+#define I9100_HSIC_MODEM_PORT	1U
+#define I9100_HSIC_CHILD_MAX	4U
 /* Engineering bound: vendor delays are 10+80us, the power-on probe is
  * bounded by 200us; the whole shared transaction must finish inside this
  * budget or the sequence is treated as a stalled clock/IO fault. */
@@ -187,6 +191,10 @@ struct i9100_hsic_host {
 	 * clocks - and a drained retry must never re-run HC/PHY qualification
 	 * on the powered-down domain. */
 	unsigned drained;
+	/* Borrowed children (EHCI schedule owner etc.) - a live child keeps
+	 * every host resource pinned: close() refuses while children>0. */
+	void *child_ids[I9100_HSIC_CHILD_MAX];
+	unsigned children;
 };
 
 struct i9100_hsic_host_status {
@@ -202,6 +210,17 @@ int i9100_hsic_host_init(struct i9100_hsic_host *h,int enabled,
 int i9100_hsic_host_enable(struct i9100_hsic_host *h);
 int i9100_hsic_host_status(const struct i9100_hsic_host *h,struct i9100_hsic_host_status *out);
 int i9100_hsic_host_close(struct i9100_hsic_host *h);
+/* Child borrow API for the EHCI schedule owner (i9100_ehci_host): the
+ * child borrows the already-enabled host's clock/EHCI window.  Every
+ * access passes through the live usbhost qualification (clock_held &&
+ * clock_check()==0 per access) and close() refuses while a child is
+ * registered.  child_open requires an enabled, non-closing host. */
+int i9100_hsic_host_child_open(struct i9100_hsic_host *h,void *id);
+int i9100_hsic_host_child_close(struct i9100_hsic_host *h,void *id);
+int i9100_hsic_host_child_read(struct i9100_hsic_host *h,void *id,
+	unsigned off,uint32_t *out);
+int i9100_hsic_host_child_write(struct i9100_hsic_host *h,void *id,
+	unsigned off,uint32_t v);
 #ifdef __cplusplus
 }
 #endif

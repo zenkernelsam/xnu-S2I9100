@@ -67,6 +67,21 @@ int i9100_dma_quarantine(struct i9100_dma_buffer *b)
  else b->state=I9100_DMA_QUARANTINED;
  leave(b);return e;
 }
+/* Coherent read refresh for a descriptor/status buffer that stays
+ * device-owned (DEVICE + handed_to_device + BIDIRECTIONAL): proves the
+ * ownership state, then invalidates so cpu reads observe device writes.
+ * The buffer remains DEVICE - this is the only legitimate way to read
+ * tokens/status of an in-flight descriptor pool. */
+int i9100_dma_refresh(struct i9100_dma_buffer *b)
+{
+ if(!b||!b->state)return I9100_DMA_ARGUMENT;
+ if(b->self!=(uintptr_t)b)return I9100_DMA_OWNER;
+ int e=enter(b);if(e)return e;
+ if(b->state!=I9100_DMA_DEVICE||b->direction!=I9100_DMA_BIDIRECTIONAL||
+    !b->handed_to_device)e=I9100_DMA_OWNER;
+ else e=sync(b,I9100_DMA_INVALIDATE);
+ leave(b);return e;
+}
 int i9100_dma_release(struct i9100_dma_buffer *b)
 {
  if(!b||!b->state)return I9100_DMA_ARGUMENT;

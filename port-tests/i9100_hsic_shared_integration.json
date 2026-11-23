@@ -1,28 +1,28 @@
 {
-  "sources": {
-    "pexpert/arm/i9100_usbcdc.c": "8ad3770d92bee074570d64f4f160e61f4807d7e5f43de5a9908c00446af5e276",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.c": "341e6907ee6ba9a1466cd00ceb7af4d609bf45e12a6598e5e1ed8ded12bcc37a",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.cpp": "b5852c86b2f34541813f1401119bd267c28398c0d14bcc1df3b5715553ca01c4"
-  },
-  "companions": {
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h": "0ebb70565ca47bacdd31437066cd0ab92e03b102e8f2ad965d0c54fb3720f85c",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.h": "c6acf04dc3e2d61c1d8b49e227c8304f19dcb56d705f0576c75ce66e84ce31f8",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.c": "13e57bd145a74edc8de088bb437f09b9d9ae3e5665e73afbac90908ac5f55291",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.h": "2a23f610c7d7ea1527cfd23e4cd592f36c53d7732cf8f21ca30d6ba8c8d12851",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.cpp": "28d1f95cd131055475eb534c594524b8275baeb41e32617074a4f542840717fb",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.h": "4ef6f17999e858fca1d006bf5d91ad23199317a85f23d50f34e45190a90853ce",
-    "port-tests/i9100_usb_phy_cdc_integration.inc": "a0a6f7903f04f37eb26a8143fb9a17f7aaa49ac17e7e046c0bf6bf2c23933432",
-    "port-tests/i9100_usb_phy_cdc_model.inc": "4988c9118837cff7b38442553ff2da4a5e4aec4421b9eb40fe010df18f0aa43b"
-  },
-  "patch_sha256": "93820c25af3d6fd0d35f62710f32170aa01d8a771d30c761fbf9eb5f0254a2c3",
-  "applied": false,
-  "hardware_enabled": false,
-  "paired_objects": [
-    "iokit/i9100_hsic_host.o",
-    "iokit/i9100_hsic_host_native.cpo",
-    "iokit/i9100_usb_phy_shared.o",
-    "iokit/i9100_usb_phy_shared_native.cpo",
-    "pexpert/i9100_usbcdc.o"
-  ],
-  "requirements": "Real source-copy integration, still unapplied (applied:false): inserts the complete i9100_usb_phy_cdc_integration.inc body into pexpert/arm/i9100_usbcdc.c - opt-in attach/detach/bind_hooks against the REAL shared provider (i9100_usb_phy_shared.c: registered actor_slots identity, long-lived address-anchored lease, try-only claim/validate/release, refcounted usbhost/usbotg gate leases with arm/write-readback THEN commit ordering over the fixed CMU FSYS cell bit12/bit13).  i9100_usb_hardinit becomes an int-returning shared transaction: i9100_usb_shared_begin() drains any owed handback then acquires clock+claim before the first PHY/PMU write, i9100_usb_shared_end() after UPHYREG(0x24); any refusal bumps the externally visible i9100_usb_phy_deferred and returns a real status BEFORE mode/configuration/probe advance - the caller i9100_usbcdc_init leaves i9100_usb_probed unset so the bounded MCT/poll path retries the REAL entry.  Controller reset UWAIT failures now propagate as I9100_HSIC_IO instead of being silently ignored, still leaving probed unset.  Detach blocks new users, reports BUSY until the last user/clock/lease retires, fires the bind hook and never frees a live root.  A closing binding is BUSY, never unbound.  Mainline behaviour is unchanged while unbound (default OFF, hardware_enabled:false); opt-in binding comes from platform glue calling i9100_usb_phy_attach with the triple exported by i9100_usb_phy_shared_native_cdc().  Passing git-apply proves context match only; the same inc body is compiled and executed in the offline models (port-tests/i9100_usb_phy_shared_test.c + i9100_usb_phy_shared_native_test.cpp) and the patched source itself runs the real caller path in port-tests/i9100_usb_phy_cdc_native_test.c."
+ "sources": {
+  "pexpert/arm/i9100_usbcdc.c": "8ad3770d92bee074570d64f4f160e61f4807d7e5f43de5a9908c00446af5e276",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.c": "d7615e2a5feb86c7c3aa67f82207e8cb4b98ddfdf0f1276d2d5e5a4ff9ad41f0",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.cpp": "70721cdef2ad7b0f1bcd195d70a2ecd5312efe9fd12a10fb5c90ee0d6b7e7fff"
+ },
+ "companions": {
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host.h": "8345479c85fcd7a9753bdf0195cf83fa2b3e82bdb8e262a134dd370dda583e6c",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_hsic_host_native.h": "e9c5f4afabcf00565c3515cceb9ac63c85ab3f9bef35f397ab32b5cfef03752c",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.c": "13e57bd145a74edc8de088bb437f09b9d9ae3e5665e73afbac90908ac5f55291",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared.h": "2a23f610c7d7ea1527cfd23e4cd592f36c53d7732cf8f21ca30d6ba8c8d12851",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.cpp": "28d1f95cd131055475eb534c594524b8275baeb41e32617074a4f542840717fb",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_usb_phy_shared_native.h": "4ef6f17999e858fca1d006bf5d91ad23199317a85f23d50f34e45190a90853ce",
+  "port-tests/i9100_usb_phy_cdc_integration.inc": "a0a6f7903f04f37eb26a8143fb9a17f7aaa49ac17e7e046c0bf6bf2c23933432",
+  "port-tests/i9100_usb_phy_cdc_model.inc": "4988c9118837cff7b38442553ff2da4a5e4aec4421b9eb40fe010df18f0aa43b"
+ },
+ "patch_sha256": "93820c25af3d6fd0d35f62710f32170aa01d8a771d30c761fbf9eb5f0254a2c3",
+ "applied": false,
+ "hardware_enabled": false,
+ "paired_objects": [
+  "iokit/i9100_hsic_host.o",
+  "iokit/i9100_hsic_host_native.cpo",
+  "iokit/i9100_usb_phy_shared.o",
+  "iokit/i9100_usb_phy_shared_native.cpo",
+  "pexpert/i9100_usbcdc.o"
+ ],
+ "requirements": "Real source-copy integration, still unapplied (applied:false): inserts the complete i9100_usb_phy_cdc_integration.inc body into pexpert/arm/i9100_usbcdc.c - opt-in attach/detach/bind_hooks against the REAL shared provider (i9100_usb_phy_shared.c: registered actor_slots identity, long-lived address-anchored lease, try-only claim/validate/release, refcounted usbhost/usbotg gate leases with arm/write-readback THEN commit ordering over the fixed CMU FSYS cell bit12/bit13).  i9100_usb_hardinit becomes an int-returning shared transaction: i9100_usb_shared_begin() drains any owed handback then acquires clock+claim before the first PHY/PMU write, i9100_usb_shared_end() after UPHYREG(0x24); any refusal bumps the externally visible i9100_usb_phy_deferred and returns a real status BEFORE mode/configuration/probe advance - the caller i9100_usbcdc_init leaves i9100_usb_probed unset so the bounded MCT/poll path retries the REAL entry.  Controller reset UWAIT failures now propagate as I9100_HSIC_IO instead of being silently ignored, still leaving probed unset.  Detach blocks new users, reports BUSY until the last user/clock/lease retires, fires the bind hook and never frees a live root.  A closing binding is BUSY, never unbound.  Mainline behaviour is unchanged while unbound (default OFF, hardware_enabled:false); opt-in binding comes from platform glue calling i9100_usb_phy_attach with the triple exported by i9100_usb_phy_shared_native_cdc().  Passing git-apply proves context match only; the same inc body is compiled and executed in the offline models (port-tests/i9100_usb_phy_shared_test.c + i9100_usb_phy_shared_native_test.cpp) and the patched source itself runs the real caller path in port-tests/i9100_usb_phy_cdc_native_test.c."
 }
