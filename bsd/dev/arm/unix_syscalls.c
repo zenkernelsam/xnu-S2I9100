@@ -134,6 +134,7 @@ extern const char *syscallnames[];
 #include "i9100_audio_wait_diag.h"
 #include "i9100_va_lock_trace.h"
 #include "i9100_early_process_diag.h"
+#include "i9100_assets_observation.h"
 static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
     unsigned argument_error,int error,uint32_t result,const arm_saved_state_t *state)
 {
@@ -822,6 +823,7 @@ void unix_syscall(arm_saved_state_t * state)
     if(!arm_argument_error)i9100_va_note(p,code,state);
     i9100_audio_wait_note(p,code,arm_argument_error,state);
     i9100_early_process_note(p,code);
+    i9100_assets_note(p,code,(void *)uthread->uu_arg,arm_argument_error,1,0,0,state);
 #endif
     if (arm_argument_error) {
         error = arm_argument_error;
@@ -850,6 +852,8 @@ void unix_syscall(arm_saved_state_t * state)
     i9100_workq_boundary_exit(i9100_workq_trace, error, (uint32_t)uthread->uu_rval[0]);
     i9100_addressbook_file_note(p,code,(void *)uthread->uu_arg,error,(uint32_t)uthread->uu_rval[0]);
     i9100_ls_file_note(p,code,(void *)uthread->uu_arg,arm_argument_error,error,
+        (uint32_t)uthread->uu_rval[0],state);
+    i9100_assets_note(p,code,(void *)uthread->uu_arg,arm_argument_error,2,error,
         (uint32_t)uthread->uu_rval[0],state);
     if (mdns_role) i9100_mdns_syscall_note(p, mdns_role, code, mdns_args,
         (unsigned)callp->sy_narg, error, (uint32_t)uthread->uu_rval[0], mdns_pc, mdns_lr, 2);
