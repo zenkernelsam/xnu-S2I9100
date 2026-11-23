@@ -64,6 +64,21 @@ static void i9100_assets_note(proc_t p,unsigned code,void *arguments,
     }else if(!actor)return;
     unsigned critical=code==SYS___mac_syscall || code==SYS_exit ||
         code==SYS_execve || code==SYS_posix_spawn;
+    if(!argument_error && actor && stage==2){
+        user_addr_t file=0;
+        switch(code){
+        case SYS_open:case SYS_open_nocancel:{
+            const struct open_args *a=arguments;file=a->path;extra=a->flags;critical=1;break;
+        }
+        case SYS_stat64:file=((const struct stat64_args *)arguments)->path;break;
+        case SYS_lstat64:file=((const struct lstat64_args *)arguments)->path;break;
+        case SYS_access:file=((const struct access_args *)arguments)->path;break;
+        case SYS_mkdir:file=((const struct mkdir_args *)arguments)->path;critical=1;break;
+        case SYS_flock:{const struct flock_args *a=arguments;extra=a->fd;child=a->how;critical=1;break;}
+        case SYS_fcntl:case SYS_fcntl_nocancel:{const struct fcntl_args *a=arguments;extra=a->fd;child=a->cmd;critical=1;break;}
+        }
+        if(file){copy_error=copyinstr(file,path,sizeof(path),&copied);path[79]=0;}
+    }
     if(!argument_error && actor && code==SYS___mac_syscall){
         const struct __mac_syscall_args *a=arguments;extra=a->call;
         copy_error=copyinstr(a->policy,policy,sizeof(policy),&copied);policy[31]=0;

@@ -24,7 +24,15 @@ struct posix_spawn_args {user_addr_t pid,path,adesc,argv,envp;};
 struct __mac_syscall_args {user_addr_t policy;int call;user_addr_t arg;};
 struct exit_args {int rval;};
 struct write_args {int fd;user_addr_t cbuf;size_t nbyte;};
+struct open_args {user_addr_t path;int flags,mode;};
+struct stat64_args {user_addr_t path;};
+struct lstat64_args {user_addr_t path;};
+struct access_args {user_addr_t path;};
+struct mkdir_args {user_addr_t path;};
+struct flock_args {int fd,how;};
+struct fcntl_args {int fd,cmd;};
 enum {SYS_execve=59,SYS_posix_spawn=244,SYS___mac_syscall=381,SYS_exit=1,SYS_write=4,SYS_write_nocancel=397};
+enum {SYS_open=5,SYS_open_nocancel=398,SYS_stat64=338,SYS_lstat64=340,SYS_access=33,SYS_mkdir=136,SYS_flock=131,SYS_fcntl=92,SYS_fcntl_nocancel=406};
 static int enabled=1,irq=0,preempt=0,copy_calls=0;
 static int ml_at_interrupt_context(void){return irq;}
 static int ml_get_interrupts_enabled(void){return 1;}
@@ -84,6 +92,12 @@ int main(void){
  assert(i9100_assets_diag[4+((sequence-1)&63)*48]==sequence);
  i9100_assets_diag[3]=UINT32_MAX;i9100_assets_note(&asset,SYS_exit,&exit,0,1,0,0,&ss);
  assert(i9100_assets_diag[3]==UINT32_MAX && !i9100_assets_guard);
+ i9100_assets_diag[3]=0;struct open_args op={(uintptr_t)"/var/mobile/Media/PhotoData/Photos.sqlite",0x202,0600};
+ struct open_args saved=op;i9100_assets_note(&asset,SYS_open,&op,0,2,30,0,&ss);
+ assert(!memcmp(&op,&saved,sizeof(op)) && i9100_assets_diag[3]==1);
+ r=&i9100_assets_diag[4];assert(r[7]==30 && r[11]==0x202 && !strcmp((const char*)&r[28],(char*)op.path));
+ struct flock_args fl={9,2};i9100_assets_note(&asset,SYS_flock,&fl,0,2,45,0,&ss);
+ r=&i9100_assets_diag[4+48];assert(r[11]==9 && r[12]==2 && r[7]==45);
  puts("PASS actual assets observer: exact target/parent spawn, unchanged args, preserved first MAC error, exit intent, bounded stderr, context/argument/guard refusals and saturation; syscall/copy/atomic backends modeled");
 }
 '''
