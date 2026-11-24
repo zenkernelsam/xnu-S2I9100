@@ -98,6 +98,31 @@ static void muic_checks()
  }
  puts("MUIC: all 256 inherited CONTROL2 bytes on both charger boards preserve ACCDET/other fields; attached LowPwr0/CPEn1 readback, faults stop without losing deadlines, detach and blocked samples leave routing alone");
 }
+static void sticky_soc_recharge_checks()
+{
+ for(unsigned revision: {7U,14U})for(unsigned mode=0;mode<6;mode++){
+  BatteryModel m;auto io=m.io();i9100_power_state s;
+  assert(!i9100_power_init(&s,&io,revision));
+  m.fuel[0xff]=100*256;m.fuel[9]=53594;
+  assert(!i9100_power_poll(&s) && s.full && !s.enabled && s.percent==100);
+  m.fuel[9]=51930; // Captured 4057mV with sticky SOC100.
+  if(mode==1)m.fuel[9]=52864; // 4130mV threshold is exclusive.
+  if(mode==2)(revision<8?m.adc6:m.adc7)=revision<8?570:630; // 43C.
+  if(mode==3)s.timeout=1;
+  if(mode==4)m.fuel[0]=8; // No battery.
+  if(mode==5)m.adcOK=false;
+  uint64_t started=m.time;
+  for(unsigned n=0;n<2;n++){m.time+=1000000000ULL;(void)i9100_power_poll(&s);}
+  if(!mode){
+   assert(s.enabled && s.charging && !s.full && s.recharging && s.percent==100);
+   assert(s.charge_start==started+2000000000ULL);
+   m.time=s.charge_start+5400ULL*1000000000ULL;
+   assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
+   assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
+  }else assert(!s.enabled && !s.charging && !s.recharging);
+ }
+ puts("Sticky SOC100: captured 4.187V full stop then 4.057V restarts by voltage on main/sub; exact threshold, warm/timeout/no-battery/ADC guards and 90min deadline remain");
+}
 static I9100ChargeHandoff handoff_record(unsigned revision,uint64_t sampled_seconds,
  unsigned elapsed,unsigned recharge=0)
 {
@@ -674,4 +699,4 @@ static void probe_checks()
  }
  puts("Charge probe: ADC1 restoration, bounded pause, original-policy restore, thermal/timeout/IO refusal and unchanged safety deadline passed");
 }
-int main(){muic_checks();policy_checks();handoff_checks();epoch_checks();failed_stop_recovery_checks();bus_checks();probe_checks();return 0;}
+int main(){muic_checks();sticky_soc_recharge_checks();policy_checks();handoff_checks();epoch_checks();failed_stop_recovery_checks();bus_checks();probe_checks();return 0;}
