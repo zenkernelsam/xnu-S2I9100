@@ -54,7 +54,7 @@ C_SOURCES = [
     "i9100_gpio2_domain.c",
 ]
 CPP_SOURCES = ["i9100_dma_native.cpp", "i9100_peripheral_native.cpp", "i9100_als_native.cpp", "i9100_emmc_boot.cpp", "i9100_emmc_clock_native.cpp", "i9100_emmc_worker.cpp",
-               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_ehci_host_native.cpp", "i9100_usb_enumeration_native.cpp", "i9100_usb_device_broker_native.cpp", "i9100_sipc4_transport_native.cpp", "i9100_usb_phy_shared_native.cpp", "i9100_cp_session_native.cpp"]
+               "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_ehci_host_native.cpp", "i9100_usb_enumeration_native.cpp", "i9100_usb_device_broker_native.cpp", "i9100_sipc4_transport_native.cpp", "i9100_usb_phy_shared_native.cpp", "i9100_cp_session_native.cpp", "i9100_gpio2_shared.cpp"]
 TESTS = [
     ("i9100_emmc_clock_test.c", ["i9100_emmc_clock.c"]),
     ("i9100_emmc_clock_native_test.cpp", ["i9100_emmc_clock.c","i9100_emmc_host.c","i9100_emmc.c",
@@ -147,6 +147,7 @@ TESTS = [
     ("i9100_cm3663_bus_test.c", ["i9100_gpio_broker.c", "i9100_i2c_gpio_split.c", "i9100_cm3663_bus.c", "i9100_cm3663.c"]),
     ("i9100_als_poll_test.c", ["i9100_gpio_broker.c", "i9100_i2c_gpio_split.c", "i9100_cm3663_bus.c", "i9100_cm3663.c", "i9100_als_poll.c"]),
     ("i9100_gpio2_domain_test.c", ["i9100_gpio2_domain.c"]),
+    ("i9100_gpio2_shared_test.cpp", ["i9100_gpio2_shared.cpp"]),
     ("i9100_audio_transport_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_audio_output_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_wifi_bluetooth_test.c", ["i9100_sdio.c", "i9100_bcm4330.c", "i9100_bluetooth_h4.c"]),
@@ -353,7 +354,7 @@ def main():
                     host_defines=('I9100_MFC_WORKER_FACADE=1',) if test in ('i9100_mfc_worker_test.cpp','i9100_mfc_ownership_regression_test.cpp') else ('I9100_MFC_ACTUAL_ALLOCATOR=1',) if test=='i9100_mfc_native_test.cpp'else ()
                 e.model_cpp(test, [name for name in sources if name.endswith(".c")]+extra,
                             [name for name in sources if name.endswith(".cpp")],
-                            libraries=["crypto","pthread"] if test in ("i9100_mfc_worker_test.cpp","i9100_mfc_ownership_regression_test.cpp") else ["crypto"] if test in ("i9100_bcm_worker_test.cpp","i9100_bt_worker_test.cpp","i9100_bt_control_test.cpp","i9100_mfc_native_test.cpp","i9100_mfc_board_native_test.cpp") else ["pthread"] if test in emmc_native or test in ("i9100_power_shared_test.cpp","i9100_power_haptic_test.cpp","i9100_haptic_worker_test.cpp","i9100_emmc_clock_native_test.cpp") else (),
+                            libraries=["crypto","pthread"] if test in ("i9100_mfc_worker_test.cpp","i9100_mfc_ownership_regression_test.cpp") else ["crypto"] if test in ("i9100_bcm_worker_test.cpp","i9100_bt_worker_test.cpp","i9100_bt_control_test.cpp","i9100_mfc_native_test.cpp","i9100_mfc_board_native_test.cpp") else ["pthread"] if test in emmc_native or test in ("i9100_power_shared_test.cpp","i9100_power_haptic_test.cpp","i9100_haptic_worker_test.cpp","i9100_emmc_clock_native_test.cpp","i9100_gpio2_shared_test.cpp") else (),
                             source_overrides=overrides,
                             wrapped_functions=("i9100_hsic_host_child_read","i9100_hsic_host_child_write","i9100_usb_enum_native_borrow","i9100_usb_enum_native_unborrow") if test=="i9100_cp_session_native_test.cpp" else
                             ("i9100_hsic_host_child_read","i9100_hsic_host_child_write") if test in ("i9100_ehci_host_native_test.cpp","i9100_usb_enumeration_native_test.cpp","i9100_usb_device_broker_native_test.cpp","i9100_sipc4_transport_native_test.cpp") else
@@ -376,6 +377,9 @@ def main():
                             test_override=test_override,extra_defines=host_defines)
                 if test=="i9100_power_shared_test.cpp":
                     for n in range(1,4):e.run([str(e.out/"models"),str(n)],"shared-prepare-failure-"+str(n)+"-tests")
+                if test=="i9100_gpio2_shared_test.cpp":
+                    for scenario in ('arg','dirty-new','dirty-legacy','legacy-off','legacy-first-enter','on-prepare','alloc-fail','preparing-busy','ticket-gates','forge-owner','overlap-owner','reentry-trylock','unlock-reentry','irq-isr','contend','lost-update','common-window','prepare-race'):
+                        e.run([str(e.out/"models"),scenario],'scenario-'+scenario+'-tests')
                 if test=="i9100_emmc_clock_native_test.cpp":
                     for scenario in ('conflict-data','conflict-legacy','conflict-root','conflict-rootdev','bad-root-clock','busy-hook'):
                         e.run([str(e.out/'models'),scenario],'hook-'+scenario+'-tests')

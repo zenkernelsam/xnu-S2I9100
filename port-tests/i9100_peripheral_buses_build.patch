@@ -119,6 +119,7 @@
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_gpio2_domain.c standard
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_als_native.cpp optional iokitcpp
 +iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_bt_control.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_gpio2_shared.cpp optional iokitcpp
  
  # GT-I9100 Atmel mXT224/mXT224E physical touch
  iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_touch.c standard
