@@ -82,6 +82,13 @@ struct i9100_usb_device_broker {
 	unsigned initialized,closed,enabled;
 	unsigned closing;              /* one-way close-admission gate */
 	unsigned child_hold;           /* EN pin taken */
+	/* `children` counts OTHER objects pinning THIS broker (the
+	 * SIPC4 transport's lifetime hold): a hold is admitted only
+	 * on an initialized, unclosed, un-closing object; a live
+	 * child makes close() return BUSY before the closing gate
+	 * is ever set, so a refused close with children leaves the
+	 * broker fully usable for its pinned consumer. */
+	unsigned children;
 	unsigned bound;                /* endpoints registered */
 	unsigned valid;                /* binding admits new work */
 	uintptr_t owner;               /* broker's HC credential */
@@ -148,6 +155,32 @@ int i9100_usb_broker_collect(struct i9100_usb_device_broker *b,
 /* Endpoint snapshot (handle-verified at the HC layer). */
 int i9100_usb_broker_status(struct i9100_usb_device_broker *b,
 	unsigned pipe,unsigned dir,struct i9100_ehci_ep_status *out);
+/* Frozen binding identity as the broker accepted it - a
+ * lock-internal snapshot for attach-time identity capture.
+ * OBSERVATION ONLY: an invalidate may land the instant after
+ * the read; every admission must re-qualify through the work
+ * lease below. */
+struct i9100_usb_broker_binding {
+	unsigned valid;
+	uint64_t dev_key;
+	unsigned dev_gen;
+};
+int i9100_usb_broker_binding(struct i9100_usb_device_broker *b,
+	struct i9100_usb_broker_binding *out);
+/* Qualification lease for an in-process consumer (the SIPC4
+ * transport) - sealed gate, one ordered domain: a probe EN
+ * lease is taken with the broker lock FREE (a real invalidate
+ * can still commit `valid` under io.lock), then the admission
+ * flags are re-checked INSIDE b->io.lock, and the real EN
+ * lease is taken in broker->EN order; both stay held until
+ * work_end, so the gate either committed before the check
+ * (observed, refused) or serializes after the caller's commit.
+ * Lock order is io.lock -> en-lock -> ehci-lock, exactly like
+ * every internal op.  work_end releases the EN lease then the
+ * broker lock, infallibly and exactly once. */
+int i9100_usb_broker_work_begin(struct i9100_usb_device_broker *b,
+	uint64_t dev_key,unsigned dev_gen);
+int i9100_usb_broker_work_end(struct i9100_usb_device_broker *b);
 /* Ordered detach/device-change barrier: inside this broker's
  * lock domain the binding first stops admitting NEW submits and
  * clear-halts (EN binding invalidated, endpoint live flags
@@ -162,6 +195,31 @@ int i9100_usb_broker_invalidate(struct i9100_usb_device_broker *b);
  * everything stays retained and settleable for the same owner;
  * only a fully clean object releases the EN pin. */
 int i9100_usb_broker_close(struct i9100_usb_device_broker *b);
+/* Paired lifetime pin for an in-process consumer that borrows
+ * the broker object itself (the SIPC4 transport): the hold is
+ * refused on a dead/closed/closing object and saturates at ~0U;
+ * while any hold lives, close() returns BUSY BEFORE sealing -
+ * the broker stays fully usable, nothing is released, and no
+ * child reference can leak through a half-released object. */
+int i9100_usb_broker_child_hold(struct i9100_usb_device_broker *b);
+int i9100_usb_broker_child_release(struct i9100_usb_device_broker *b);
+
+/* EN-session protocol seal: publish the quarantine gate for
+ * this broker's bound epoch with ONE atomic word write that no
+ * lock can refuse - it lands even when the FIRST broker lock
+ * acquisition fails, so a same-epoch transport/broker/child
+ * instance can never bypass it.  Every admission path (this
+ * object's binding snapshot, work_begin, reserve, payload,
+ * submit, clear-halt, child hold, and the EN work lease /
+ * binding / child hold underneath) refuses the sealed epoch
+ * inside its own lock domain; old credentials keep settlement
+ * rights (cancel/collect/status/close) and the ordered
+ * teardown is still the real broker_invalidate.  One-way and
+ * monotonic within the epoch - only a genuinely new qualified
+ * EN session (a landed SET_CONFIGURATION advancing the epoch)
+ * reopens admission; there is no unseal API. */
+int i9100_usb_broker_protocol_seal(struct i9100_usb_device_broker *b);
+int i9100_usb_broker_protocol_sealed(struct i9100_usb_device_broker *b);
 
 #ifdef __cplusplus
 }

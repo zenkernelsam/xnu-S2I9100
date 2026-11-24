@@ -668,9 +668,20 @@ int i9100_usb_enumerate(struct i9100_usb_enum *en,unsigned port,
 				 * exhaustion saturates (valid stays 0) instead
 				 * of aliasing generation zero. */
 				if(landed){r->configured=1;
-					if(++en->device_epoch)
+					unsigned e=__atomic_load_n(
+						&en->device_epoch,
+						__ATOMIC_ACQUIRE)+1;
+					if(e){
+						/* release store pairs
+						 * with the seal/gate's
+						 * acquire readers */
+						__atomic_store_n(
+							&en->device_epoch,e,
+							__ATOMIC_RELEASE);
 						en->device_valid=1;
-					else en->device_epoch=~0U;}
+					}else __atomic_store_n(
+						&en->device_epoch,~0U,
+						__ATOMIC_RELEASE);}
 				if(rc)rc=fail(en,rc);
 			}
 		}
@@ -795,12 +806,14 @@ int i9100_usb_enum_binding(struct i9100_usb_enum *en,
 	 * Nothing caller-supplied ever becomes device identity. */
 	if(en->initialized&&!en->closed&&!en->closing&&
 		en->device_valid&&
+		!i9100_usb_enum_protocol_sealed(en)&&
 		en->r.phase==I9100_ENUM_DONE&&!en->r.error&&
 		en->r.configured&&en->r.xmm_ok&&
 		en->r.profile==I9100_ENUM_PROF_NORMAL){
 		out->valid=1;
 		out->dev_key=en->dev_key;
-		out->dev_gen=en->device_epoch;
+		out->dev_gen=__atomic_load_n(&en->device_epoch,
+			__ATOMIC_ACQUIRE);
 		out->address=en->r.address;
 		out->vid=en->r.vid;out->pid=en->r.pid;
 		out->profile=en->r.profile;
@@ -817,6 +830,11 @@ int i9100_usb_enum_child_hold(struct i9100_usb_enum *en)
 		return I9100_ENUM_STATE;
 	rc=en->io.lock(en->io.cookie);if(rc)return I9100_EHCI_BUSY;
 	if(!en->initialized||en->closed||en->closing){
+		en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
+	/* A sealed protocol epoch admits no NEW child pins either:
+	 * checked inside the same lock hold so the binding read
+	 * and the pin can never slip between a seal publish. */
+	if(i9100_usb_enum_protocol_sealed(en)){
 		en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
 	if(en->children==~0U){en->io.unlock(en->io.cookie);
 		return I9100_EHCI_BUSY;}
@@ -869,7 +887,12 @@ int i9100_usb_enum_work_begin(struct i9100_usb_enum *en,
 	 * publish, and the release below is an unconditional unlock
 	 * that can never be refused or lost. */
 	if(en->closed||en->closing||!en->device_valid||
-		en->dev_key!=dev_key||en->device_epoch!=dev_gen){
+		en->dev_key!=dev_key||
+		__atomic_load_n(&en->device_epoch,__ATOMIC_ACQUIRE)
+			!=dev_gen||
+		(__atomic_load_n(&en->proto_seal,__ATOMIC_ACQUIRE)&&
+			__atomic_load_n(&en->proto_seal,__ATOMIC_ACQUIRE)
+				==dev_gen)){
 		en->io.unlock(en->io.cookie);return I9100_ENUM_STATE;}
 	if(en->workers==~0U){en->io.unlock(en->io.cookie);
 		return I9100_EHCI_BUSY;}
@@ -888,4 +911,87 @@ int i9100_usb_enum_work_end(struct i9100_usb_enum *en)
 	if(en->workers)en->workers--;
 	en->io.unlock(en->io.cookie);
 	return 0;
+}
+
+/* Publish the session-domain protocol seal: ONE atomic word
+ * transition on `proto_seal`.  No lock is acquired - a first
+ * broker-lock refusal, an EN lock refusal or an HC busy can
+ * never delay the gate, so the admission door is closed at
+ * the moment the request returns.
+ *
+ * The seal may ONLY ever name the LIVE epoch, and the entry
+ * never trusts the supplied value: dev_gen must equal the
+ * atomically-read current device_epoch or the request is
+ * refused with STATE.  A stale credential (a closed broker's
+ * bound generation), a zero or a future generation can
+ * therefore neither unseal a live gate nor pre-seal an
+ * unrelated session.  Same-epoch sealing is idempotent; an
+ * older stale seal word left from a previous session is
+ * re-published upward to the live epoch.
+ *
+ * `proto_seal` is a MONOTONE HIGH-WATER epoch mark.  The CAS
+ * loop re-reads BOTH words every iteration and re-proves the
+ * credential against the live epoch in the SAME iteration
+ * that publishes it - an epoch check outside the loop is not
+ * a joint atomic with the CAS (a delayed caller could pass
+ * it, sleep through a new qualified session sealing the new
+ * epoch, and then land its stale value over the newer gate).
+ * With the check inside the loop and the CAS predicate
+ * requiring the word still hold the observed older value:
+ *
+ *  - every committed write is strictly greater than the word
+ *    it replaces and equals the live epoch read this
+ *    iteration - the mark NEVER decreases, so no late CAS
+ *    can ever demote a newer sealed epoch;
+ *  - a CAS raced by a newer seal fails against the moved
+ *    word, the loop re-reads, and a credential whose epoch
+ *    has advanced is refused STATE without writing;
+ *  - a delayed CAS that still finds the word unchanged
+ *    commits an older-than-live residue - harmless, since it
+ *    can never equal the live epoch and a later live seal
+ *    simply re-arms upward;
+ *  - epoch exhaustion saturates device_epoch at ~0U without
+ *    wrap, so the mark cannot wrap or alias generation zero.
+ *
+ * device_epoch itself only advances inside the EN lock on a
+ * really landed SET_CONFIGURATION, so the acquire loads
+ * below pair with that release store.  Admission (binding,
+ * child_hold, work_begin) linearizes inside the EN-lock-held
+ * read of epoch+seal+valid: a gate published before that
+ * hold is always observed; a work unit already holding the
+ * B+EN lease legitimately finishes and the NEXT admission
+ * refuses.  __atomic builtins compile to real
+ * LDREX/STREX+DMB on ARMv7 - no lock, no volatile, no
+ * runtime call. */
+int i9100_usb_enum_protocol_seal(struct i9100_usb_enum *en,
+	unsigned dev_gen)
+{
+	unsigned cur,seal;
+	if(!evalid(en)||!dev_gen)return I9100_ENUM_ARGUMENT;
+	for(;;){
+		cur=__atomic_load_n(&en->device_epoch,__ATOMIC_ACQUIRE);
+		seal=__atomic_load_n(&en->proto_seal,__ATOMIC_ACQUIRE);
+		if(dev_gen!=cur)return I9100_ENUM_STATE;
+		if(seal>=dev_gen)return 0;
+		if(__atomic_compare_exchange_n(&en->proto_seal,&seal,
+			cur,1,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+			return 0;
+	}
+}
+
+/* Read side: is the LIVE session epoch the sealed one?  Both
+ * words are real atomic acquire loads - same synchronization
+ * discipline as the CAS writer and the EN-lock epoch store,
+ * never a plain word.  Authoritative callers additionally hold
+ * the EN or broker lock (the epoch can only change inside the
+ * EN lock), so a published seal cannot be missed; lock-free
+ * callers get a conservative pair read whose only transient is
+ * a not-yet-visible epoch advance. */
+int i9100_usb_enum_protocol_sealed(struct i9100_usb_enum *en)
+{
+	unsigned s;
+	if(!evalid(en))return 0;
+	s=__atomic_load_n(&en->proto_seal,__ATOMIC_ACQUIRE);
+	return s&&s==__atomic_load_n(&en->device_epoch,
+		__ATOMIC_ACQUIRE);
 }

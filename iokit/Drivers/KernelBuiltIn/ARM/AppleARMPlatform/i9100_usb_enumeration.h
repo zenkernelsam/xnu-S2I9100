@@ -172,6 +172,34 @@ struct i9100_usb_enum {
 	 * BUSY never sets it, so a refused close with nothing
 	 * released keeps the live binding fully usable. */
 	unsigned closing;
+	/* Protocol quarantine seal - the SESSION-domain atomic
+	 * gate: a framed-protocol consumer (SIPC4 transport) that
+	 * observes a truncated OUT stream publishes it here with
+	 * ONE atomic word write that no lock can refuse, so the
+	 * admission door closes even while every deeper lock is
+	 * contended.  The word may only ever be written with the
+	 * CURRENT device_epoch - the protocol_seal entry refuses
+	 * any supplied generation that does not equal the live
+	 * epoch, so a stale/closed credential or a future value can
+	 * neither demote it nor pre-seal an unrelated session, and
+	 * it can never be bypassed by a new broker, transport or
+	 * child instance on the SAME epoch.  The word is a
+	 * monotone high-water mark: every committed CAS strictly
+	 * increases it toward the live epoch, and the credential
+	 * is re-proven inside the same loop iteration that
+	 * publishes, so no delayed CAS can ever land a stale
+	 * value over a newer sealed epoch.  Only an explicit new
+	 * qualified session restores: a really landed
+	 * SET_CONFIGURATION advances device_epoch, so a stale seal
+	 * stops matching the live epoch automatically - there is
+	 * no clear, reset, re-enumerate or field overwrite done on
+	 * behalf of the seal itself.  Both proto_seal and
+	 * device_epoch are accessed ONLY through __atomic builtins
+	 * (acquire loads, ACQ_REL CAS, release epoch store) - one
+	 * shared synchronization discipline for the lock-free
+	 * writer, the lock-free reader and every in-lock check;
+	 * no volatile, no plain word. */
+	unsigned proto_seal;
 	struct i9100_usb_enum_result r;
 };
 
@@ -241,6 +269,29 @@ int i9100_usb_enum_invalidate(struct i9100_usb_enum *en);
 int i9100_usb_enum_work_begin(struct i9100_usb_enum *en,
 	uint64_t dev_key,unsigned dev_gen);
 int i9100_usb_enum_work_end(struct i9100_usb_enum *en);
+
+/* Protocol quarantine seal (see `proto_seal` above): publish
+ * the sealed session epoch with one unconditional atomic word
+ * transition - NO lock is taken, so the gate lands even when
+ * every deeper lock is refused.  The supplied dev_gen MUST
+ * equal the live device_epoch or the call refuses with
+ * I9100_ENUM_STATE: stale, closed, zero and future
+ * credentials can never unseal the live gate or pre-seal an
+ * unrelated epoch; same-epoch sealing is idempotent.  A seal
+ * that lands after a caller's B+EN lease was already granted
+ * still refuses the NEXT admission - the in-flight unit of
+ * work keeps its settlement rights and completes.
+ * `sealed` reports whether the LIVE session epoch is the
+ * sealed one; callers wanting authority check it inside
+ * their own lock domain.  Neither API performs any teardown,
+ * clear, reset or re-enumeration - settlement rights of old
+ * credentials are untouched, and only a genuinely new
+ * qualified session (device_epoch advancing on a landed
+ * SET_CONFIGURATION, saturating at ~0U instead of wrapping)
+ * restores admission. */
+int i9100_usb_enum_protocol_seal(struct i9100_usb_enum *en,
+	unsigned dev_gen);
+int i9100_usb_enum_protocol_sealed(struct i9100_usb_enum *en);
 
 #ifdef __cplusplus
 }

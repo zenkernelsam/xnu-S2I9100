@@ -63,11 +63,16 @@ static int work_begin(struct i9100_usb_device_broker *b)
 {return i9100_usb_enum_work_begin(b->en,b->dev_key,b->dev_gen);}
 static void work_end(struct i9100_usb_device_broker *b)
 {(void)i9100_usb_enum_work_end(b->en);}
-/* New-work gate shared by reserve/payload/submit/clear-halt. */
+/* New-work gate shared by reserve/payload/submit/clear-halt.
+ * The EN-session protocol seal is checked inside THIS broker
+ * lock domain (its read is a plain atomic word) AND again
+ * authoritatively inside the EN lease by work_begin - a seal
+ * published without any lock can never be missed by either. */
 static int new_work_gate(struct i9100_usb_device_broker *b)
 {
 	if(!b->initialized||b->closed||b->closing||!b->enabled||
-		!b->valid)return I9100_ENUM_STATE;
+		!b->valid||i9100_usb_enum_protocol_sealed(b->en))
+		return I9100_ENUM_STATE;
 	return work_begin(b);
 }
 
@@ -373,6 +378,77 @@ int i9100_usb_broker_status(struct i9100_usb_device_broker *b,
 	return rc;
 }
 
+int i9100_usb_broker_binding(struct i9100_usb_device_broker *b,
+	struct i9100_usb_broker_binding *out)
+{
+	int rc;
+	if(!out)return I9100_ENUM_ARGUMENT;
+	memset(out,0,sizeof(*out));
+	if(!bvalid(b))return I9100_ENUM_ARGUMENT;
+	rc=b->io.lock(b->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	if(!b->initialized||b->closed){b->io.unlock(b->io.cookie);
+		return I9100_ENUM_STATE;}
+	/* Snapshot only: validity, key and generation as THIS
+	 * instance accepted them - the caller still has to
+	 * re-qualify every commit through the work lease.  The
+	 * EN-session protocol seal is folded INTO the snapshot
+	 * (read inside this same lock hold), so a new transport
+	 * or child instance on the sealed epoch observes
+	 * valid==0 even while b->valid itself is still live -
+	 * first-lock refusal can never leave the door open. */
+	out->valid=b->valid&&!i9100_usb_enum_protocol_sealed(b->en);
+	out->dev_key=b->dev_key;out->dev_gen=b->dev_gen;
+	b->io.unlock(b->io.cookie);
+	return 0;
+}
+
+int i9100_usb_broker_work_begin(struct i9100_usb_device_broker *b,
+	uint64_t dev_key,unsigned dev_gen)
+{
+	int rc;
+	if(!bvalid(b))return I9100_ENUM_ARGUMENT;
+	/* Sealed gate: admission is decided inside ONE ordered
+	 * domain - this broker's io lock plus the EN lease, both
+	 * held until work_end.  The probe lease below is taken
+	 * with the broker lock FREE so a real invalidate can
+	 * still commit its ordered gate (`valid` is written
+	 * under io.lock before any EN quiesce); the locked
+	 * re-check then observes every seal that landed during
+	 * that acquire - a flag read in the same lock domain can
+	 * never miss a completed write.  A refused probe keeps
+	 * the caller's exact BUSY/STATE retry semantics and
+	 * holds nothing on the way out. */
+	rc=i9100_usb_enum_work_begin(b->en,dev_key,dev_gen);
+	if(rc)return rc;
+	(void)i9100_usb_enum_work_end(b->en);
+	rc=b->io.lock(b->io.cookie);
+	if(rc)return I9100_EHCI_BUSY;
+	if(!b->initialized||b->closed||b->closing||!b->enabled||
+		!b->valid||b->dev_key!=dev_key||b->dev_gen!=dev_gen||
+		i9100_usb_enum_protocol_sealed(b->en)){
+		b->io.unlock(b->io.cookie);return I9100_ENUM_STATE;}
+	/* Gate open under the broker lock: take the real lease in
+	 * the same broker->EN order every internal op uses - an
+	 * invalidate either committed before this check (seen
+	 * above) or serializes after the caller's commit. */
+	rc=i9100_usb_enum_work_begin(b->en,dev_key,dev_gen);
+	if(rc){b->io.unlock(b->io.cookie);return rc;}
+	return 0;
+}
+
+int i9100_usb_broker_work_end(struct i9100_usb_device_broker *b)
+{
+	int rc;
+	if(!bvalid(b))return I9100_ENUM_ARGUMENT;
+	/* Infallible release: a successful begin left the EN
+	 * lease and the broker lock held - this drops both
+	 * exactly once, in unwind order; no acquire, no
+	 * refusal, no lost lease. */
+	rc=i9100_usb_enum_work_end(b->en);
+	b->io.unlock(b->io.cookie);
+	return rc;
+}
+
 int i9100_usb_broker_invalidate(struct i9100_usb_device_broker *b)
 {
 	int rc,r1=0,r2=0;
@@ -397,6 +473,12 @@ int i9100_usb_broker_close(struct i9100_usb_device_broker *b)
 	if(bvalid(b)&&b->closed&&!b->initialized)return 0;
 	if(!bvalid(b))return I9100_ENUM_ARGUMENT;
 	rc=b->io.lock(b->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	/* A pinned consumer (SIPC4 transport child hold) blocks the
+	 * release path ENTIRELY and before the closing gate: the
+	 * refusal leaves this broker fully usable - new work,
+	 * settlement and future holds all keep their semantics. */
+	if(b->children){b->io.unlock(b->io.cookie);
+		return I9100_EHCI_BUSY;}
 	/* One-way admission gate: even when a later debt check makes
 	 * this close BUSY, no new request can be reserved, staged,
 	 * submitted or cleared on this instance again - settlement
@@ -433,4 +515,69 @@ int i9100_usb_broker_close(struct i9100_usb_device_broker *b)
 	b->enabled=0;b->initialized=0;b->closed=1;
 	b->io.unlock(b->io.cookie);
 	return 0;
+}
+
+int i9100_usb_broker_child_hold(struct i9100_usb_device_broker *b)
+{
+	int rc;
+	if(!bvalid(b)||!b->initialized||b->closed||b->closing)
+		return I9100_ENUM_STATE;
+	rc=b->io.lock(b->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	if(!b->initialized||b->closed||b->closing){
+		b->io.unlock(b->io.cookie);return I9100_ENUM_STATE;}
+	/* A sealed session epoch refuses NEW child pins in the
+	 * same lock hold the pin is taken under - a transport
+	 * instance can never be pinned onto a sealed binding. */
+	if(i9100_usb_enum_protocol_sealed(b->en)){
+		b->io.unlock(b->io.cookie);return I9100_ENUM_STATE;}
+	if(b->children==~0U){b->io.unlock(b->io.cookie);
+		return I9100_EHCI_BUSY;}
+	b->children++;
+	b->io.unlock(b->io.cookie);
+	return 0;
+}
+
+int i9100_usb_broker_child_release(struct i9100_usb_device_broker *b)
+{
+	int rc;
+	if(!bvalid(b))return I9100_ENUM_ARGUMENT;
+	rc=b->io.lock(b->io.cookie);if(rc)return I9100_EHCI_BUSY;
+	if(!b->children){b->io.unlock(b->io.cookie);
+		return I9100_ENUM_STATE;}
+	b->children--;
+	b->io.unlock(b->io.cookie);
+	return 0;
+}
+
+/* Publish the EN-session protocol seal for THIS broker's bound
+ * epoch: one atomic word write through to `en->proto_seal` -
+ * no broker lock, no EN lock, no HC touch, so a refused first
+ * lock can never delay it.  The gate is session-wide: every
+ * admission path (binding snapshot, work lease, reserve,
+ * payload, submit, clear-halt, child pin, new broker on the
+ * same EN epoch) refuses under its own lock domain.  This is
+ * a GATE only - real teardown remains the ordered
+ * broker_invalidate path, and only a genuinely new qualified
+ * EN session/epoch reopens admission. */
+int i9100_usb_broker_protocol_seal(struct i9100_usb_device_broker *b)
+{
+	if(!bvalid(b)||!b->en)return I9100_ENUM_ARGUMENT;
+	/* Own lifetime first: a fully closed instance is a dead
+	 * credential and may not drive the session gate at all.
+	 * The EN entry then independently verifies that this
+	 * broker's bound generation IS the live epoch - a stale
+	 * or already-superseded binding can neither unseal the
+	 * live gate nor pre-seal another session, so the gate is
+	 * only ever set by a credential of the current session. */
+	if(b->closed)return I9100_ENUM_STATE;
+	return i9100_usb_enum_protocol_seal(b->en,b->dev_gen);
+}
+
+/* Lock-free read of the same gate for this broker's session
+ * epoch; authoritative checks also run inside the broker and
+ * EN lock domains (new_work_gate, work_begin, binding). */
+int i9100_usb_broker_protocol_sealed(struct i9100_usb_device_broker *b)
+{
+	if(!bvalid(b)||!b->en)return 0;
+	return i9100_usb_enum_protocol_sealed(b->en);
 }
