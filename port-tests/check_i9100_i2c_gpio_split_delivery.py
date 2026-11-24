@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Independent byte-chain binding check for one split-I2C delivery round.
+
+This checker does NOT trust recorded booleans. For the given round it
+recomputes, from live bytes on disk:
+
+  model receipt    : manifest.result == PASS and hardware_tested false;
+                     sources{} re-hashed against the live production
+                     .c/.h and the model test .c; receipt.json (written
+                     by THIS round's real model run) binds the produced
+                     binary SHA, the emitted log SHA, the recorded exit
+                     code 0 and the actual run argv - a drifted binary
+                     or log, or a receipt forged around them, fails the
+                     recompute. The pass log content itself is checked
+                     verbatim, not by an "OK" substring.
+  compile closure  : command_sha256 == sha256(json.dumps(command));
+                     the .o and .d files in the link evidence dir hash
+                     to object_sha256/new_dot_d_sha256; the .d's real
+                     project-dep path set equals the recorded `after`
+                     map keys; EVERY after dep must be covered by
+                     `before` with an identical hash (before covering
+                     after, not before subset of after); every recorded
+                     dep path resolves to a real file inside the repo
+                     and still hashes to its recorded value.
+  kernel link      : manifest.result == PASS, hardware_tested false,
+                     complete_kernel_link true; mach_kernel.sys hashes
+                     to linked_kernel_sha256 and is kernel_bytes long;
+                     the closure's recorded kernel sha/bytes/counts and
+                     replaced/appended maps equal the manifest's; every
+                     frozen-final snapshot input is re-hashed/re-sized
+                     from disk AND its %04d- position prefix matches
+                     its index; each input's `source` exists; for a
+                     replace round the recorded `previous` object
+                     hashes to the SAME bytes the base link's own
+                     frozen snapshot recorded for it.
+  unapplied pieces : files.arm lacks the new line, the build patch
+                     applies cleanly to a COPY of the real files.arm,
+                     introduces the split line and registers every
+                     patched unit exactly once; builder
+                     (prepare-automation.py) hashes to the integration
+                     JSON source_sha256 (patch therefore unapplied),
+                     objects patch_sha256 matches the patch file, the
+                     objects patch applies cleanly to a COPY of the
+                     builder and the patched AST enumerates a
+                     peripheral_objects list equal to new_objects;
+                     new_objects are unique AND equal the exact object
+                     set derived from the live
+                     check_i9100_peripheral_all.py C_SOURCES/CPP_SOURCES;
+                     applied/hardware_enabled stay false.
+
+Every filesystem path handed to this checker or loaded from evidence
+must resolve inside the project root; symlink escapes are rejected.
+What this proves: byte drift or wrong binding anywhere in the recorded
+chain is detected. It does NOT prove the evidence was produced by an
+honest run, does not re-execute compiles, and does not claim hardware
+correctness.
+"""
+import argparse, ast, hashlib, json, re, sys
+from pathlib import Path
+from i9100_offline_build import REPO, ROOT, PLATFORM
+
+UNIT = "i9100_i2c_gpio_split.c"
+HEADER = "i9100_i2c_gpio_split.h"
+BROKER_C = "i9100_gpio_broker.c"
+BROKER_H = "i9100_gpio_broker.h"
+I2C_H = "i9100_i2c_gpio.h"
+MODELS = "i9100_i2c_gpio_split_test.c"
+FILES_ARM_LINE = ("iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/"
+                  "i9100_i2c_gpio_split.c standard")
+
+
+def fail(msg):
+    raise RuntimeError(msg)
+
+
+def sha_path(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def inside(path, what):
+    """Resolve path; reject anything escaping the project root."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = ROOT / p
+    rp = p.resolve()
+    try:
+        rp.relative_to(ROOT)
+    except ValueError:
+        fail("path escapes project root (%s): %s" % (what, path))
+    return rp
+
+
+def load_json(path, what):
+    return json.loads(inside(path, what).read_text())
+
+
+def dep_paths(body):
+    """Extract dep paths from .d body text (after the first colon)."""
+    text = body.split(":", 1)[1].replace("\\\n", " ")
+    return [d.strip() for d in text.split() if d.strip()]
+
+
+def resolve_dep(dep):
+    p = Path(dep)
+    if not p.is_absolute():
+        p = PLATFORM / dep if (PLATFORM / dep).is_file() else REPO / dep
+    return p.resolve()
+
+
+def apply_patch_on_copy(target_text, patch_text, must_add):
+    """Minimal unified-diff application to an in-memory copy.
+
+    Every hunk must apply at its recorded position (context verified);
+    returns the patched text. Rejects on any mismatch.
+    """
+    lines = target_text.splitlines(keepends=True)
+    out = []
+    cursor = 0
+    hunks = re.finditer(
+        r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@\n((?:[ \-+\\].*\n?)*)",
+        patch_text)
+    matched = False
+    for h in hunks:
+        matched = True
+        start, body = int(h.group(1)) - 1, h.group(5)
+        if start < cursor:
+            fail("patch hunks overlap/out of order")
+        out.extend(lines[cursor:start])
+        i = start
+        for pl in body.splitlines(keepends=True):
+            tag, text = pl[0], pl[1:]
+            if tag == "\\":
+                continue
+            if tag == " ":
+                if i >= len(lines) or lines[i] != text:
+                    fail("patch context mismatch at line %d: %r vs %r"
+                         % (i + 1, lines[i] if i < len(lines) else None,
+                            text))
+                out.append(lines[i])
+                i += 1
+            elif tag == "-":
+                if i >= len(lines) or lines[i] != text:
+                    fail("patch remove mismatch at line %d" % (i + 1))
+                i += 1
+            elif tag == "+":
+                out.append(text)
+            else:
+                fail("unknown patch line tag %r" % tag)
+        cursor = i
+    if not matched:
+        fail("no hunks found in patch")
+    out.extend(lines[cursor:])
+    patched = "".join(out)
+    if must_add not in patched:
+        fail("patched copy does not introduce the expected line")
+    return patched
+
+
+def patch_added_lines(patch_text, prefix):
+    return sorted({pl[1:].strip() for pl in patch_text.splitlines()
+                   if pl.startswith("+" + prefix)})
+
+
+def ast_list(text, name):
+    """literal_eval of every `name = [...]` assignment in the source."""
+    tree = ast.parse(text)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == name:
+                    found.append(ast.literal_eval(node.value))
+    return found
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--round", required=True,
+                    help="Relay round tag the closure must record")
+    ap.add_argument("--model", type=Path, required=True,
+                    help="Model evidence dir (manifest + binary + receipt)")
+    ap.add_argument("--closure", type=Path, required=True)
+    ap.add_argument("--kernel", type=Path, required=True,
+                    help="Link evidence dir")
+    ap.add_argument("--build-patch", type=Path, required=True)
+    ap.add_argument("--files-arm", type=Path, required=True)
+    ap.add_argument("--objects-json", type=Path, required=True)
+    ap.add_argument("--objects-patch", type=Path, required=True)
+    ap.add_argument("--builder", type=Path, required=True,
+                    help="prepare-automation.py the objects patch targets")
+    ap.add_argument("--peripheral-all", type=Path, required=True,
+                    help="check_i9100_peripheral_all.py defining the "
+                         "expected object set")
+    a = ap.parse_args()
+
+    # ---- model evidence: source+header -> binary/log/exit receipt --
+    mdir = inside(a.model, "model evidence")
+    if not mdir.is_relative_to((REPO / "out").resolve()):
+        fail("model evidence outside XNU out/: " + str(mdir))
+    man = load_json(mdir / "manifest.json", "model manifest")
+    if man.get("result") != "PASS" or man.get("hardware_tested") is not False:
+        fail("model manifest is not a successful offline record")
+    src_now = sha_path(PLATFORM / UNIT)
+    hdr_now = sha_path(PLATFORM / HEADER)
+    brc_now = sha_path(PLATFORM / BROKER_C)
+    brh_now = sha_path(PLATFORM / BROKER_H)
+    i2h_now = sha_path(PLATFORM / I2C_H)
+    tst_now = sha_path(ROOT / "xnu-S2I9100/port-tests" / MODELS)
+    model_sources = {UNIT: src_now, HEADER: hdr_now,
+                     BROKER_C: brc_now, BROKER_H: brh_now}
+    if man.get("sources") != model_sources:
+        fail("model source/header SHA drift vs live bytes")
+    if man.get("models_sha256") != tst_now:
+        fail("model test source drift vs live bytes")
+    receipt = load_json(mdir / "receipt.json", "model receipt")
+    if receipt.get("schema") != "i2c-split-model-receipt/1":
+        fail("unrecognized model receipt schema")
+    binary = mdir / "models"
+    test_log_path = mdir / "model-tests.log"
+    if not binary.is_file() or binary.stat().st_size == 0:
+        fail("model binary missing/empty in evidence dir")
+    if sha_path(binary) != receipt.get("binary_sha256"):
+        fail("model binary bytes drift vs execution receipt")
+    if sha_path(test_log_path) != receipt.get("log_sha256"):
+        fail("model test log bytes drift vs execution receipt")
+    if receipt.get("exit_code") != 0:
+        fail("recorded model exit code is not 0")
+    rec_bin = inside(ROOT / receipt["binary"], "receipt binary")
+    if not rec_bin.is_file() or \
+            sha_path(rec_bin) != receipt["binary_sha256"]:
+        fail("receipt binary path does not carry the recorded bytes")
+    rec_log = inside(ROOT / receipt["log"], "receipt log")
+    if not rec_log.is_file() or \
+            sha_path(rec_log) != receipt["log_sha256"]:
+        fail("receipt log path does not carry the recorded bytes")
+    runs = receipt.get("runs")
+    if not isinstance(runs, list) or not runs:
+        fail("receipt records no actual subprocess runs")
+    run_ok = False
+    for r in runs:
+        if r.get("exit_code") == 0 and r.get("command"):
+            try:
+                ran = inside(r["command"][0], "run argv0")
+            except RuntimeError:
+                continue
+            if ran.is_file() and \
+                    sha_path(ran) == receipt["binary_sha256"]:
+                run_ok = True
+    if not run_ok:
+        fail("receipt records no successful run of the bound binary")
+    if receipt.get("sources") != {UNIT: src_now, HEADER: hdr_now,
+                                  BROKER_C: brc_now, BROKER_H: brh_now,
+                                  I2C_H: i2h_now} or \
+            receipt.get("models_sha256") != tst_now:
+        fail("receipt source/header/test SHA drift vs live bytes")
+    log_text = test_log_path.read_text(errors="replace")
+    log_lines = log_text.splitlines()
+    if not log_lines or log_lines[-1] != "i9100_i2c_gpio_split_test OK" or \
+            not all(l.startswith("PASS ") for l in log_lines[:-1]):
+        fail("model log is not the verbatim pass record")
+    if any(bad in log_text for bad in
+           ("NOT OK", "FAIL", "ERROR", "Assertion")):
+        fail("model log carries failure markers")
+
+    # ---- compile closure: command/.d/.o bytes, dep maps ------------
+    clo = load_json(a.closure, "closure json")
+    if clo.get("round") != a.round:
+        fail("closure round %r != --round %r"
+             % (clo.get("round"), a.round))
+    units = clo.get("units", {})
+    if set(units) != {UNIT}:
+        fail("closure must record exactly %s" % UNIT)
+    rec = units[UNIT]
+    if hashlib.sha256(json.dumps(rec["command"]).encode()).hexdigest() \
+            != rec.get("command_sha256"):
+        fail("recorded command_sha256 does not match command argv bytes")
+    evdir = inside(ROOT / clo["evidence_dir"], "closure evidence dir")
+    obj = inside(ROOT / rec["object"], "object")
+    if obj.parent != evdir:
+        fail("recorded object is not inside the closure evidence dir")
+    if sha_path(obj) != rec.get("object_sha256"):
+        fail("object bytes drift vs closure record")
+    dfile = evdir / (UNIT + ".d")
+    if not dfile.is_file():
+        fail("recorded .d is missing in evidence dir")
+    if sha_path(dfile) != rec.get("new_dot_d_sha256"):
+        fail(".d bytes drift vs closure record")
+    real_deps = set()
+    for d in dep_paths(dfile.read_text()):
+        p = resolve_dep(d)
+        if not p.is_file():
+            fail(".d dep is not a real file: " + d)
+        if REPO in p.parents:
+            real_deps.add(str(p))
+    if not real_deps:
+        fail(".d records no project dependencies")
+    if real_deps != set(rec["after"]):
+        fail(".d path set does not match recorded after-map keys")
+    before, after = rec["before"], rec["after"]
+    if not before:
+        fail("empty before-map cannot prove compile-time coverage")
+    for path, recorded in after.items():
+        if before.get(path) != recorded:
+            fail("after dep not covered by identical before hash: " + path)
+    for tag, dep_map in (("before", before), ("after", after)):
+        for path, recorded in dep_map.items():
+            p = inside(path, tag + "-dep")
+            if not p.is_file():
+                fail(tag + "-dep is not a real file: " + path)
+            if sha_path(p) != recorded:
+                fail(tag + " dep drifted: " + path)
+    if after.get(str(PLATFORM / UNIT)) != src_now:
+        fail("recorded source dep hash does not match live source")
+    if after.get(str(PLATFORM / HEADER)) != hdr_now:
+        fail("recorded header dep hash does not match live header")
+
+    # ---- kernel link: kernel bytes + every frozen input ------------
+    kdir = inside(a.kernel, "kernel evidence")
+    if kdir != evdir:
+        fail("--kernel dir does not match closure evidence dir")
+    km = load_json(kdir / "manifest.json", "kernel manifest")
+    if km.get("result") != "PASS" or \
+            km.get("complete_kernel_link") is not True or \
+            km.get("hardware_tested") is not False:
+        fail("kernel manifest is not a complete offline PASS link")
+    if km.get("sources") != {UNIT: src_now, HEADER: hdr_now}:
+        fail("kernel manifest sources drift vs live bytes")
+    kbin = kdir / "mach_kernel.sys"
+    if sha_path(kbin) != km.get("linked_kernel_sha256"):
+        fail("linked kernel bytes do not match manifest sha")
+    if kbin.stat().st_size != km.get("kernel_bytes"):
+        fail("linked kernel size drift vs manifest")
+    for key in ("linked_kernel_sha256", "kernel_bytes",
+                "total_link_objects", "replaced_objects",
+                "appended_objects", "retained_peripheral_objects",
+                "peripheral_objects", "base"):
+        if clo.get(key) != km.get(key):
+            fail("closure %s does not bind kernel manifest" % key)
+    snap = load_json(kdir / "frozen-final/snapshot.json", "frozen snapshot")
+    inputs = snap.get("inputs", [])
+    if snap.get("result") != "PASS" or not inputs:
+        fail("frozen snapshot is not a PASS input list")
+    if len(inputs) != km.get("total_link_objects"):
+        fail("frozen input count != total_link_objects")
+    seen_split = False
+    for i, item in enumerate(inputs):
+        frozen = inside(item["frozen"], "frozen input")
+        if not frozen.name.startswith("%04d-" % i):
+            fail("frozen input position prefix drift at index %d" % i)
+        if not frozen.is_file() or \
+                frozen.stat().st_size != item["bytes"]:
+            fail("frozen input size drift at index %d" % i)
+        if sha_path(frozen) != item["sha256"]:
+            fail("frozen input bytes drift at index %d" % i)
+        src = inside(item["source"], "frozen input source")
+        if not src.is_file():
+            fail("frozen input source missing at index %d" % i)
+        if frozen.name.endswith(UNIT + ".o"):
+            seen_split = True
+            if sha_path(src) != item["sha256"]:
+                fail("split object source bytes != frozen slot bytes")
+            if item["sha256"] != rec["object_sha256"]:
+                fail("frozen split slot != closure-recorded object")
+            if rec.get("frozen_final_sha256") != item["sha256"]:
+                fail("closure frozen_final_sha256 mismatch")
+    if not seen_split:
+        fail("no frozen input slot for the split object")
+
+    # ---- replace/append binding to the base freeze ------------------
+    replaced = km.get("replaced_objects", {})
+    appended = km.get("appended_objects", {})
+    if set(replaced) == {UNIT} and not appended:
+        previous = inside(replaced[UNIT]["previous"], "replaced object")
+        current = inside(replaced[UNIT]["current"], "replaced object")
+        if sha_path(current) != rec["object_sha256"]:
+            fail("replaced current != closure-recorded object bytes")
+        base_snap = load_json(
+            inside(ROOT / km["base"], "base link") /
+            "frozen-final/snapshot.json", "base frozen snapshot")
+        base_inputs = {Path(x["frozen"]).name: x["sha256"]
+                       for x in base_snap.get("inputs", [])}
+        if base_inputs.get(previous.name) != sha_path(previous):
+            fail("replaced previous bytes != base frozen slot bytes")
+    elif set(appended) == {UNIT} and not replaced:
+        entry = appended[UNIT]
+        current = inside(entry["current"] if isinstance(entry, dict) else entry,
+                         "appended object")
+        if sha_path(current) != rec["object_sha256"]:
+            fail("appended object != closure-recorded object bytes")
+    else:
+        fail("exactly one of replaced/appended must name %s" % UNIT)
+
+    # ---- unapplied build patch (on copy) ---------------------------
+    farm = inside(a.files_arm, "files.arm")
+    farm_text = farm.read_text()
+    if FILES_ARM_LINE in farm_text:
+        fail("build patch line already applied to live files.arm")
+    bp = inside(a.build_patch, "build patch").read_text()
+    patched_farm = apply_patch_on_copy(farm_text, bp,
+                                     FILES_ARM_LINE + "\n")
+    for line in patch_added_lines(bp, "iokit/"):
+        if patched_farm.count("\n" + line + "\n") != 1 and \
+                not patched_farm.startswith(line + "\n"):
+            fail("files.arm registration not exactly once: " + line)
+
+    # ---- unapplied objects integration (on copy) -------------------
+    objects = load_json(a.objects_json, "objects integration json")
+    if objects.get("applied") or objects.get("hardware_enabled"):
+        fail("objects integration claims applied/hardware_enabled")
+    new_objects = objects.get("new_objects", [])
+    if "iokit/i9100_i2c_gpio_split.o" not in new_objects:
+        fail("objects manifest missing i9100_i2c_gpio_split.o")
+    if len(new_objects) != len(set(new_objects)):
+        fail("objects manifest new_objects are not unique")
+    if len(new_objects) != km.get("peripheral_objects"):
+        fail("objects manifest count != kernel peripheral_objects")
+    pa = inside(a.peripheral_all, "peripheral-all checker")
+    pa_src = pa.read_text()
+    c_srcs = ast_list(pa_src, "C_SOURCES")
+    cpp_srcs = ast_list(pa_src, "CPP_SOURCES")
+    if len(c_srcs) != 1 or len(cpp_srcs) != 1:
+        fail("peripheral-all must define exactly one C/CPP_SOURCES each")
+    expected = {"iokit/" + Path(s).stem + ".o" for s in c_srcs[0]} | \
+               {"iokit/" + Path(s).stem + ".cpo" for s in cpp_srcs[0]}
+    if set(new_objects) != expected:
+        fail("new_objects != C_SOURCES+CPP_SOURCES derived object set")
+    builder = inside(a.builder, "builder")
+    builder_text = builder.read_text()
+    if sha_path(builder) != objects.get("source_sha256"):
+        fail("builder bytes drift vs integration source_sha256 "
+             "(patch may have been applied)")
+    op = inside(a.objects_patch, "objects patch")
+    if sha_path(op) != objects.get("patch_sha256"):
+        fail("objects patch bytes drift vs recorded patch_sha256")
+    patched_builder = apply_patch_on_copy(
+        builder_text, op.read_text(), "'iokit/i9100_i2c_gpio_split.o'")
+    plists = ast_list(patched_builder, "peripheral_objects")
+    if len(plists) != 1:
+        fail("patched builder must define exactly one peripheral_objects")
+    if sorted(plists[0]) != sorted(new_objects):
+        fail("patched builder peripheral_objects != manifest new_objects")
+
+    print("split-i2c delivery byte-chain binding PASS (%s)" % a.round)
+
+
+if __name__ == "__main__":
+    main()
