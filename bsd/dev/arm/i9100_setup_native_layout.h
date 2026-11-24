@@ -23,6 +23,9 @@ static void i9100_setup_native_layout(struct image_params *imgp,
     static const uint8_t preferences_uuid[16]={
         0x6e,0x85,0xe1,0x69,0x5d,0xae,0x3b,0x05,
         0xaf,0x77,0xdd,0x6d,0x68,0xc0,0x88,0x99};
+    static const uint8_t notes_uuid[16]={
+        0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,
+        0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d};
     int enabled=0,abi=0;
     if(!imgp || !uuid || pointer_size!=4 ||
        !PE_parse_boot_argn("i9100setupnative",&enabled,4) || enabled!=1 ||
@@ -30,11 +33,14 @@ static void i9100_setup_native_layout(struct image_params *imgp,
        !imgp->ip_ndp || !imgp->ip_ndp->ni_cnd.cn_nameptr)return;
 
     const struct componentname *component=&imgp->ip_ndp->ni_cnd;
-    if(component->cn_namelen==11 &&
+    if((component->cn_namelen==11 &&
        !memcmp(component->cn_nameptr,"Preferences",11) &&
-       !memcmp(uuid,preferences_uuid,sizeof(preferences_uuid))){
-        /* The original Settings uses a centered 320x480 classic screen
-         * within the S2's 360x600 canvas. Let UIKit size it at launch. */
+       !memcmp(uuid,preferences_uuid,sizeof(preferences_uuid))) ||
+       (component->cn_namelen==11 &&
+        !memcmp(component->cn_nameptr,"MobileNotes",11) &&
+        !memcmp(uuid,notes_uuid,sizeof(notes_uuid)))){
+        /* Settings and Notes were both measured with a centered 320x480
+         * classic UIScreen over the 360x600 CADisplay. Size at launch. */
         int canvas=0;
         if(!PE_parse_boot_argn("i9100uicanvas",&canvas,4) || canvas!=360)return;
     }else if(component->cn_namelen!=5 ||

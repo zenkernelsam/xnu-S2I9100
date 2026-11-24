@@ -49,6 +49,15 @@ static void check(const char *input,size_t length,int count,const char *expected
   if(mode==9)canvas=0;
   if(mode==10)nd.ni_cnd.cn_nameptr="PreferenceX";
  }
+ if(mode>=11){
+  const uint8_t notes_uuid[16]={0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d};
+  nd.ni_cnd.cn_nameptr="MobileNotes";nd.ni_cnd.cn_namelen=11;
+  memcpy(uuid,notes_uuid,sizeof(uuid));
+  if(mode==12)uuid[0]^=1;
+  if(mode==13)canvas=0;
+  if(mode==14)nd.ni_cnd.cn_nameptr="MobileNoteX";
+  if(mode==15)enabled=0;
+ }
  memset((void *)i9100_setup_native_layout_diag,0,sizeof(i9100_setup_native_layout_diag));i9100_setup_native_layout_diag[0]=1;
  i9100_setup_native_layout(&ip,uuid,pointer_size);
  assert(ip.ip_argspace==999 && ip.ip_strspace==888 && ip.ip_envc==count);
@@ -74,6 +83,10 @@ int main(void){
  CASE("CLASSIC=1\0",1,"CLASSIC=0\0",1,7);
  for(int n=8;n<=10;n++)CASE("CLASSIC=1\0",1,"CLASSIC=1\0",0,n);
  CASE("CLASSIC=1\0CLASSIC=0\0",2,"CLASSIC=1\0CLASSIC=0\0",0,7);
+ CASE("CLASSIC=1\0",1,"CLASSIC=0\0",1,11);
+ for(int n=12;n<=15;n++)CASE("CLASSIC=1\0",1,"CLASSIC=1\0",0,n);
+ CASE("CLASSIC=1\0CLASSIC=0\0",2,"CLASSIC=1\0CLASSIC=0\0",0,11);
+ CASE("CLASSIC=1\0BROKEN",2,"CLASSIC=1\0BROKEN",0,11);
  enabled=1;abi=6;i9100_setup_native_layout_diag[3]=UINT32_MAX;i9100_setup_native_count(3);assert(i9100_setup_native_layout_diag[3]==UINT32_MAX);
  printf("PASS %u production exec workspace/identity/duplicate/malformed/default-off cases and saturated diagnostics\n",checks);
 }
