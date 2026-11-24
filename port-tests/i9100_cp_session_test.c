@@ -73,6 +73,142 @@ static int setup_enum_boot(void)
 	if(i9100_usb_enum_init(&T.en,1,&T.e,&T.enio))return -9;
 	return i9100_usb_enumerate(&T.en,1,2000000);
 }
+/* ---- R076 CMD-dimension fixtures ---------------------------------
+ * the real U1 four-pipe shape per the R075 contract: interfaces
+ * 6(ACM comm 2/2/1, union->7, one notification interrupt-IN) +
+ * 7(0x0a data, bulk IN+OUT, mps 512).  wTotalLength=205,
+ * bNumInterfaces=8, endpoint addresses globally unique vs the
+ * three-pipe set (intr 0x89, bulk 0x86/0x06). */
+static const uint8_t USBDEV_CFG_XMM8[]={
+	9,2, 205,0, 8,1,0, 0x80,0xfa,          /* config, 8 intf */
+	9,4, 0,0, 1, 2,2,1, 0,                 /* ctl0 comm */
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 0,1,                      /* UNION master0 slave1 */
+	7,5, 0x83,3, 16,0, 10,                 /* intr ep3in */
+	9,4, 1,0, 2, 0x0a,0,0, 0,              /* data1 */
+	7,5, 0x81,2, 0,2, 0,                   /* bulk ep1in 512 */
+	7,5, 0x01,2, 0,2, 0,                   /* bulk ep1out 512 */
+	9,4, 2,0, 1, 2,2,1, 0,                 /* ctl2 comm */
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 2,3,                      /* UNION master2 slave3 */
+	7,5, 0x85,3, 16,0, 10,                 /* intr ep5in */
+	9,4, 3,0, 2, 0x0a,0,0, 0,              /* data3 */
+	7,5, 0x82,2, 0,2, 0,                   /* bulk ep2in */
+	7,5, 0x02,2, 0,2, 0,                   /* bulk ep2out */
+	9,4, 4,0, 1, 2,2,1, 0,                 /* ctl4 comm */
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 4,5,                      /* UNION master4 slave5 */
+	7,5, 0x87,3, 16,0, 10,                 /* intr ep7in */
+	9,4, 5,0, 2, 0x0a,0,0, 0,              /* data5 */
+	7,5, 0x84,2, 0,2, 0,                   /* bulk ep4in */
+	7,5, 0x04,2, 0,2, 0,                   /* bulk ep4out */
+	9,4, 6,0, 1, 2,2,1, 0,                 /* ctl6 comm, notify */
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 6,7,                      /* UNION master6 slave7 */
+	7,5, 0x89,3, 16,0, 10,                 /* intr ep9in notify */
+	9,4, 7,0, 2, 0x0a,0,0, 0,              /* data7, 2 ep */
+	7,5, 0x86,2, 0,2, 0,                   /* bulk ep6in 512 */
+	7,5, 0x06,2, 0,2, 0};                  /* bulk ep6out 512 */
+/* union6 names the WRONG slave (5, a valid data interface of pair2)
+ * - still configures (slave exists), but the CMD pair is illegal. */
+static const uint8_t USBDEV_CFG_XMM8_UNIONBAD[]={
+	9,2, 205,0, 8,1,0, 0x80,0xfa,
+	9,4, 0,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 0,1,
+	7,5, 0x83,3, 16,0, 10,
+	9,4, 1,0, 2, 0x0a,0,0, 0,
+	7,5, 0x81,2, 0,2, 0,
+	7,5, 0x01,2, 0,2, 0,
+	9,4, 2,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 2,3,
+	7,5, 0x85,3, 16,0, 10,
+	9,4, 3,0, 2, 0x0a,0,0, 0,
+	7,5, 0x82,2, 0,2, 0,
+	7,5, 0x02,2, 0,2, 0,
+	9,4, 4,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 4,5,
+	7,5, 0x87,3, 16,0, 10,
+	9,4, 5,0, 2, 0x0a,0,0, 0,
+	7,5, 0x84,2, 0,2, 0,
+	7,5, 0x04,2, 0,2, 0,
+	9,4, 6,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 6,5,                      /* WRONG slave 5 */
+	7,5, 0x89,3, 16,0, 10,
+	9,4, 7,0, 2, 0x0a,0,0, 0,
+	7,5, 0x86,2, 0,2, 0,
+	7,5, 0x06,2, 0,2, 0};
+/* pair3 data side only: interface 7 (0x0a, bulk IN+OUT) is declared
+ * while interface 6 and its union are absent entirely - configures
+ * (a data interface needs no union master), one-sided pair. */
+static const uint8_t USBDEV_CFG_XMM7_SINGLE[]={
+	9,2, 179,0, 7,1,0, 0x80,0xfa,          /* config, 7 intf */
+	9,4, 0,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 0,1,
+	7,5, 0x83,3, 16,0, 10,
+	9,4, 1,0, 2, 0x0a,0,0, 0,
+	7,5, 0x81,2, 0,2, 0,
+	7,5, 0x01,2, 0,2, 0,
+	9,4, 2,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 2,3,
+	7,5, 0x85,3, 16,0, 10,
+	9,4, 3,0, 2, 0x0a,0,0, 0,
+	7,5, 0x82,2, 0,2, 0,
+	7,5, 0x02,2, 0,2, 0,
+	9,4, 4,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 4,5,
+	7,5, 0x87,3, 16,0, 10,
+	9,4, 5,0, 2, 0x0a,0,0, 0,
+	7,5, 0x84,2, 0,2, 0,
+	7,5, 0x04,2, 0,2, 0,
+	9,4, 7,0, 2, 0x0a,0,0, 0,              /* data7 only, no ctl6 */
+	7,5, 0x86,2, 0,2, 0,
+	7,5, 0x06,2, 0,2, 0};
+/* intf6 legal ACM but protocol 0 instead of AT proto1 - the CMD
+ * declaration is class-shaped but not the XMM contract profile. */
+static const uint8_t USBDEV_CFG_XMM8_PROTO0[]={
+	9,2, 205,0, 8,1,0, 0x80,0xfa,
+	9,4, 0,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 0,1,
+	7,5, 0x83,3, 16,0, 10,
+	9,4, 1,0, 2, 0x0a,0,0, 0,
+	7,5, 0x81,2, 0,2, 0,
+	7,5, 0x01,2, 0,2, 0,
+	9,4, 2,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 2,3,
+	7,5, 0x85,3, 16,0, 10,
+	9,4, 3,0, 2, 0x0a,0,0, 0,
+	7,5, 0x82,2, 0,2, 0,
+	7,5, 0x02,2, 0,2, 0,
+	9,4, 4,0, 1, 2,2,1, 0,
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 4,5,
+	7,5, 0x87,3, 16,0, 10,
+	9,4, 5,0, 2, 0x0a,0,0, 0,
+	7,5, 0x84,2, 0,2, 0,
+	7,5, 0x04,2, 0,2, 0,
+	9,4, 6,0, 1, 2,2,0, 0,                 /* ctl6 proto0 */
+	5,0x24,0x00,0x20,0x01,
+	5,0x24,0x06, 6,7,
+	7,5, 0x89,3, 16,0, 10,
+	9,4, 7,0, 2, 0x0a,0,0, 0,
+	7,5, 0x86,2, 0,2, 0,
+	7,5, 0x06,2, 0,2, 0};
+static int setup_enum_cfg(const uint8_t *cfg,unsigned n)
+{
+	int e=setup_all();if(e)return e;
+	T.dev.cfg=cfg;T.dev.cfg_len=n;
+	if(i9100_usb_enum_init(&T.en,1,&T.e,&T.enio))return -9;
+	return i9100_usb_enumerate(&T.en,1,2000000);
+}
 
 /* spy observer io: own lock/clock only, controllable time */
 static struct {unsigned locks,unlocks,now_calls;uint64_t now;
@@ -444,7 +580,270 @@ static void t_en_snapshot_normal(void)
 	CHK(!(sn.lifecycle_bits&I9100_EN_LC_RUNNING));
 	CHK(sn.result.phase==I9100_ENUM_DONE&&
 		sn.result.vid==0x1519U&&sn.result.xmm_ok==1);
+	/* CMD dim: the six-interface NORMAL cache declares neither
+	 * pair side - ABSENT with a live binding epoch. */
+	CHK(sn.cmd.state==I9100_CMD_ABSENT&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_NO_PAIR);
+	CHK(sn.cmd.live_binding==1&&
+		sn.cmd.source_epoch==sn.epoch_at&&sn.cmd.source_epoch!=0);
+	CHK(!(sn.cmd.flags&I9100_CMD_F_SHIFT_DOWNGRADE));
 	CHK(T.en.device_valid==1&&T.en.proto_seal==0); /* unchanged */
+	CHK(!i9100_usb_enum_close(&T.en));
+	CHK(!i9100_ehci_close(&T.e));
+	CHK(!i9100_hsic_host_close(&T.host));
+}
+/* snapshot the LIVE enumerator once and return only the cmd dim:
+ * every mutation below edits the acquired cfg cache (T.en.r) and
+ * never the read-only fixture, so each case is independent. */
+static int cmd_probe(struct i9100_cmd_dim *d)
+{
+	struct i9100_en_snapshot sn;int rc;
+	memset(&sn,0,sizeof(sn));
+	rc=i9100_cp_session_en_snapshot(1,&T.en,&sn);
+	*d=sn.cmd;return rc;
+}
+static void t_en_snapshot_cmd_dim(void)
+{
+	struct i9100_en_snapshot sn;struct i9100_cmd_dim d;
+	/* DECLARED: the real four-pipe shape configures normally
+	 * (the three-pipe profile is untouched), and the dimension
+	 * reports the legal pair3 declaration - still never a bind
+	 * or ONLINE claim (CMD_UNKNOWN stays set). */
+	CHK(!setup_enum_cfg(USBDEV_CFG_XMM8,sizeof(USBDEV_CFG_XMM8)));
+	CHK(T.en.r.phase==I9100_ENUM_DONE&&T.en.r.xmm_ok==1);
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.valid==1&&sn.binding.valid==1);
+	CHK(sn.cmd.state==I9100_CMD_DECLARED&&sn.cmd.valid==1);
+	CHK(sn.cmd.master_intf==6&&sn.cmd.slave_intf==7);
+	CHK(sn.cmd.data_in_ep==0x86&&sn.cmd.data_out_ep==0x06);
+	CHK(sn.cmd.mps==512&&sn.cmd.ctrl_notify==1);
+	CHK(sn.cmd.live_binding==1&&sn.cmd.source_epoch==sn.epoch_at);
+	CHK(sn.flags&I9100_EN_SNAP_CMD_UNKNOWN); /* bound stays UKN */
+	CHK(!i9100_usb_enum_close(&T.en));
+	CHK(!i9100_ehci_close(&T.e));
+	CHK(!i9100_hsic_host_close(&T.host));
+	/* MALFORMED: union names the wrong (but existing) slave. */
+	CHK(!setup_enum_cfg(USBDEV_CFG_XMM8_UNIONBAD,
+		sizeof(USBDEV_CFG_XMM8_UNIONBAD)));
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_MALFORMED&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_UNION);
+	CHK(!i9100_usb_enum_close(&T.en));
+	CHK(!i9100_ehci_close(&T.e));
+	CHK(!i9100_hsic_host_close(&T.host));
+	/* MALFORMED: data7 declared with no ctl6/union - one-sided
+	 * pair on a fully configured live binding. */
+	CHK(!setup_enum_cfg(USBDEV_CFG_XMM7_SINGLE,
+		sizeof(USBDEV_CFG_XMM7_SINGLE)));
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_MALFORMED&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_SINGLE_SIDE);
+	CHK(sn.cmd.live_binding==1);
+	CHK(!i9100_usb_enum_close(&T.en));
+	CHK(!i9100_ehci_close(&T.e));
+	CHK(!i9100_hsic_host_close(&T.host));
+	/* MALFORMED: pair3 present but protocol 0, not AT proto1. */
+	CHK(!setup_enum_cfg(USBDEV_CFG_XMM8_PROTO0,
+		sizeof(USBDEV_CFG_XMM8_PROTO0)));
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_MALFORMED&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_CLASS);
+	/* UNKNOWN mutations on the acquired cache: each degraded
+	 * input stays UNKNOWN with its own reason - never ABSENT. */
+	T.en.r.profile=I9100_ENUM_PROF_BOOT;
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_NON_NORMAL);
+	T.en.r.profile=I9100_ENUM_PROF_NORMAL;
+	T.en.r.cfg_len=0;
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&
+		sn.cmd.reason==I9100_CMD_RSN_NO_CFG);
+	T.en.r.cfg_len=20;
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&
+		sn.cmd.reason==I9100_CMD_RSN_TOTAL_MISMATCH);
+	T.en.r.cfg_len=8;
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&
+		sn.cmd.reason==I9100_CMD_RSN_TRUNCATED);
+	T.en.r.cfg_len=sizeof(USBDEV_CFG_XMM8_PROTO0);
+	T.en.r.cfg_raw[1]=9;
+	memset(&sn,0,sizeof(sn));
+	CHK(!i9100_cp_session_en_snapshot(1,&T.en,&sn));
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&
+		sn.cmd.reason==I9100_CMD_RSN_BAD_HEADER);
+	CHK(!i9100_usb_enum_close(&T.en));
+	CHK(!i9100_ehci_close(&T.e));
+	CHK(!i9100_hsic_host_close(&T.host));
+	/* MALFORMED mutation matrix on the legally acquired XMM8
+	 * cache: each case edits ONE descriptor byte (or the cached
+	 * length/identity), proves the specific reason, and restores.
+	 * Byte offsets are the USBDEV_CFG_XMM8 layout above. */
+	CHK(!setup_enum_cfg(USBDEV_CFG_XMM8,sizeof(USBDEV_CFG_XMM8)));
+	CHK(T.en.r.phase==I9100_ENUM_DONE);
+	/* union missing: the CS union subtype under intf6 is gone. */
+	T.en.r.cfg_raw[172]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_raw[172]=6;
+	/* union self-target: bSlaveInterface0 == master. */
+	T.en.r.cfg_raw[174]=6;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_raw[174]=7;
+	/* duplicate union: turn the header CS under intf6 into a
+	 * second union6->7 descriptor. */
+	T.en.r.cfg_raw[167]=6;T.en.r.cfg_raw[168]=6;T.en.r.cfg_raw[169]=7;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_raw[167]=0;T.en.r.cfg_raw[168]=0x20;
+	T.en.r.cfg_raw[169]=1;
+	/* global alt0 endpoint alias: ep6out reuses the ep6in addr. */
+	T.en.r.cfg_raw[200]=0x86;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_DUP_EP);
+	T.en.r.cfg_raw[200]=0x06;
+	/* data endpoint non-bulk attribute. */
+	T.en.r.cfg_raw[194]=3;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_EP_SHAPE);
+	T.en.r.cfg_raw[194]=2;
+	/* IN/OUT bulk MPS disagree (512 vs 64). */
+	T.en.r.cfg_raw[202]=64;T.en.r.cfg_raw[203]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_EP_SHAPE);
+	T.en.r.cfg_raw[202]=0;T.en.r.cfg_raw[203]=2;
+	/* intf7 declared endpoint count lies (3 declared, 2 actual). */
+	T.en.r.cfg_raw[186]=3;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_EP_COUNT);
+	T.en.r.cfg_raw[186]=2;
+	/* nonzero alternate setting on the pair3 data side. */
+	T.en.r.cfg_raw[185]=1;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_ALT);
+	T.en.r.cfg_raw[185]=0;
+	/* duplicate (number,alt): intf3 steals intf1's identity. */
+	T.en.r.cfg_raw[86]=1;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_DUP_INTF);
+	T.en.r.cfg_raw[86]=3;
+	/* bNumInterfaces disagrees with the distinct count. */
+	T.en.r.cfg_raw[4]=7;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_BNUM);
+	T.en.r.cfg_raw[4]=8;
+	/* bLength 0 inside a COMPLETE buffer is an illegal record
+	 * (MALFORMED), not incomplete evidence. */
+	T.en.r.cfg_raw[191]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_DESC_BOUND);
+	T.en.r.cfg_raw[191]=7;
+	/* same for a claimed interface record too short for its
+	 * type minimum - complete buffer, illegal record. */
+	T.en.r.cfg_raw[182]=5;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_DESC_BOUND);
+	T.en.r.cfg_raw[182]=9;
+	/* tail cut with a CONSISTENT wTotalLength: the final bulk
+	 * descriptor now overruns the cache - bound, not malformed. */
+	T.en.r.cfg_raw[2]=200;T.en.r.cfg_len=200;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_UNKNOWN&&
+		d.reason==I9100_CMD_RSN_DESC_BOUND);
+	T.en.r.cfg_raw[2]=205;T.en.r.cfg_len=205;
+	/* declared length above the 512 cache cap (defensive). */
+	T.en.r.cfg_len=520;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_UNKNOWN&&
+		d.reason==I9100_CMD_RSN_CAP);
+	T.en.r.cfg_len=205;
+	/* wrong VID: identity is not the XMM6260 normal profile. */
+	T.en.r.vid=0x04e8;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_UNKNOWN&&
+		d.reason==I9100_CMD_RSN_NON_NORMAL);
+	T.en.r.vid=0x1519;
+	/* MAINT profile: a different legal device, still not NORMAL. */
+	T.en.r.profile=I9100_ENUM_PROF_MAINT;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_UNKNOWN&&
+		d.reason==I9100_CMD_RSN_NON_NORMAL);
+	T.en.r.profile=I9100_ENUM_PROF_NORMAL;
+	/* whole-config grammar group (mirrors the R076 frozen
+	 * invariant cases on the legally acquired cache):
+	 * a union whose slave field points at its own owner. */
+	T.en.r.cfg_raw[27]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_raw[27]=1;
+	/* interface 0 loses its default alt0 member. */
+	T.en.r.cfg_raw[12]=1;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_ALT);
+	T.en.r.cfg_raw[12]=0;
+	/* a non-CMD bulk endpoint MPS of zero is still illegal. */
+	T.en.r.cfg_raw[48]=0;T.en.r.cfg_raw[49]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_EP_SHAPE);
+	T.en.r.cfg_raw[48]=0;T.en.r.cfg_raw[49]=2;
+	/* the CMD notification endpoint MPS of zero. */
+	T.en.r.cfg_raw[179]=0;T.en.r.cfg_raw[180]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_EP_SHAPE);
+	T.en.r.cfg_raw[179]=16;T.en.r.cfg_raw[180]=0;
+	/* bConfigurationValue 0: illegal config header, not ABSENT. */
+	T.en.r.cfg_raw[5]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_BAD_HEADER);
+	T.en.r.cfg_raw[5]=1;
+	/* a structurally empty configuration (bNumInterfaces 0) is
+	 * MALFORMED - never an ABSENT verdict. */
+	T.en.r.cfg_len=9;T.en.r.cfg_raw[2]=9;
+	T.en.r.cfg_raw[3]=0;T.en.r.cfg_raw[4]=0;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_BNUM);
+	T.en.r.cfg_len=205;T.en.r.cfg_raw[2]=205;
+	T.en.r.cfg_raw[3]=0;T.en.r.cfg_raw[4]=8;
+	/* a second union under a non-pair3 COMM owner. */
+	T.en.r.cfg_raw[20]=6;T.en.r.cfg_raw[21]=0;T.en.r.cfg_raw[22]=1;
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_raw[20]=0;T.en.r.cfg_raw[21]=0x20;
+	T.en.r.cfg_raw[22]=1;
+	/* a union descriptor owned by a DATA interface (master 7 is
+	 * 0x0a, not COMM). */
+	{static const uint8_t bad_union[]={5,0x24,6,7,3};
+	memcpy(T.en.r.cfg_raw+T.en.r.cfg_len,bad_union,sizeof(bad_union));
+	T.en.r.cfg_len+=sizeof(bad_union);
+	T.en.r.cfg_raw[2]=(uint8_t)T.en.r.cfg_len;
+	T.en.r.cfg_raw[3]=(uint8_t)(T.en.r.cfg_len>>8);
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_UNION);
+	T.en.r.cfg_len-=sizeof(bad_union);
+	T.en.r.cfg_raw[2]=(uint8_t)T.en.r.cfg_len;
+	T.en.r.cfg_raw[3]=(uint8_t)(T.en.r.cfg_len>>8);}
+	/* duplicate endpoint inside a NON-alt0 alternate record. */
+	{static const uint8_t bad_alt[]={9,4,0,1,2,2,2,1,0,
+		7,5,1,2,0,2,0,7,5,1,2,0,2,0};
+	memcpy(T.en.r.cfg_raw+T.en.r.cfg_len,bad_alt,sizeof(bad_alt));
+	T.en.r.cfg_len+=sizeof(bad_alt);
+	T.en.r.cfg_raw[2]=(uint8_t)T.en.r.cfg_len;
+	T.en.r.cfg_raw[3]=(uint8_t)(T.en.r.cfg_len>>8);
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_MALFORMED&&
+		d.reason==I9100_CMD_RSN_DUP_EP);
+	T.en.r.cfg_len-=sizeof(bad_alt);
+	T.en.r.cfg_raw[2]=(uint8_t)T.en.r.cfg_len;
+	T.en.r.cfg_raw[3]=(uint8_t)(T.en.r.cfg_len>>8);}
+	/* restored cache must evaluate DECLARED again - the matrix
+	 * did not silently corrupt it. */
+	CHK(!cmd_probe(&d)&&d.state==I9100_CMD_DECLARED&&
+		d.mps==512&&d.live_binding==1);
 	CHK(!i9100_usb_enum_close(&T.en));
 	CHK(!i9100_ehci_close(&T.e));
 	CHK(!i9100_hsic_host_close(&T.host));
@@ -459,6 +858,12 @@ static void t_en_snapshot_boot(void)
 	CHK(sn.binding.valid==0);                 /* BOOT never binds */
 	CHK(sn.result.profile==I9100_ENUM_PROF_BOOT);
 	CHK(sn.flags&I9100_EN_SNAP_CMD_UNKNOWN);
+	/* non-NORMAL identity: descriptor evidence exists but the
+	 * dimension stays UNKNOWN - never an ABSENT verdict on a
+	 * BOOT device. */
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&sn.cmd.valid==1);
+	CHK(sn.cmd.reason==I9100_CMD_RSN_NON_NORMAL);
+	CHK(sn.cmd.live_binding==0);
 	CHK(!i9100_usb_enum_close(&T.en));
 	CHK(!i9100_ehci_close(&T.e));
 	CHK(!i9100_hsic_host_close(&T.host));
@@ -482,6 +887,9 @@ static void t_en_snapshot_iobusy(void)
 	CHK(!(sn.diag_valid&(I9100_EN_SNAP_DV_EPOCH_AT|
 		I9100_EN_SNAP_DV_LIFECYCLE)));
 	CHK(sn.flags&I9100_EN_SNAP_CMD_UNKNOWN);
+	/* refused capture: cmd dim stays the zero UNKNOWN state. */
+	CHK(sn.cmd.state==I9100_CMD_UNKNOWN&&sn.cmd.valid==0);
+	CHK(sn.cmd.live_binding==0&&sn.cmd.source_epoch==0);
 	T.dev.elock=0;
 	CHK(!i9100_usb_enum_close(&T.en));
 	CHK(!i9100_ehci_close(&T.e));
@@ -525,6 +933,11 @@ static void t_en_snapshot_seal_shift(void)
 	CHK(sn.flags&I9100_EN_SNAP_SEAL_SHIFTED);
 	CHK(sn.seal_before==0&&sn.seal_after!=0);
 	CHK(sn.binding.valid==0);                 /* sealed ⇒ no bind */
+	/* sealed window: descriptor truth (ABSENT on XMM6) survives
+	 * as history but live_binding is forced 0 + downgrade flag. */
+	CHK(sn.cmd.state==I9100_CMD_ABSENT&&sn.cmd.valid==1);
+	CHK(sn.cmd.live_binding==0);
+	CHK(sn.cmd.flags&I9100_CMD_F_SHIFT_DOWNGRADE);
 	CHK(i9100_usb_enum_protocol_sealed(&T.en)); /* never cleared */
 	CHK(!i9100_usb_enum_close(&T.en));
 	CHK(!i9100_ehci_close(&T.e));
@@ -550,6 +963,12 @@ static void t_en_snapshot_epoch_shift(void)
 	CHK(sn.flags&I9100_EN_SNAP_EPOCH_SHIFTED);
 	CHK(sn.epoch_at==sn.epoch_before+1);
 	CHK(sn.epoch_at==sn.epoch_after);
+	/* shifted window: descriptor ABSENT survives as history,
+	 * live_binding 0 + downgrade; source_epoch is the in-lock
+	 * generation honestly. */
+	CHK(sn.cmd.state==I9100_CMD_ABSENT&&sn.cmd.live_binding==0);
+	CHK(sn.cmd.flags&I9100_CMD_F_SHIFT_DOWNGRADE);
+	CHK(sn.cmd.source_epoch==sn.epoch_at);
 	CHK(!i9100_usb_enum_close(&T.en));
 	CHK(!i9100_ehci_close(&T.e));
 	CHK(!i9100_hsic_host_close(&T.host));
@@ -609,6 +1028,10 @@ static void t_sample_keeps_en_diag(void)
 	CHK(out.dims.en.valid==0&&
 		out.dims.en.error==I9100_CPS_EN_RUNNING);
 	CHK(out.dims.en.result.phase==0&&out.dims.en.binding.valid==0);
+	/* non-canonical EN window: the cmd mutable dimension is
+	 * reverted to the zero UNKNOWN state, never partial. */
+	CHK(out.dims.en.cmd.state==I9100_CMD_UNKNOWN&&
+		out.dims.en.cmd.valid==0&&out.dims.en.cmd.live_binding==0);
 	CHK(out.flags&I9100_CPS_OBS_SEAL_SHIFTED);
 	CHK(out.flags&I9100_CPS_OBS_PARTIAL);
 	CHK(!i9100_cp_session_close(&S));
@@ -636,6 +1059,9 @@ static void t_sample_with_real_en(void)
 	CHK(out.dims.en_present==1);
 	CHK(out.dims.en.valid==1&&out.dims.en.binding.valid==1&&
 		out.dims.en.flags&I9100_EN_SNAP_CMD_UNKNOWN);
+	/* a canonical EN window carries its cmd dim by value. */
+	CHK(out.dims.en.cmd.state==I9100_CMD_ABSENT&&
+		out.dims.en.cmd.valid==1&&out.dims.en.cmd.live_binding==1);
 	CHK(out.obs_gen==1);
 	CHK(!i9100_cp_session_close(&S));
 	CHK(!i9100_usb_enum_close(&T.en));
@@ -650,7 +1076,8 @@ int main(void)
 	t_partial_keeps_valid();t_cp_error_dims();
 	t_gen_clock();t_saturate();t_lock_busy();
 	t_close_serializes();t_post_close();
-	t_en_snapshot_normal();t_en_snapshot_boot();
+	t_en_snapshot_normal();t_en_snapshot_cmd_dim();
+	t_en_snapshot_boot();
 	t_en_snapshot_iobusy();t_en_snapshot_running();
 	t_en_snapshot_seal_shift();t_en_snapshot_epoch_shift();
 	t_en_snapshot_gates();t_sample_keeps_en_diag();

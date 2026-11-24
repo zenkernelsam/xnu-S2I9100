@@ -12,9 +12,12 @@ enum i9100_cps_error { I9100_CPS_ARGUMENT=-950,I9100_CPS_DISABLED=-951,
  I9100_CPS_CP_UNAVAILABLE=-955,I9100_CPS_EN_ABSENT=-956,
  I9100_CPS_TIME_REVERSED=-957,I9100_CPS_EN_IO_BUSY=-958,
  I9100_CPS_EN_RUNNING=-959 };
-/* en_snapshot flags: CMD-pipe qualification is never inferred here -
- * the fourth ACM pair is not parsed and cfg_raw presence alone never
- * proves a CMD bind, so this bit is a fixed UNKNOWN report. */
+/* en_snapshot flags: CMD-pipe qualification - the actual host-side
+ * binding/probe qualification is never inferred and stays UNKNOWN
+ * here (descriptor DECLARED is never ONLINE/submit evidence) -
+ * the fourth ACM pair's declaration is reported in `cmd`, but
+ * declaration is not a probe and not a bind, so this bit is a fixed
+ * "actual CMD binding qualification unknown" report. */
 #define I9100_EN_SNAP_SEAL_SHIFTED  (1U<<0)
 #define I9100_EN_SNAP_CMD_UNKNOWN   (1U<<1)
 #define I9100_EN_SNAP_EPOCH_SHIFTED (1U<<2)
@@ -29,6 +32,67 @@ enum i9100_cps_error { I9100_CPS_ARGUMENT=-950,I9100_CPS_DISABLED=-951,
 #define I9100_EN_SNAP_DV_EPOCH_AFTER  (1U<<3)
 #define I9100_EN_SNAP_DV_TIME         (1U<<4)
 #define I9100_EN_SNAP_DV_LIFECYCLE    (1U<<5)
+/* CMD declaration dimension (read-only descriptor grammar evidence
+ * over the COPIED cfg_raw - never a live dereference, never a host
+ * probe/bind/TX, never 0x61, never ONLINE or submit qualification):
+ * UNKNOWN is the zero state and is never truthy - insufficient or
+ * unusable evidence stays UNKNOWN, ABSENT is published ONLY for a
+ * complete structurally-valid NORMAL-profile configuration in which
+ * neither interface 6 nor 7 is declared, MALFORMED marks a
+ * one-sided or structurally illegal pair, DECLARED marks a fully
+ * legal intf6(ACM 2/2/1 union->7)+intf7(0x0a data, bulk IN+OUT,
+ * equal MPS 64/512) declaration.  `valid` means the dimension
+ * output is defined (the reason field then explains UNKNOWN); the
+ * actual CMD binding qualification is ALWAYS unknown - descriptor
+ * declaration is not binding. */
+enum i9100_cmd_state {
+	I9100_CMD_UNKNOWN=0,
+	I9100_CMD_ABSENT,
+	I9100_CMD_MALFORMED,
+	I9100_CMD_DECLARED,
+};
+enum i9100_cmd_reason {
+	I9100_CMD_RSN_NONE=0,
+	I9100_CMD_RSN_NO_CFG,        /* cfg_len==0 */
+	I9100_CMD_RSN_CAP,           /* cfg_len>cap (defensive) */
+	I9100_CMD_RSN_TRUNCATED,     /* cfg_len<9 or <wTotalLength */
+	I9100_CMD_RSN_TOTAL_MISMATCH,/* wTotalLength!=cfg_len */
+	I9100_CMD_RSN_BAD_HEADER,    /* cfg_raw[0]!=9||[1]!=2 */
+	I9100_CMD_RSN_NON_NORMAL,    /* vid/pid/profile not XMM normal */
+	I9100_CMD_RSN_NO_PAIR,       /* ABSENT detail */
+	I9100_CMD_RSN_SINGLE_SIDE,   /* only one of intf6/7 declared */
+	I9100_CMD_RSN_DESC_BOUND,    /* descriptor header/overrun */
+	I9100_CMD_RSN_DUP_INTF,      /* duplicate (number,alt) */
+	I9100_CMD_RSN_DUP_EP,        /* duplicate alt0 endpoint addr */
+	I9100_CMD_RSN_BNUM,          /* distinct != bNumInterfaces */
+	I9100_CMD_RSN_EP_COUNT,      /* actual != declared ep count */
+	I9100_CMD_RSN_EP_SHAPE,     /* endpoint type/dir/mps/shape */
+	I9100_CMD_RSN_UNION,         /* union missing/dup/self/target */
+	I9100_CMD_RSN_CLASS,         /* intf6/7 class/sub/proto wrong */
+	I9100_CMD_RSN_ALT,           /* nonzero alternate on pair3 */
+};
+#define I9100_CMD_F_SHIFT_DOWNGRADE (1U<<0) /* post-window seal/epoch
+	* shift observed: descriptor state kept as history, live_binding
+	* forced 0 - not a same-instant claim. */
+struct i9100_cmd_dim {
+	uint8_t state;        /* enum i9100_cmd_state */
+	uint8_t valid;        /* dimension evaluated (reason explains) */
+	uint8_t live_binding; /* captured binding valid AND no post-
+	                       * window seal/epoch shift; 0 -> state is
+	                       * historical descriptor diagnosis only */
+	uint8_t flags;
+	uint8_t reason;       /* enum i9100_cmd_reason */
+	uint8_t master_intf;  /* 6 when evaluated */
+	uint8_t slave_intf;   /* union bSlaveInterface0 of intf6 */
+	uint8_t ctrl_notify;  /* interrupt-IN count on intf6 (policy
+	                       * {0,1} is conservative engineering, not
+	                       * a vendor hard limit) */
+	uint8_t data_in_ep;   /* intf7 bulk IN endpoint (dir bit set) */
+	uint8_t data_out_ep;  /* intf7 bulk OUT endpoint address */
+	uint16_t mps;         /* common bulk MPS (DECLARED) */
+	uint32_t source_epoch;/* device_epoch at capture (0 = none -
+	                       * never a fake live identity) */
+};
 /* observation flags */
 #define I9100_CPS_OBS_CLOCK_ANOMALY (1U<<0)
 #define I9100_CPS_OBS_PARTIAL       (1U<<1)
@@ -61,6 +125,7 @@ struct i9100_en_snapshot {
  uint64_t start_ns,end_ns;
  struct i9100_usb_enum_binding binding;
  struct i9100_usb_enum_result result;
+ struct i9100_cmd_dim cmd;
 };
 /* CP evidence is OWNER-SUPPLIED copies only - the caller already
  * holds a live CP owner and fills each window inside its own short
