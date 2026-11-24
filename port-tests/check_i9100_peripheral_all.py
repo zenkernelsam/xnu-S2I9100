@@ -50,6 +50,7 @@ C_SOURCES = [
     "i9100_cm3663.c",
     "i9100_i2c_gpio_split.c",
     "i9100_cm3663_bus.c",
+    "i9100_als_poll.c",
 ]
 CPP_SOURCES = ["i9100_dma_native.cpp", "i9100_peripheral_native.cpp", "i9100_emmc_boot.cpp", "i9100_emmc_clock_native.cpp", "i9100_emmc_worker.cpp",
                "IOS7I9100EMMC.cpp", "IOS7I9100GPT.cpp", "i9100_audio_native.cpp", "i9100_audio_board_native.cpp", "i9100_audio_worker.cpp", "i9100_sensor_worker.cpp", "i9100_haptic_worker.cpp", "i9100_radio_native.cpp", "i9100_bcm_worker.cpp", "i9100_bcm_irq.cpp", "i9100_power_shared.cpp", "IOS6I9100AudioPCM.cpp", "i9100_pl330_ring_native.cpp", "i9100_pl330_ring_mmio.cpp", "i9100_audio_gated.cpp", "i9100_sensor_hid.cpp", "i9100_sensor_hid_endpoint.cpp", "i9100_bt_worker.cpp", "i9100_bt_control.cpp", "i9100_camera_native.cpp", "i9100_camera_mmio.cpp", "i9100_mfc_native.cpp", "i9100_mfc_board_native.cpp", "i9100_mfc_worker.cpp", "i9100_emmc_native.cpp", "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp", "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_modem_cp_native.cpp", "i9100_hsic_host_native.cpp", "i9100_ehci_host_native.cpp", "i9100_usb_enumeration_native.cpp", "i9100_usb_device_broker_native.cpp", "i9100_sipc4_transport_native.cpp", "i9100_usb_phy_shared_native.cpp", "i9100_cp_session_native.cpp"]
@@ -143,6 +144,7 @@ TESTS = [
     ("i9100_cm3663_test.c", ["i9100_cm3663.c"]),
     ("i9100_i2c_gpio_split_test.c", ["i9100_i2c_gpio_split.c", "i9100_gpio_broker.c"]),
     ("i9100_cm3663_bus_test.c", ["i9100_gpio_broker.c", "i9100_i2c_gpio_split.c", "i9100_cm3663_bus.c", "i9100_cm3663.c"]),
+    ("i9100_als_poll_test.c", ["i9100_gpio_broker.c", "i9100_i2c_gpio_split.c", "i9100_cm3663_bus.c", "i9100_cm3663.c", "i9100_als_poll.c"]),
     ("i9100_audio_transport_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_audio_output_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_wifi_bluetooth_test.c", ["i9100_sdio.c", "i9100_bcm4330.c", "i9100_bluetooth_h4.c"]),
