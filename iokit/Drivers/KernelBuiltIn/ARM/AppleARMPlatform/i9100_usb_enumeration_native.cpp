@@ -121,6 +121,26 @@ void i9100_usb_enum_native_unborrow(i9100_usb_enum_native *n)
 		if(__sync_val_compare_and_swap(&n->borrows,cur,cur-1)
 			==cur)break;
 }
+/* sizeof(*n) is honest here - the only place the private layout is
+ * concrete.  The whole span including the reserved/borrows tail is
+ * compared, so a buffer anywhere inside the real object refuses.
+ * Pure address arithmetic ONLY: no pointer is dereferenced, so the
+ * NULL/alignment/span checks are the whole precondition and need no
+ * readable storage at either address.  Caller liveness (borrow or
+ * owner hold) is what makes the span meaningful - this is not a
+ * freed-pointer probe. */
+int i9100_usb_enum_native_output_separate(i9100_usb_enum_native *n,
+	const volatile void *out,unsigned long out_bytes)
+{
+	uintptr_t base,end,lo,hi;
+	if(!n||!out||!out_bytes)return I9100_ENUM_ARGUMENT;
+	if((uintptr_t)n&(alignof(i9100_usb_enum_native)-1))
+		return I9100_ENUM_ARGUMENT;
+	base=(uintptr_t)n;end=base+sizeof(*n);
+	lo=(uintptr_t)out;hi=lo+out_bytes;
+	if(end<base||hi<lo)return I9100_ENUM_ARGUMENT;
+	return hi<=base||lo>=end?0:I9100_ENUM_ARGUMENT;
+}
 /* lifecycle is held for the whole call: a close cannot free the
  * object mid-sequence; the core serializes the transfer itself
  * through io.lock (the `work` lock). */

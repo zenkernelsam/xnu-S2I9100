@@ -32,6 +32,19 @@ struct i9100_usb_enum *i9100_usb_enum_native_core(
 	i9100_usb_enum_native *);
 int i9100_usb_enum_native_borrow(i9100_usb_enum_native *);
 void i9100_usb_enum_native_unborrow(i9100_usb_enum_native *);
+/* Real private-extent separation check for a caller output buffer:
+ * [out,out+out_bytes) must not touch the live object's true
+ * [n, n+sizeof(*n)) span - computed inside the implementation where
+ * the private layout is concrete, so the reserved/borrows tail is
+ * protected, not just the exposed core.  Refuses NULL/misaligned n,
+ * NULL or zero-length out, and uintptr wrap on either span.  A pure
+ * address query under the caller's own liveness guarantee: no
+ * borrow, no lock, no state change, no writes to any buffer - and
+ * no pointer is dereferenced, so NEITHER address requires readable
+ * storage behind it (alignment/wrap refusals come first and never
+ * touch the object).  Not a freed-pointer probe. */
+int i9100_usb_enum_native_output_separate(i9100_usb_enum_native *n,
+	const volatile void *out,unsigned long out_bytes);
 /* Close: own-transfer cancel + consumer-lease release; the EHCI
  * controller can then close normally.  Idempotent.  Refuses
  * BUSY while a borrow or a bound broker child hold lives. */
