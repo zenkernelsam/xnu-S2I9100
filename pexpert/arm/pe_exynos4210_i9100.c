@@ -22,6 +22,7 @@
 #include <machine/machine_routines.h>
 #include "i9100_panic_context.h"
 #include "i9100_previous_boot.h"
+#include "i9100_previous_charge_usb.h"
 #include "i9100_boot_source.h"
 #include "../../iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_charge_epoch.h"
 #include <kern/debug.h>
@@ -173,6 +174,7 @@ static void i9100_puthex(unsigned int v);
  * record survive a warm reset. Map once while VM services are usable;
  * fatal paths only write existing mappings and never allocate. */
 static vm_offset_t i9100_trace_pmu, i9100_trace_cell;
+uint32_t i9100_previous_charge_usb_diag[I9100_PREVIOUS_CHARGE_USB_WORDS]={1};
 struct I9100PreviousBoot i9100_previous_boot;
 struct I9100BootSource i9100_boot_source;
 volatile unsigned i9100_copypv_last[8];
@@ -882,6 +884,8 @@ void PE_init_SocSupport_stub(void)
             i9100_panel_read_byte,i9100_panel_command,i9100_panel_scan_read,i9100_panel_scan_write,i9100_panel_wait};
     }
     i9100_trace_cell=ml_io_map(0x7ffe0000, 0x1000);
+    i9100_previous_charge_usb_capture(i9100_previous_charge_usb_diag,
+        (const volatile uint32_t *)i9100_trace_cell);
     int panic_recovery = 0;
     i9100_panic_recovery_enabled =
         PE_parse_boot_argn("i9100panicrecovery", &panic_recovery,
