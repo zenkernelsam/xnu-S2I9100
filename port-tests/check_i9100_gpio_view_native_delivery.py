@@ -79,8 +79,8 @@ RECEIPT_PLATFORM = DEP_SOURCES + DEP_HEADERS + (
     "i9100_bluetooth_h4.h", "i9100_bcm_f2.h")
 RECEIPT_EXTRA = ((FACADE, REPO / "port-tests" / "i9100_native_parent_model.h"),)
 EXPECTED_CASES = (
-    "happy", "disabled0", "cold_inputs", "copied_put", "spans",
-    "aliases", "irq_off", "lifecycle_destroy", "alloc_fail",
+    "happy", "preflight", "disabled0", "cold_inputs", "copied_put",
+    "spans", "aliases", "irq_off", "lifecycle_destroy", "alloc_fail",
     "timing_and_locks", "reserved_claim")
 EXPECTED_LOG = tuple("PASS " + c for c in EXPECTED_CASES) + \
     ("i9100_gpio_view_native_test OK",)

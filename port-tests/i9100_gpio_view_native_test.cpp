@@ -158,9 +158,48 @@ static void reserved_claim()
  assert(!i9100_peripheral_native_hold_put(&h));
  assert(!i9100_peripheral_native_destroy(&c)&&!c&&!active_allocations);
 }
+static void preflight()
+{
+ setup();i9100_peripheral_native *c=parent();i9100_native_parent_hold h={};i9100_gpio_view v;
+ uint8_t snap[sizeof(*c)];memcpy(snap,c,sizeof(*c));
+ /* Pure parent-domain preflight, callable with or without a hold:
+  * every malformed parent/span is refused before any touch; a legal
+  * span outside the object passes; zero MMIO/alloc/hold/side effect. */
+ unsigned b0=barriers;
+ assert(i9100_peripheral_native_span_check(0,&v,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,0,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,&v,0)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check((i9100_peripheral_native *)((char *)c+1),&v,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check((i9100_peripheral_native *)(~(uintptr_t)0-8U),&v,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,(void *)(~(uintptr_t)0-2U),8)==I9100_GPIO_ARGUMENT);
+ /* inside or partially crossing the real parent domain: refused */
+ assert(i9100_peripheral_native_span_check(c,&c->uart.owner,sizeof(void *))==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,(char *)c+4U,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,(char *)c+sizeof(*c)-2U,4)==I9100_GPIO_ARGUMENT);
+ assert(i9100_peripheral_native_span_check(c,c,sizeof(*c))==I9100_GPIO_ARGUMENT);
+ /* legal spans fully outside the parent: pass; arg alignment is the
+  * caller's own business, not the preflight's */
+ assert(!i9100_peripheral_native_span_check(c,&v,sizeof(v)));
+ assert(!i9100_peripheral_native_span_check(c,(char *)&v+1U,3));
+ assert(barriers==b0&&!memcmp(snap,c,sizeof(*c))&&c->children==0);
+ /* the result is identical whether or not a hold is live */
+ assert(!i9100_peripheral_native_hold_get(c,&h)&&c->children==1U);
+ assert(i9100_peripheral_native_span_check(c,&c->clocks,4)==I9100_GPIO_ARGUMENT);
+ assert(!i9100_peripheral_native_span_check(c,&h,sizeof(h)));
+ assert(ml_set_interrupts_enabled(0)==1);
+ assert(i9100_peripheral_native_span_check(c,&v,sizeof(v))==I9100_GPIO_ARGUMENT);
+ assert(ml_set_interrupts_enabled(1)==0);
+ assert(barriers==b0);
+ assert(!i9100_peripheral_native_hold_put(&h));
+ /* hold_get/put legitimately touched children; every other byte proves
+  * the preflight itself wrote nothing */
+ assert(!memcmp(snap,c,sizeof(*c))&&c->children==0);
+ assert(!i9100_peripheral_native_destroy(&c)&&!c&&!active_allocations);
+}
 int main()
 {
  happy();puts("PASS happy");
+ preflight();puts("PASS preflight");
  disabled0();puts("PASS disabled0");
  cold_inputs();puts("PASS cold_inputs");
  copied_put();puts("PASS copied_put");

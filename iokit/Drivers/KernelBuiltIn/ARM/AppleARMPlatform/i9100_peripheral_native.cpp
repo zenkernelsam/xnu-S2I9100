@@ -280,6 +280,18 @@ int i9100_gpio_view_native_export(const i9100_native_parent_hold *hold,i9100_gpi
  out->now_ns=time_ns;out->delay_us=pause_us;
  return 0;
 }
+/* Pure span preflight: the private domain is only truthfully sized in
+ * this TU, so callers that must prove an arg lives outside it before
+ * creating any debt ask here. Zero allocation/hold/MMIO/callback/output. */
+int i9100_peripheral_native_span_check(i9100_peripheral_native *c,const void *base,uint32_t bytes)
+{
+ if(!c||!base||!bytes||!ml_get_interrupts_enabled())return I9100_GPIO_ARGUMENT;
+ if(((uintptr_t)c&(_Alignof(i9100_peripheral_native)-1U))||
+    (uintptr_t)c>~(uintptr_t)0-sizeof(*c)||
+    (uintptr_t)base>~(uintptr_t)0-bytes)return I9100_GPIO_ARGUMENT;
+ if(ranges_overlap((uintptr_t)base,bytes,(uintptr_t)c,sizeof(*c)))return I9100_GPIO_ARGUMENT;
+ return 0;
+}
 int i9100_peripheral_native_irq_is_enabled(i9100_peripheral_native *c,unsigned source,unsigned *out)
 {
  if(!c||!out||source<32U||source>=256U||ranges_overlap((uintptr_t)c,sizeof(*c),(uintptr_t)out,sizeof(*out)))return I9100_IRQ_ARGUMENT;

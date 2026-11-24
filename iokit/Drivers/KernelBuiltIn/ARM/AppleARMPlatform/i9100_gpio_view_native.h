@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 struct i9100_native_parent_hold;
+struct i9100_peripheral_native;
 /* Passive read-only GPIO broker view exported from a live native parent
  * hold. The view adds NO reference: the caller's existing parent hold pins
  * the private context (children>0 so destroy reports BUSY) and must stay
@@ -40,6 +41,18 @@ struct i9100_gpio_view {
  * returns I9100_GPIO_OWNER. The hold is not consumed. */
 int i9100_gpio_view_native_export(const struct i9100_native_parent_hold *,
                                   struct i9100_gpio_view *);
+/* Pure span preflight against the real private parent domain: only this
+ * TU knows sizeof(i9100_peripheral_native), so callers that must prove
+ * an output/config span lies completely outside the parent object BEFORE
+ * taking a hold or allocating can ask here. The parent pointer itself is
+ * verified (non-NULL, naturally aligned, non-wrapping exclusive end);
+ * the arg span must be non-NULL, non-empty, non-wrapping and must not
+ * intersect the parent domain by even one byte. Zero allocation, hold,
+ * MMIO, callback and output writes - the only runtime query is the
+ * interrupt-enable thread gate. The caller keeps the serialized
+ * live-parent duty; this cannot detect a forged pointer or UAF. */
+int i9100_peripheral_native_span_check(struct i9100_peripheral_native *,
+                                       const void *,uint32_t);
 #ifdef __cplusplus
 }
 #endif
