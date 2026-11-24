@@ -103,6 +103,13 @@
 #include "i9100_tcc_development.h"
 #include "i9100_tcc_extension.h"
 #include "i9100_mdns_development.h"
+#include "i9100_assets_development.h"
+static int i9100_assets_query_read(void *cookie,uint32_t address,void *out,unsigned bytes)
+{(void)cookie;return copyin((user_addr_t)address,out,bytes);}
+static int i9100_assets_query_string(void *cookie,uint32_t address,char *out,unsigned bytes)
+{(void)cookie;size_t length=0;return copyinstr((user_addr_t)address,out,bytes,&length);}
+static int i9100_assets_query_write(void *cookie,uint32_t address,const void *in,unsigned bytes)
+{(void)cookie;return copyout(in,(user_addr_t)address,bytes);}
 /* count +16 {pid,operation,original,result,providers,unconfined,stage}. */
 volatile uint32_t i9100_tcc_development_diag[1 + 16 * 7];
 /* Missing Sandbox evidence only: count +8 {pid,operation,error,providers,stage}.
@@ -2211,6 +2218,16 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
 done:
 
 #if BOARD_CONFIG_EXYNOS4210_I9100
+    if(error==ENOPOLICY && !strcmp(p->p_comm,"assetsd") && !strcmp(target,"Sandbox") &&
+       uap->call==2 && !IS_64BIT_PROCESS(p)){
+        int enabled=0;
+        PE_parse_boot_argn("i9100assetsdev",&enabled,sizeof(enabled));
+        const struct i9100_assets_query_io io={0,i9100_assets_query_read,
+            i9100_assets_query_string,i9100_assets_query_write};
+        if((uint64_t)uap->arg<=UINT32_MAX)
+            error=i9100_assets_query_development(p->p_comm,target,uap->call,
+                mac_policy_list.numloaded,enabled,error,p->p_pid,(uint32_t)uap->arg,&io);
+    }
     if(!strcmp(target,"Sandbox") &&
         (!strcmp(p->p_comm,"SpringBoard") || !strcmp(p->p_comm,"kbd") ||
          !strcmp(p->p_comm,"addressbookd") || !strcmp(p->p_comm,"dataaccessd"))) {
