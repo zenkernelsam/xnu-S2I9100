@@ -79,7 +79,8 @@ SCENARIOS = (
     "legacy-first-enter", "on-prepare", "alloc-fail",
     "preparing-busy", "ticket-gates", "forge-owner", "overlap-owner",
     "reentry-trylock", "unlock-reentry", "irq-isr", "contend",
-    "lost-update", "common-window", "prepare-race")
+    "lost-update", "common-window", "prepare-race",
+    "void-unlock-compat")
 # boot-once gate: the smoke log plus one verbatim pass line per case
 EXPECTED_LOGS = {"native-model-tests.log": ("PASS SMOKE",)}
 for _s in SCENARIOS:

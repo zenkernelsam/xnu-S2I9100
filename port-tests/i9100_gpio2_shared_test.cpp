@@ -61,11 +61,12 @@ static void t_arg()
  /* none of the rejects decided the boot or fired a callback */
  assert(i9100_gpio2_shared_state()==I9100_GSH_NEW);
  assert(cb_calls()==0);
- /* a live ticket re-entered without leave is ARGUMENT, not re-armed */
+ /* a live ticket re-entered without leave is BUSY, not re-armed -
+  * its own admission reservation is still held for the whole hold */
  assert(i9100_gpio2_shared_prepare(1)==0);
  assert(i9100_gpio2_shared_enter(&t,I9100_GSH_MODE_SD_ONLY,1)==0);
  assert(i9100_gpio2_shared_enter(&t,I9100_GSH_MODE_SD_ONLY,1)
-        ==I9100_GSH_ARGUMENT);
+        ==I9100_GSH_BUSY);
  assert(i9100_gpio2_shared_leave(&t)==0);
  printf("PASS ARG\n");
 }
@@ -253,13 +254,12 @@ static void t_overlap_owner()
  ticket_t *alias=(ticket_t*)(arena.bytes+__alignof__(ticket_t));
  assert(i9100_gpio2_shared_enter(outer,I9100_GSH_MODE_SD_ONLY,1)==0);
  unsigned char live[sizeof(ticket_t)];memcpy(live,outer,sizeof(*outer));
- /* a new ticket overlapping ANY byte of the live owner is ARGUMENT;
-  * the owner bytes and registration stay intact */
+ /* while the owner holds, ANY other enter - even one aliasing owner
+  * bytes - stops at the retained admission: BUSY, never a rewritten
+  * ticket, never the lock */
  assert(i9100_gpio2_shared_enter(alias,I9100_GSH_MODE_SD_ONLY,2)
-        ==I9100_GSH_ARGUMENT);
+        ==I9100_GSH_BUSY);
  assert(!memcmp(live,outer,sizeof(*outer)));
- /* a non-overlapping contender while the owner holds gets honest
-  * BUSY - never a rewritten ticket, never the lock */
  ticket_t *past=(ticket_t*)(arena.bytes+sizeof(ticket_t));
  assert(i9100_gpio2_shared_enter(past,I9100_GSH_MODE_SD_ONLY,3)
         ==I9100_GSH_BUSY);
@@ -285,10 +285,11 @@ static void t_reentry_trylock()
  gsh_try_hook=during_trylock;
  assert(i9100_gpio2_shared_enter(&t,I9100_GSH_MODE_SD_ONLY,5)==0);
  /* inside the trylock callback the outer call still holds admission:
-  * every reentered entry - same ticket or not - is BUSY with no
-  * second callback and nothing decided */
+  * enter/prepare re-enter BUSY with no second callback. A nested
+  * leave no longer sees admission - the ticket is not registered
+  * yet, so the registration gate refuses it as ARGUMENT */
  assert(re.enter_r==I9100_GSH_BUSY);
- assert(re.leave_r==I9100_GSH_BUSY);
+ assert(re.leave_r==I9100_GSH_ARGUMENT);
  assert(re.prepare_r==I9100_GSH_BUSY);
  gsh_try_hook=0;
  assert(t.magic!=0&&t.held==1);
@@ -381,9 +382,11 @@ static void t_contend()
    I9100_GSH_MODE_SD_ONLY,8);thr=current_thread();});
  w.join();
  /* real contention: the second thread could not steal t1's hold and
-  * its losing ticket was never polluted */
+  * its losing ticket was never polluted - under the held admission
+  * it does not even reach the TryLock */
  assert(r2==I9100_GSH_BUSY);
  assert(t2.magic==0&&t2.held==0);
+ assert(gsh_try_calls.load()==1);     /* only the owner ever tried */
  /* the owner still holds: an explicit next step succeeds */
  assert(i9100_gpio2_shared_leave(&t1)==0);
  /* live ownership: worker2 takes t2 and STAYS alive parked on a
@@ -437,6 +440,7 @@ static void t_contend()
  assert(i9100_gpio2_shared_enter(&t3,I9100_GSH_MODE_SD_ONLY,4)==0);
  assert(t3.held==1&&t3.thread==current_thread());
  assert(i9100_gpio2_shared_leave(&t3)==0);
+ assert(gsh_try_calls.load()==3);     /* t1, w2 and t3 - contenders 0 */
  printf("PASS CONTEND\n");
 }
 static void t_lost_update()
@@ -463,12 +467,14 @@ static void t_common_window()
  backing[0]=0xffffffffU;                      /* SBOOT inheritance */
  ticket_t a={},b={};
  assert(i9100_gpio2_shared_enter(&a,I9100_GSH_MODE_PARENT,1)==0);
- /* interleaved contender sees BUSY inside our window */
+ /* interleaved contender sees BUSY inside our window and never even
+  * reaches the TryLock while admission is held for the hold */
  volatile int r=99;
  std::thread w([&]{ticket_t c={};
    r=i9100_gpio2_shared_enter(&c,I9100_GSH_MODE_SD_ONLY,2);});
  w.join();
  assert(r==I9100_GSH_BUSY);
+ assert(gsh_try_calls.load()==1);
  backing[0]=(backing[0]&~0x0ffff0ffU)|0x02222022U;   /* SD2 fields */
  assert(i9100_gpio2_shared_leave(&a)==0);
  assert(i9100_gpio2_shared_enter(&b,I9100_GSH_MODE_SD_ONLY,2)==0);
@@ -477,7 +483,66 @@ static void t_common_window()
  /* both writers' fields survive: serialized windows keep neighbors */
  assert((backing[0]&0x0ffff0ffU)==0x02222022U);
  assert((backing[0]&0x00000f00U)==0U);
+ assert(gsh_try_calls.load()==2);
  printf("PASS COMMON_WINDOW\n");
+}
+static void t_void_unlock_compat()
+{
+ reset();
+ /* void-unlock compatibility: the legal owner of a held ticket must
+  * always be able to finish its single IOLockUnlock - no peer's
+  * enter/prepare may hold it hostage behind an admission it could
+  * never retry from a void broker unlock */
+ assert(i9100_gpio2_shared_prepare(1)==0);
+ ticket_t owner={},pa={};
+ assert(i9100_gpio2_shared_enter(&owner,I9100_GSH_MODE_PARENT,1)==0);
+ unsigned tries=gsh_try_calls.load();
+ assert(tries==1);
+ /* while a legal ticket is held every other entry is BUSY with no
+  * second try, no callback and no bytes written */
+ volatile int er=99,pr=99;
+ std::thread p1([&]{er=i9100_gpio2_shared_enter(&pa,
+   I9100_GSH_MODE_SD_ONLY,2);});
+ std::thread p2([&]{pr=i9100_gpio2_shared_prepare(1);});
+ p1.join();p2.join();
+ assert(er==I9100_GSH_BUSY&&pr==I9100_GSH_BUSY);
+ assert(pa.magic==0);
+ /* a real two-thread release race: a peer enter racing the owner's
+  * leave can only stop at the retained admission (BUSY) or win it
+  * after the window closed - it can never stall the owner's single
+  * unlock, which is exactly what a void unlock requires */
+ ticket_t pb={};
+ volatile int er2=99;
+ std::mutex m2;std::condition_variable cv2;bool owner_done=false;
+ std::thread p3([&]{
+   er2=i9100_gpio2_shared_enter(&pb,I9100_GSH_MODE_SD_ONLY,3);
+   {std::unique_lock<std::mutex>lk(m2);
+    cv2.wait_for(lk,std::chrono::seconds(5),
+                 [&]{return owner_done;});}
+   /* only the winning thread may release what it owns */
+   if(er2==0)assert(i9100_gpio2_shared_leave(&pb)==0);});
+ unsigned uc=gsh_unlock_calls.load();
+ assert(i9100_gpio2_shared_leave(&owner)==0);
+ {std::lock_guard<std::mutex>lk(m2);owner_done=true;}
+ cv2.notify_all();
+ p3.join();
+ /* the owner's own unlock ran exactly once for this race window */
+ if(er2!=0)assert(gsh_unlock_calls.load()==uc+1);
+ {const unsigned char *p=(const unsigned char*)&owner;
+  for(size_t i=0;i<sizeof(owner);i++)assert(p[i]==0);}
+ if(er2==0){
+  assert(pb.magic==0);
+  assert(gsh_unlock_calls.load()==uc+2);
+ }else{
+  assert(er2==I9100_GSH_BUSY);
+  assert(pb.magic==0);
+ }
+ assert(gsh_try_calls.load()==tries+(er2==0));
+ /* after the window closes a fresh ticket proceeds normally */
+ ticket_t next={};
+ assert(i9100_gpio2_shared_enter(&next,I9100_GSH_MODE_SD_ONLY,4)==0);
+ assert(i9100_gpio2_shared_leave(&next)==0);
+ printf("PASS VOID_UNLOCK_COMPAT\n");
 }
 static void t_prepare_race()
 {
@@ -513,7 +578,8 @@ int main(int argc,char **argv)
   {"reentry-trylock",t_reentry_trylock},
   {"unlock-reentry",t_unlock_reentry},{"irq-isr",t_irq_isr},
   {"contend",t_contend},{"lost-update",t_lost_update},
-  {"common-window",t_common_window},{"prepare-race",t_prepare_race}};
+  {"common-window",t_common_window},{"prepare-race",t_prepare_race},
+  {"void-unlock-compat",t_void_unlock_compat}};
  for(auto &c:cases)if(!strcmp(argv[1],c.n)){c.f();return 0;}
  return 2;
 }

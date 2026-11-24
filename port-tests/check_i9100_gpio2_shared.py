@@ -32,7 +32,7 @@ SCENARIOS = ["arg", "dirty-new", "dirty-legacy", "legacy-off",
              "preparing-busy", "ticket-gates", "forge-owner",
              "overlap-owner", "reentry-trylock", "unlock-reentry",
              "irq-isr", "contend", "lost-update", "common-window",
-             "prepare-race"]
+             "prepare-race", "void-unlock-compat"]
 e = Evidence("gpio2-shared-offline")
 
 runs = []

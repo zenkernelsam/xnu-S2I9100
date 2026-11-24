@@ -378,7 +378,7 @@ def main():
                 if test=="i9100_power_shared_test.cpp":
                     for n in range(1,4):e.run([str(e.out/"models"),str(n)],"shared-prepare-failure-"+str(n)+"-tests")
                 if test=="i9100_gpio2_shared_test.cpp":
-                    for scenario in ('arg','dirty-new','dirty-legacy','legacy-off','legacy-first-enter','on-prepare','alloc-fail','preparing-busy','ticket-gates','forge-owner','overlap-owner','reentry-trylock','unlock-reentry','irq-isr','contend','lost-update','common-window','prepare-race'):
+                    for scenario in ('arg','dirty-new','dirty-legacy','legacy-off','legacy-first-enter','on-prepare','alloc-fail','preparing-busy','ticket-gates','forge-owner','overlap-owner','reentry-trylock','unlock-reentry','irq-isr','contend','lost-update','common-window','prepare-race','void-unlock-compat'):
                         e.run([str(e.out/"models"),scenario],'scenario-'+scenario+'-tests')
                 if test=="i9100_emmc_clock_native_test.cpp":
                     for scenario in ('conflict-data','conflict-legacy','conflict-root','conflict-rootdev','bad-root-clock','busy-hook'):

@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * Host-only model facade for i9100_gpio2_shared: real __sync atomic
- * primitives (the common gate's CAS and try-mutex are genuinely
- * atomic, so a real second std::thread can contend), thread_local IRQ
- * / ISR / thread-identity injection, and callback hooks the test uses
- * to prove reentry during IOLockAlloc / IOLockTryLock / IOLockUnlock
- * can neither flip the phase nor tear a live ticket.
+ * primitives (the common gate's CAS, owner registration words and
+ * try-mutex are genuinely atomic, so a real second std::thread can
+ * contend - and the admission word stays held for a whole ticket
+ * lifetime), thread_local IRQ / ISR / thread-identity injection, and
+ * callback hooks the test uses to prove reentry during IOLockAlloc /
+ * IOLockTryLock / IOLockUnlock can neither flip the phase nor tear a
+ * live ticket.
  * Never included by the ARM/XNU compiler. */
 #ifndef I9100_GPIO2_SHARED_MODEL_H
 #define I9100_GPIO2_SHARED_MODEL_H
