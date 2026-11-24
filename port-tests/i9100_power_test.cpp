@@ -8,6 +8,7 @@
 #include "i9100_charge_adopt.h"
 #include "i9100_charge_epoch.h"
 #include "i9100_rtc_time.h"
+extern "C" volatile uint32_t i9100_rtc_reset_init_diag[12];
 
 struct BatteryModel {
  uint8_t pmic[256];uint16_t fuel[256];unsigned adc6=937,adc7=989;
@@ -546,6 +547,50 @@ static void bus_checks()
   assert(observed.status==1 && observed.read_mask==15 && observed.controls==0);
   assert(observed.first_low==0x01092b36 && observed.first_high==0x010001);
   assert(!memcmp(saved,m.rtcMemory,256));
+  /* Captured post-battery-swap reset: invalid binary12 hour0. Only this
+   * exact state gets the vendor CONTROL initialization, at most once.
+   * The triggering read stays failed; the next full read owns success. */
+  native12[2]=0;memcpy(m.rtcMemory+0x10,native12,7);
+  memset((void*)i9100_rtc_reset_init_diag,0,48);i9100_rtc_reset_init_diag[0]=1;
+  memcpy(saved,m.rtcMemory,256);seconds=123;
+  assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed) && seconds==123);
+  assert(observed.status==7 && i9100_rtc_reset_init_diag[1]==1 &&
+         i9100_rtc_reset_init_diag[2]==4 && m.rtcMemory[2]==3 &&
+         m.rtcMemory[3]==2 && m.rtcMemory[4]==1);
+  for(unsigned n=0;n<256;n++)if(n!=2 && n!=3 && n!=4)assert(m.rtcMemory[n]==saved[n]);
+  assert(i9100_power_rtc_snapshot(&hw,&seconds,&observed) && seconds==native12[0]+native12[1]*60U);
+  assert(observed.status==1 && observed.controls==0x202);
+  m.rtcMemory[3]=0;unsigned writes_before=m.received.size();
+  assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed));
+  assert(m.rtcMemory[3]==0 && m.received.size()==writes_before+wire.size());
+  /* Dropped CONTROL write remains failed and cannot consume a new attempt. */
+  memset((void*)i9100_rtc_reset_init_diag,0,48);i9100_rtc_reset_init_diag[0]=1;
+  m.dropSlaveWrite=true;m.dropAddress=6;m.dropRegister=3;m.dropValue=2;
+  assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed));
+  assert(i9100_rtc_reset_init_diag[1]==1 && i9100_rtc_reset_init_diag[2]==5 && m.rtcMemory[3]==0);
+  m.dropSlaveWrite=false;writes_before=m.received.size();
+  assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed));
+  assert(m.received.size()==writes_before+wire.size() && m.rtcMemory[3]==0);
+  /* All other invalid calendars/modes remain read-only. */
+  for(unsigned bad=0;bad<7;bad++){
+   memset((void*)i9100_rtc_reset_init_diag,0,48);i9100_rtc_reset_init_diag[0]=1;
+   uint8_t invalid[7]={30,24,0,1,1,0,1};
+   m.rtcMemory[3]=0;
+   if(bad==0)invalid[0]=60;if(bad==1)invalid[1]=60;
+   if(bad==2)invalid[2]=0x40;if(bad==3)invalid[3]=2;
+   if(bad==4)invalid[4]=2;if(bad==5)invalid[5]=1;
+   if(bad==6)invalid[6]=2;
+   memcpy(m.rtcMemory+0x10,invalid,7);memcpy(saved,m.rtcMemory,256);
+   assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed));
+   assert(!i9100_rtc_reset_init_diag[1] && !memcmp(saved,m.rtcMemory,256));
+  }
+  // Independent valid CONTROL flags are retained in the mode repair.
+  uint8_t invalid[7]={30,24,0,1,1,0,1};
+  m.rtcMemory[3]=0x80;memcpy(m.rtcMemory+0x10,invalid,7);
+  memset((void*)i9100_rtc_reset_init_diag,0,48);i9100_rtc_reset_init_diag[0]=1;
+  assert(!i9100_power_rtc_snapshot(&hw,&seconds,&observed));
+  assert(m.rtcMemory[3]==0x82 && i9100_rtc_reset_init_diag[2]==4);
+  assert(i9100_power_rtc_snapshot(&hw,&seconds,&observed));
   m.rtcMemory[3]=2;m.nack=true;assert(!i9100_power_rtc_seconds(&hw,&seconds));
   assert(i9100_rtc_read_diag[8]==2 && !i9100_rtc_read_diag[2] && !(i9100_rtc_read_diag[1]&1U));
   assert(m.enters==m.leaves && !m.guard);
