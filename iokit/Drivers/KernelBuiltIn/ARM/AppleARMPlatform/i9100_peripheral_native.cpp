@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 #include "i9100_peripheral_native.h"
+#include "i9100_gpio_view_native.h"
 #include "i9100_i2c_samsung.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
@@ -252,6 +253,32 @@ int i9100_peripheral_native_hold_put(i9100_native_parent_hold *hold)
  /* The exact live hold guarantees at least its own reference. Atomic put
   * cannot fail from contention and touches no parent after the drop. */
  hold->owned=0;__sync_fetch_and_sub(&c->children,1U);return 0;
+}
+int i9100_gpio_view_native_export(const i9100_native_parent_hold *hold,i9100_gpio_view *out)
+{
+ if(!hold||!out||!ml_get_interrupts_enabled())return I9100_GPIO_ARGUMENT;
+ if(((uintptr_t)hold&(_Alignof(i9100_native_parent_hold)-1U))||
+    ((uintptr_t)out&(_Alignof(i9100_gpio_view)-1U))||
+    (uintptr_t)hold>~(uintptr_t)0-sizeof(*hold)||
+    (uintptr_t)out>~(uintptr_t)0-sizeof(*out)||
+    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)out,sizeof(*out)))return I9100_GPIO_ARGUMENT;
+ if(hold->self!=(uintptr_t)hold||!hold->owned||!hold->context)return I9100_GPIO_ARGUMENT;
+ /* Only a structurally valid hold may reach into the private context; a
+  * live hold guarantees at least its own children reference. */
+ i9100_peripheral_native *c=hold->context;
+ /* The declared context is not touched at all until its own natural
+  * alignment and exclusive end are verified; a forged or corrupted
+  * pointer cannot reach the children read below. */
+ if(((uintptr_t)c&(_Alignof(i9100_peripheral_native)-1U))||
+    (uintptr_t)c>~(uintptr_t)0-sizeof(*c))return I9100_GPIO_ARGUMENT;
+ if(ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)c,sizeof(*c))||
+    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)c,sizeof(*c)))return I9100_GPIO_ARGUMENT;
+ if(!__sync_fetch_and_add(&c->children,0))return I9100_GPIO_OWNER;
+ out->broker=&c->gpio;out->broker_base=(uintptr_t)&c->gpio;out->broker_bytes=sizeof(c->gpio);
+ out->broker_io_base=(uintptr_t)c;out->broker_io_bytes=sizeof(*c);
+ out->cookie=c;out->cookie_base=(uintptr_t)c;out->cookie_bytes=sizeof(*c);
+ out->now_ns=time_ns;out->delay_us=pause_us;
+ return 0;
 }
 int i9100_peripheral_native_irq_is_enabled(i9100_peripheral_native *c,unsigned source,unsigned *out)
 {
