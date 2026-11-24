@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Actual installer failure paths plus assembled Thumb/original Notes execution."""
+import hashlib,importlib.util,json,os,struct,subprocess,sys
+from datetime import datetime
+from pathlib import Path
+if os.environ.get('I9100_CPU_CAPPED')!='1':
+ os.execvpe('taskset',['taskset','-c','0-13','nice','-n10','ionice','-c2','-n7',sys.executable,'-B',__file__],dict(os.environ,I9100_CPU_CAPPED='1'))
+repo=Path(__file__).resolve().parents[1];root=repo.parent
+out=repo/'out'/('notes-background-check-'+datetime.now().strftime('%Y%m%d-%H%M%S'));out.mkdir()
+code=r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint32_t UInt32,user_addr_t,vm_map_t,vm_map_offset_t,mach_msg_type_number_t;
+typedef int kern_return_t;
+typedef void *task_info_t;
+struct proc{unsigned p_pid;void *task;unsigned p_idversion;char p_comm[16];uint8_t p_uuid[16];};
+typedef struct proc *proc_t;
+typedef struct{unsigned all_image_info_format,all_image_info_addr,all_image_info_size;}task_dyld_info_data_t;
+#define KERN_SUCCESS 0
+#define FALSE 0
+#define VM_FLAGS_ANYWHERE 1
+#define VM_OBJECT_NULL 0
+#define VM_PROT_READ 1
+#define VM_PROT_WRITE 2
+#define VM_PROT_EXECUTE 4
+#define VM_PROT_COPY 16
+#define VM_PROT_ALL 7
+#define VM_INHERIT_COPY 1
+#define TASK_DYLD_INFO 1
+#define TASK_DYLD_INFO_COUNT 3
+#define TASK_DYLD_ALL_IMAGE_INFO_32 1
+#define EIO 5
+#define OSMemoryBarrier() __sync_synchronize()
+static unsigned header=0x10000,slide=0x76c000;
+static unsigned threads=1,irq,masked,preempt,enabled=1,copycount,protectcount,failcopy,failprotect,badsite,writes,removes;
+static uint8_t sitebytes[8],generated[64];
+static const uint8_t originalbytes[8]={0x42,0xf2,0x8a,0x60,0x4f,0xf0,0x7e,0x55};
+static void *current_task(void){return (void*)1;}
+static vm_map_t current_map(void){return 1;}
+static vm_map_t get_task_map(void *t){assert(t==(void*)1);return 1;}
+static unsigned get_task_numacts(void *t){assert(t==(void*)1);return threads;}
+static int ml_at_interrupt_context(void){return irq;}
+static int ml_get_interrupts_enabled(void){return !masked;}
+static unsigned get_preemption_level(void){return preempt;}
+static int PE_parse_boot_argn(const char *key,int *v,unsigned size){assert(size==4);
+ *v=!strcmp(key,"i9100uicanvas")?360:!strcmp(key,"i9100hidabi")?6:enabled;return 1;}
+static int OSCompareAndSwap(unsigned old,unsigned new,volatile unsigned *v){return __sync_bool_compare_and_swap(v,old,new);}
+static int task_info(void *t,unsigned flavor,void *dest,mach_msg_type_number_t *count){
+ assert(t==(void*)1 && flavor==1 && *count==3);
+ task_dyld_info_data_t info={1,0x20000,84};memcpy(dest,&info,sizeof(info));return 0;}
+static int copyin(uint32_t at,void *dest,unsigned size){
+ copycount++;
+ if(at==0x20000){assert(size==84);uint32_t w[21]={12,1,0x21000};w[20]=slide;memcpy(dest,w,size);}
+ else if(at==0x21000){assert(size==12);uint32_t w[3]={header,0,0};memcpy(dest,w,size);}
+ else if(at==header){assert(size==28);uint32_t w[7]={0xfeedface,12,0,2,1,24,0};memcpy(dest,w,size);}
+ else if(at==header+28){assert(size==8);uint32_t w[2]={27,24};memcpy(dest,w,size);}
+ else if(at==header+36){assert(size==16);uint8_t u[16]={0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d};memcpy(dest,u,size);}
+ else if(at==header+0x1ba94){assert(size==8);uint8_t p[8]={0xb0,0xb5,2,0xaf,0x82,0xb0,0x42,0xf2};memcpy(dest,p,8);}
+ else if(at==0x333addf1+slide){assert(size==26);memcpy(dest,"drawInRect:blendMode:alpha:",26);}
+ else{assert(at==header+0x1bb4a && size==8);memcpy(dest,sitebytes,8);if(badsite)((uint8_t*)dest)[0]^=1;}
+ return 0;}
+static int vm_map_enter(vm_map_t map,vm_map_offset_t *at,unsigned size,unsigned mask,unsigned flags,void *obj,unsigned off,int copy,unsigned prot,unsigned max,unsigned inherit){
+ (void)mask;(void)flags;(void)obj;(void)off;(void)copy;(void)prot;(void)max;(void)inherit;
+ assert(map==1 && size==4096);*at=0x100000;return 0;}
+static int copyout(const void *src,uint32_t at,unsigned size){
+ writes++;
+ if(at==0x100000){assert(size==64);memcpy(generated,src,size);}
+ else{assert(at==header+0x1bb4a && size==8);memcpy(sitebytes,src,size);}
+ return writes==failcopy?14:0;}
+static int vm_map_protect(vm_map_t map,uint32_t begin,uint32_t end,unsigned prot,int max){
+ assert(map==1 && end==begin+4096 && !max);
+ assert(prot==5 || prot==19);protectcount++;return protectcount==failprotect?2:0;}
+static int vm_map_remove(vm_map_t map,uint32_t begin,uint32_t end,unsigned flags){
+ assert(map==1 && begin==0x100000 && end==begin+4096 && !flags);removes++;return 0;}
+static void flush_dcache(uint32_t at,unsigned size,int phys){assert(!phys && (size==64||size==8));(void)at;}
+static void invalidate_icache(uint32_t at,unsigned size,int phys){flush_dcache(at,size,phys);}
+#include "i9100_notes_background.h"
+static void reset(void){
+ memset((void*)i9100_notes_background_diag,0,sizeof(i9100_notes_background_diag));i9100_notes_background_diag[0]=1;i9100_notes_background_guard=0;
+ threads=enabled=1;irq=masked=preempt=copycount=protectcount=failcopy=failprotect=badsite=writes=removes=0;memcpy(sitebytes,originalbytes,8);}
+int main(int argc,char **argv){
+ assert(argc==2);struct proc p={42,(void*)1,7,"MobileNotes",{0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}};
+ reset();assert(!i9100_notes_background_prepare(&p,0x399e8e00,16));
+ assert(i9100_notes_background_diag[1]==2 && writes==2 && !removes);
+ FILE *f=fopen(argv[1],"wb");assert(f);assert(fwrite(generated,1,64,f)==64);fclose(f);
+ i9100_notes_background_prepare(&p,0x399e8e00,16);assert(writes==2);
+ for(unsigned mode=0;mode<7;mode++){reset();
+  if(mode==0)threads=2;if(mode==1)irq=1;if(mode==2)masked=1;
+  if(mode==3)preempt=1;if(mode==4)enabled=0;
+  if(mode==5)p.p_uuid[0]^=1;if(mode==6)strcpy(p.p_comm,"Other");
+  assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && !writes && !copycount);
+  if(mode==5)p.p_uuid[0]^=1;strcpy(p.p_comm,"MobileNotes");
+ }
+ reset();badsite=1;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && !writes);
+ reset();failcopy=1;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && removes==1 && !memcmp(sitebytes,originalbytes,8));
+ reset();failcopy=2;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && removes==1 && !memcmp(sitebytes,originalbytes,8));
+ reset();failprotect=1;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && removes==1 && writes==1);
+ reset();failprotect=2;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && removes==1 && writes==1);
+ reset();failprotect=3;assert(!i9100_notes_background_prepare(&p,0x399e8e00,16) && removes==1 && !memcmp(sitebytes,originalbytes,8));
+ puts("PASS actual Notes installer: identity/context gates, one-shot success, copy/protection rollback and retained failures");
+}
+'''
+(out/'check.c').write_text(code)
+for n,cmd in enumerate((['clang','-O1','-g','-fno-pie','-no-pie','-fsanitize=address,undefined','-fno-sanitize-recover=all',
+ '-I'+str(repo/'bsd/dev/arm'),str(out/'check.c'),'-o',str(out/'check')],
+ [str(out/'check'),str(out/'code.bin')],
+ ['arm-none-eabi-as','-march=armv7-a',str(repo/'port-tests/notes-navbar-template.s'),'-o',str(out/'template.o')],
+ ['arm-none-eabi-objcopy','-O','binary','-j','.text',str(out/'template.o'),str(out/'template.bin')])):
+ r=subprocess.run(cmd,text=True,capture_output=True);(out/f'command-{n}.log').write_text(r.stdout+r.stderr);r.check_returncode()
+ if r.stdout:print(r.stdout.strip())
+production=(out/'code.bin').read_bytes();template=(out/'template.bin').read_bytes()
+assert len(production)==len(template)==64
+patches=set()
+for at in (30,42,54):patches.update(range(at,at+8))
+assert all(production[n]==template[n] for n in range(64) if n not in patches)
+sys.path.insert(0,str(root/'assets/py-native-hid'))
+from unicorn import Uc,UC_ARCH_ARM,UC_MODE_THUMB,UC_HOOK_CODE
+from unicorn.arm_const import *
+spec=importlib.util.spec_from_file_location('notes_abi_original',root/'uniloader-S2I9100/scripts/i9100/objc-image.py')
+image_module=importlib.util.module_from_spec(spec);spec.loader.exec_module(image_module)
+image=image_module.MachImage(root/'research/ios6-app-display-code-20261123/MobileNotes','c3520e7c487336219b0c78ced268185d')
+slide=0x76c000;header=0x10000;bias=header-image.base;results=[]
+for rect in ((0.,0.,360.,44.),(0.,0.,480.,32.),(0.,0.,320.,44.)):
+ u=Uc(UC_ARCH_ARM,UC_MODE_THUMB);u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A9)
+ for va,extent,off,size in image.segments:
+  if size:
+   at=va+bias;pg=at&~4095;u.mem_map(pg,((at+extent+4095)&~4095)-pg);u.mem_write(at,image.data[off:off+size])
+ u.mem_map(0x100000,0x10000);u.mem_write(0x100000,production)
+ u.mem_map(0x200000,0x20000);u.mem_map((0x333addf1+slide)&~4095,4096)
+ u.mem_write(0x333addf1+slide,b'drawInRect:blendMode:alpha:\0')
+ u.mem_write(0x1cb4a+bias,struct.pack('<2I',0xf002f8df,0x100001))
+ for at,ptr in ((0x2f194,0x201000),(0x2f1e8,0x201010)):
+  u.mem_write(at+bias,struct.pack('<I',ptr));u.mem_write(ptr,bytes(8))
+ u.mem_write(0x201000,struct.pack('<I',0x202000));u.mem_write(0x34dac+bias,struct.pack('<I',0x203000))
+ stack=0x21f000;stop=0x200100
+ u.reg_write(UC_ARM_REG_SP,stack);u.reg_write(UC_ARM_REG_LR,stop|1)
+ u.reg_write(UC_ARM_REG_R0,0x202000);u.reg_write(UC_ARM_REG_R1,0)
+ u.reg_write(UC_ARM_REG_R2,struct.unpack('<I',struct.pack('<f',rect[0]))[0])
+ u.reg_write(UC_ARM_REG_R3,struct.unpack('<I',struct.pack('<f',rect[1]))[0])
+ u.mem_write(stack,struct.pack('<2fI',rect[2],rect[3],0));calls=[];trace=[]
+ def finish(value):u.reg_write(UC_ARM_REG_R0,value);u.reg_write(UC_ARM_REG_PC,u.reg_read(UC_ARM_REG_LR))
+ def hook(uc,address,size,user):
+  trace.append((hex(address),hex(uc.reg_read(UC_ARM_REG_R12)),hex(uc.reg_read(UC_ARM_REG_LR))))
+  if len(trace)>32:trace.pop(0)
+  if address in (0x2ef90+bias,0x2ef94+bias,0x2efa0+bias,0x25640+bias):finish(uc.reg_read(UC_ARM_REG_R0));return
+  if address!=0x2ef84+bias:return
+  sel=uc.reg_read(UC_ARM_REG_R1)
+  if sel==0x333addf1+slide:
+   sp=uc.reg_read(UC_ARM_REG_SP)
+   values=(uc.reg_read(UC_ARM_REG_R2),uc.reg_read(UC_ARM_REG_R3),*struct.unpack('<2I',uc.mem_read(sp,8)))
+   seen=struct.unpack('<4f',struct.pack('<4I',*values))
+   assert seen==rect and sp%8==0 and struct.unpack('<If',uc.mem_read(sp+8,8))==(17,1.)
+   assert uc.reg_read(UC_ARM_REG_R0)==0x204000
+   calls.append(dict(rectangle=seen,blend=17,alpha=1.0,aligned=True));finish(0);return
+  # Original on-disk selrefs retain their unbound image addresses. The
+  # method's PC-relative loads move with the mapped code, but its modeled
+  # objc_msgSend boundary resolves the original selector string.
+  name=image.string(sel)
+  if name=='statusBarOrientation':finish(1 if rect[2]!=480 else 3)
+  elif name=='_deviceSpecificImageNamed:':finish(0x204000)
+  else:raise ValueError('Unexpected selector '+name)
+ u.hook_add(UC_HOOK_CODE,hook)
+ try:u.emu_start(0x1ca95+bias,stop,count=10000)
+ except Exception:
+  print('ARM_STOP',hex(u.reg_read(UC_ARM_REG_PC)),bytes(u.mem_read(u.reg_read(UC_ARM_REG_PC),8)).hex(),calls,trace,flush=True)
+  raise
+ assert u.reg_read(UC_ARM_REG_PC)==stop and u.reg_read(UC_ARM_REG_SP)==stack and len(calls)==1
+ results.extend(calls)
+(out/'result.json').write_text(json.dumps(dict(result='PASS',hardware=False,independent_assembler=True,
+ production_source_sha256=hashlib.sha256((repo/'bsd/dev/arm/i9100_notes_background.h').read_bytes()).hexdigest(),
+ native_cases=results,limit='Original Notes method plus generated Thumb, external UIImage rendering modeled; actual screenshot still required'),indent=2)+'\n')
+print('PASS assembled production trampoline with original Notes rect/blend/alpha/stack return',out)

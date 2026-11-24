@@ -130,6 +130,7 @@ extern const char *syscallnames[];
 #include "../../../pexpert/arm/i9100_ls_files.h"
 #include "i9100_audio_property_lock.h"
 #include "i9100_icon_assets.h"
+#include "i9100_notes_background.h"
 #include "i9100_audio_target_select.h"
 #include "i9100_audio_wait_diag.h"
 #include "i9100_va_lock_trace.h"
@@ -909,6 +910,7 @@ void unix_syscall(arm_saved_state_t * state)
         if(!error)error=i9100_slab_publication_bootstrap(p,state->pc,state->cpsr);
         if(!error)error=i9100_hid_execution_bootstrap(p,state->pc,state->cpsr);
         if(!error)error=i9100_ui_execution_bootstrap(p,state->pc,state->cpsr);
+        if(!error)error=i9100_notes_background_prepare(p,state->pc,state->cpsr);
         if(error)psignal(p,SIGKILL);
     }
     if(!error && code==20U)i9100_hid_execution_note(p,state->pc,state->sp,state->r[0]);
