@@ -1,0 +1,58 @@
+{
+ "patch": "i9100_emmc_pe_composition.patch",
+ "patch_sha256": "edf8925677d9f260528356ffbe3c1e2079a9b018d960a79e58e3e884e49da7ef",
+ "round": "R132",
+ "status": "unapplied-default-off",
+ "base": {
+  "file": "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp",
+  "sha256": "2fd2b6e75c723a59e66660279835881ae3cbdab21a5481f5d3ab4ff70ed344ac",
+  "role": "production-PE"
+ },
+ "composed_sha256": "6ea4d59daacdf89307ef3d5a257c78af6b71359f73fa19bb84d23d6f0ebb8ea6",
+ "prerequisites": [
+  {
+   "patch": "i9100_gpio2_shared_adapters.patch",
+   "sha256": "463b267dd43a6f83447fdf239442f4537fbfd356aa4d453b00e194028896ee9f"
+  },
+  {
+   "patch": "i9100_gpio2_single_owner.patch",
+   "sha256": "eefad4c484f72e46570af760939fdedadbf9539030dd51eea537523c95dad86f"
+  },
+  {
+   "patch": "i9100_gpio2_parent_borrow.patch",
+   "sha256": "d514b2c0bd9a2b5ec2963ec5053d9b7721ab52c9bd167250a0a834b34e27b2e6"
+  },
+  {
+   "patch": "i9100_gpio2_parent_bootstrap.patch",
+   "sha256": "f5530ee643e966200f2d228c3f6d3cdd0919abf1bc17edb4bc1a339d0c532174"
+  },
+  {
+   "patch": "i9100_emmc_parent_borrow.patch",
+   "sha256": "f3fc24ede6b1cb23aa781a9cf6e11b7f0c9b99d2cf59dddeaacb830f606bab87"
+  }
+ ],
+ "staged_verification": {
+  "native_quad_chain_sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47",
+  "native_equals_r124_staged": true,
+  "boot_cpp_sha256": "9001a661bd5e1d1f73ba483fe937106316574aca378cb4c527eb131b2b38f71f",
+  "boot_h_sha256": "ec77f81252da392ff60d30bf650432124f389accf22e1b14c570289eecc0488c",
+  "boot_equals_r125_staged": true,
+  "pe_composed_git_apply_roundtrip": true
+ },
+ "semantics": {
+  "order": "display\u2192root-file-gated\u2192bootstrap\u2192clockobs\u2192emmc/sd-branch\u2192power\u2192hid\u2192mali",
+  "default": "SD unchanged, zero new MMIO/alloc",
+  "internal_root": "rd/rootdev==i9100-system (leading * stripped); contract via /chosen OSData 256B; i9100emmcdata gate must be 1; failure never SD-fallback",
+  "not_deployable": true,
+  "files_arm_integration": "separate-stage",
+  "bsd_hfs_hooks": "separate-stage"
+ },
+ "hardware_tested": false,
+ "host_validation": {
+  "model_test_sha256": "149105230896731eb619467d9bd21f7cd133879822e25b8bdc68ee3b8b30d086",
+  "pe_model_header_sha256": "3959a968ef430e7c23b56f041e79abafec8c3c2f0cd9806f062630b59d1ba0a6",
+  "checker_sha256": "7dafa2c9af41100c03dbb3e3c4965cdc2bf1361b16836cf3e87f8076b8096959",
+  "comment_fix": "R132: absent/invalid contract wording corrected - only rd not selecting internal keeps the production SD path; behavior unchanged",
+  "status": "HOST_VALIDATED, ARM_PENDING (if receipt PASS; see evidence receipt)"
+ }
+}

@@ -1,0 +1,52 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp
+@@ -39,6 +39,9 @@
+ extern void ios7i9100_register_sd(IOService *platform);
+ extern void ios7i9100_register_power(IOService *platform);
+ extern void ios7i9100_register_mali(IOService *platform);
++#include "i9100_peripheral_parent_boot.h"
++#include "i9100_emmc_boot.h"
++#include "i9100_emmc_clock_native.h"
+ #endif
+ #if BOARD_CONFIG_ARMPBA8
+ extern void ios7lab_register_display(IOService *platform);
+@@ -94,11 +97,38 @@
+ #endif
+ #if defined(BOARD_CONFIG_QSD8250_LEO) || defined(BOARD_CONFIG_EXYNOS3475_J1XLTE) || defined(BOARD_CONFIG_EXYNOS4210_I9100)
+     ios7leo_register_display(this);
++#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
++    /* Internal-eMMC root media never comes from the ramdisk root-file
++     * image: when the reviewed root contract selects internal storage
++     * the root-file preparation is skipped exactly once here; every
++     * other board keeps the unmodified production call. */
++    if (!i9100_emmc_root_selected()) ios7leo_prepare_root_file();
++#else
+     ios7leo_prepare_root_file();
++#endif
+ #if defined(BOARD_CONFIG_EXYNOS3475_J1XLTE)
+     ios7j1_register_sd(this);
+ #elif defined(BOARD_CONFIG_EXYNOS4210_I9100)
+-    ios7i9100_register_sd(this);
++    /* Kernel-lifetime native parent authority is decided BEFORE the
++     * SD registration and any planned native child. i9100parent is
++     * default OFF: the call is then a strict no-op with zero
++     * alloc/prepare/MMIO and the original SD/power/hid/Mali order is
++     * preserved; a failure only leaves the deterministic diagnostic
++     * record, never initializes a child and never panics. */
++    {
++        int bootrc = i9100_peripheral_parent_bootstrap(0);
++        if (bootrc) IOLog("i9100: parent bootstrap rc=%d\n", bootrc);
++    }
++    /* Clock observation is self-gated (default OFF, zero MMIO) and
++     * refuses itself when internal root owns the host controller. */
++    ios6i9100_register_emmc_clock_observation();
++    /* Internal-eMMC root and the external SD registration are mutually
++     * exclusive: once rd/rootdev selects internal storage the eMMC
++     * boot path owns the registration and an absent/invalid contract
++     * never falls back to SD; only rd not selecting internal keeps
++     * the production SD registration exactly. */
++    if (i9100_emmc_root_selected()) ios6i9100_register_emmc_boot(this);
++    else ios7i9100_register_sd(this);
+     ios7i9100_register_power(this);
+ #else
+     ios7leo_prepare_log_reader(); /* optional owned logger before rawmedia publication */
