@@ -1,0 +1,259 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7I9100SDMMC.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7I9100SDMMC.cpp
+@@ -16,9 +16,11 @@
+ #include <kern/debug.h>
+ #include "i9100_sdmmc.h"
+ #include "IOS7LabStoragePersonalities.h"
++#include "i9100_gpio2_shared.h"
+ 
+ extern "C" {
+ #include <mach/mach_time.h>
++extern int PE_parse_boot_argn(const char *,void *,int);
+ }
+ 
+ /* C ABI counters for the panel performance strip. Single writer under mutex;
+@@ -256,6 +258,43 @@
+  desc->release();
+ }
+ 
++/* >>> i9100_sd2_gpio2_setup extract begin >>> */
++enum {I9100_GSH_PART_SD2_SETUP=2};
++/* The three GPK2 RMWs run inside ONE common-gate window when the boot
++ * opt-in is on. Boot-arg parse is strict: a missing or 0
++ * i9100gpio2shared keeps the legacy unguarded sequence (a +1 enter -
++ * no common IOLock is ever allocated), 1 opts in, ANY other value is
++ * ARGUMENT with zero MMIO - a typo can never silently pick a mode.
++ * The prepare result is propagated, never discarded: BUSY/STATE/
++ * FAILED return directly so an explicit enable on an already-pinned
++ * LEGACY_OFF gate fails instead of leaking pads through the
++ * unguarded path. ON turns any gate rejection into a real failure
++ * with zero pad writes - never an unguarded fallback. */
++static int i9100_sd2_gpio2_setup(volatile UInt32 *gpio)
++{
++ struct i9100_gpio2_shared_ticket ticket;
++ int enable=0,rc;
++ unsigned value=0;
++ memset(&ticket,0,sizeof(ticket));
++ if(PE_parse_boot_argn("i9100gpio2shared",&value,sizeof(value))){
++  if(value==1U)enable=1;
++  else if(value)return I9100_GSH_ARGUMENT;
++ }
++ rc=i9100_gpio2_shared_prepare(enable);
++ if(rc<0)return rc;
++ rc=i9100_gpio2_shared_enter(&ticket,I9100_GSH_MODE_SD_ONLY,
++                             I9100_GSH_PART_SD2_SETUP);
++ if(rc<0)return rc;
++ gpio[0x80/4]=(gpio[0x80/4]&~0x0ffff0ffU)|0x02222022U;
++ /* Linux Exynos4 routing: no pull on CLK/CMD, pull-up on DAT[0..3]. */
++ gpio[0x88/4]=(gpio[0x88/4]&~0x3fcfU)|0x3fc0U;
++ gpio[0x8c/4]=(gpio[0x8c/4]&~0x3fcfU)|0x3fcfU;
++ OSSynchronizeIO();
++ if(rc>0)return 0;
++ return i9100_gpio2_shared_leave(&ticket);
++}
++/* <<< i9100_sd2_gpio2_setup extract end <<< */
++
+ bool IOS7I9100SDMMC::start(IOService *provider)
+ {
+  if (!IOBlockStorageDevice::start(provider)) return false;
+@@ -301,14 +340,14 @@
+  bool pinsOK = gpioMap && gpioMap->getAddress();
+  if (pinsOK) {
+   volatile UInt32 *gpio = (volatile UInt32 *)gpioMap->getAddress();
+-  gpio[0x80 / 4] = (gpio[0x80 / 4] & ~0x0ffff0ffU) | 0x02222022U;
+-  /* Linux Exynos4 routing: no pull on CLK/CMD, pull-up on DAT[0..3]. */
+-  gpio[0x88 / 4] = (gpio[0x88 / 4] & ~0x3fcfU) | 0x3fc0U;
+-  gpio[0x8c / 4] = (gpio[0x8c / 4] & ~0x3fcfU) | 0x3fcfU;
+-  OSSynchronizeIO();
+-  IOLog("i9100 SD: GPK2 con=%08x pud=%08x drv=%08x card-detect=%u\n",
++  int padSetup = i9100_sd2_gpio2_setup(gpio);
++  /* Read-back stays harmless evidence even when the gate rejected the
++   * window - a rejection above issued zero pad writes. */
++  IOLog("i9100 SD: GPK2 con=%08x pud=%08x drv=%08x card-detect=%u setup=%d\n",
+         (unsigned)gpio[0x80 / 4], (unsigned)gpio[0x88 / 4],
+-        (unsigned)gpio[0x8c / 4], (unsigned)((gpio[0xc64 / 4] >> 4) & 1U));
++        (unsigned)gpio[0x8c / 4], (unsigned)((gpio[0xc64 / 4] >> 4) & 1U),
++        padSetup);
++  if (padSetup) pinsOK = false;
+  }
+  if (gpioMap) gpioMap->release();
+  gpioDesc->release();
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
+@@ -2,15 +2,40 @@
+ #include "i9100_peripheral_native.h"
+ #include "i9100_gpio_view_native.h"
+ #include "i9100_i2c_samsung.h"
++#include "i9100_gpio2_shared.h"
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOMemoryDescriptor.h>
+ #include <machine/machine_routines.h>
++#include <kern/thread.h>
+ #include <string.h>
+ #undef absolutetime_to_nanoseconds /* C++ AbsoluteTime wrapper is a struct; our callback uses raw uint64. */
+ extern "C" {
+ #include <mach/mach_time.h>
+ void absolutetime_to_nanoseconds(uint64_t,uint64_t *);
++extern int PE_parse_boot_argn(const char *,void *,int);
++}
++enum {I9100_GSH_PART_NATIVE_BROKER=1};
++enum {I9100_GOP_IDLE,I9100_GOP_ACQ,I9100_GOP_HELD,I9100_GOP_RETIRING};
++/* Shared GPIO2 common-gate opt-in: one boot decision shared with the
++ * SD2 setup path. Boot-arg parse is strict: a missing or 0
++ * i9100gpio2shared keeps the gate legacy-off, 1 opts in, ANY other
++ * value is ARGUMENT with zero MMIO - a typo can never silently pick
++ * a mode. The prepare result is propagated, never discarded:
++ * BUSY/STATE/FAILED return directly and an explicit enable on an
++ * already-pinned LEGACY_OFF gate fails instead of leaking pads
++ * through the unguarded path. Decided once, before the first real
++ * broker call can reach gpio_lock - broker_enable itself enters the
++ * gate through gpio_lock, so the decision must exist first. The
++ * common gate is kernel-lifetime; dispose never frees it. */
++static int gpio2_shared_decide(void)
++{
++ unsigned value=0;int enable=0;
++ if(PE_parse_boot_argn("i9100gpio2shared",&value,sizeof(value))){
++  if(value==1U)enable=1;
++  else if(value)return I9100_GPIO_ARGUMENT;
++ }
++ return i9100_gpio2_shared_prepare(enable);
+ }
+ enum {MAP_GPIO0,MAP_GPIO1,MAP_GPZ,MAP_CMU,MAP_GIC,MAP_I2C1,MAP_I2C6,MAP_I2C7,MAP_UART0,MAP_SDIO3,MAP_COUNT};
+ struct native_i2c {
+@@ -40,6 +65,26 @@
+  native_uart uart;
+  native_sdio sdio;
+  volatile uint32_t children;
++ /* Bounded per-context operation window serializing the private GPIO
++  * owner lock + common-gate ticket lifecycle:
++  *   IDLE      no operation in flight, ticket dead
++  *   ACQUIRING registered atomically BEFORE the first private-lock
++  *             callback, so a callback in flight provably pins this
++  *             context alive for destroy; bound to the caller thread
++  *   HELD      private lock owned by op_thread; op_mode records the
++  *             real enter result (0 guarded, 1 legacy-bypass)
++  *   RETIRING  held from the legal owner's CAS until BOTH the
++  *             shared-leave and the private-unlock callback returned
++  * Every adapter entry validates the atomic phase (plus the owner
++  * thread on unlock) before any callback: a wrong thread or an
++  * in-flight window gets zero callbacks and zero ticket bytes. */
++ volatile uint32_t gpio2_op;
++ volatile uintptr_t gpio2_op_thread;
++ volatile uint32_t gpio2_op_mode;
++ /* One self/owner-bound common-gate ticket per parent, entered only
++  * while the private gpio_lock is held so it can never be copied into
++  * a second writer. */
++ struct i9100_gpio2_shared_ticket gpio2_ticket;
+ };
+ static int thread_lock(IOLock *lock)
+ {if(!ml_get_interrupts_enabled())return -1;return IOLockTryLock(lock)?0:-1;}
+@@ -51,8 +96,84 @@
+ {return read_mmio((i9100_peripheral_native *)cookie,region,off);}
+ static void gpio_write(void *cookie,unsigned region,unsigned off,uint32_t value)
+ {write_mmio((i9100_peripheral_native *)cookie,region,off,value);}
+-static int gpio_lock(void *cookie){return thread_lock(((i9100_peripheral_native *)cookie)->gpio_lock);}
+-static void gpio_unlock(void *cookie){IOLockUnlock(((i9100_peripheral_native *)cookie)->gpio_lock);}
++/* Lock order: private GPIO owner lock first, then the common gate;
++ * release is the reverse. The atomic op window registers ACQUIRING
++ * before the first private-lock callback, so any callback in flight
++ * (try/leave/unlock) provably pins the context alive for destroy.
++ * A private-busy return performs zero common-gate attempts; a
++ * common-gate rejection releases the private lock first so no broker
++ * MMIO ever runs half-guarded. IRQ-off or ISR rejects before any
++ * callback or ticket byte. */
++static int gpio_lock(void *cookie)
++{
++ i9100_peripheral_native *c=(i9100_peripheral_native *)cookie;
++ int e=-1;
++ if(!ml_get_interrupts_enabled())return -1;
++ if(ml_at_interrupt_context())return I9100_GPIO_BUSY;
++ if(!__sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_IDLE,
++                                  I9100_GOP_ACQ))
++  return I9100_GPIO_BUSY;
++ if(!__sync_bool_compare_and_swap(&c->gpio2_op_thread,0,
++                                  (uintptr_t)current_thread())){
++  /* window words only move atomically: never a torn or stale owner */
++  __sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_ACQ,
++                               I9100_GOP_IDLE);
++  return I9100_GPIO_BUSY;
++ }
++ if(!thread_lock(c->gpio_lock)){
++  e=i9100_gpio2_shared_enter(&c->gpio2_ticket,I9100_GSH_MODE_PARENT,
++                             I9100_GSH_PART_NATIVE_BROKER);
++  if(e>=0){
++   c->gpio2_op_mode=(uint32_t)e;
++   if(__sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_ACQ,
++                                   I9100_GOP_HELD))
++    return 0;
++   /* exclusive ownership violated: retire the live ticket honestly */
++   if(!e)(void)i9100_gpio2_shared_leave(&c->gpio2_ticket);
++   e=I9100_GPIO_BUSY;
++  }
++  IOLockUnlock(c->gpio_lock);
++ }
++ __sync_bool_compare_and_swap(&c->gpio2_op_thread,
++                              (uintptr_t)current_thread(),0);
++ __sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_ACQ,
++                              I9100_GOP_IDLE);
++ return e;
++}
++/* Void unlock: a wrong thread, IRQ-off/ISR or an in-flight window
++ * (ACQUIRING/RETIRING, or IDLE without a held ticket) returns with
++ * zero callbacks and zero ticket reads or writes - the legal owner's
++ * resources stay intact. The legal owner CASes HELD->RETIRING and
++ * keeps the window until BOTH callbacks returned; a guarded leave
++ * that is not legal reverts to HELD (private never released while a
++ * ticket is still busy) so the owner may finish later. A legacy
++ * bypass (+1, op_mode 1) never had a common lock - it releases the
++ * private lock explicitly without a shared-leave call. */
++static void gpio_unlock(void *cookie)
++{
++ i9100_peripheral_native *c=(i9100_peripheral_native *)cookie;
++ if(!ml_get_interrupts_enabled())return;
++ if(ml_at_interrupt_context())return;
++ if(__sync_fetch_and_add(&c->gpio2_op,0)!=(uint32_t)I9100_GOP_HELD)
++  return;
++ if(__sync_fetch_and_add(&c->gpio2_op_thread,0)
++    !=(uintptr_t)current_thread())
++  return;
++ if(!__sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_HELD,
++                                  I9100_GOP_RETIRING))
++  return;
++ if(!c->gpio2_op_mode&&
++    i9100_gpio2_shared_leave(&c->gpio2_ticket)){
++  __sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_RETIRING,
++                               I9100_GOP_HELD);
++  return;
++ }
++ IOLockUnlock(c->gpio_lock);
++ __sync_bool_compare_and_swap(&c->gpio2_op_thread,
++                              (uintptr_t)current_thread(),0);
++ __sync_bool_compare_and_swap(&c->gpio2_op,I9100_GOP_RETIRING,
++                              I9100_GOP_IDLE);
++}
+ static uint32_t clock_read(void *cookie,unsigned off){return read_mmio((i9100_peripheral_native *)cookie,MAP_CMU,off);}
+ static void clock_write(void *cookie,unsigned off,uint32_t value){write_mmio((i9100_peripheral_native *)cookie,MAP_CMU,off,value);}
+ static int clock_lock(void *cookie){return thread_lock(((i9100_peripheral_native *)cookie)->clock_lock);}
+@@ -216,6 +337,7 @@
+  if(!c->uart.outer||!c->uart.controller){dispose(c);return I9100_GPIO_BUSY;}
+  c->sdio.context=c;c->sdio.outer=IOLockAlloc();c->sdio.controller=IOLockAlloc();
+  if(!c->sdio.outer||!c->sdio.controller){dispose(c);return I9100_GPIO_BUSY;}
++ {int derr=gpio2_shared_decide();if(derr){dispose(c);return derr;}}
+  if(i9100_gpio_broker_enable(&c->gpio,1)||i9100_clock_enable(&c->clocks,1)||i9100_irq_registry_enable(&c->irqs,1)||i9100_cascade_enable(&c->eint,1))
+   {dispose(c);return I9100_GPIO_BUSY;}
+  *result=c;return 0;
+@@ -223,10 +345,13 @@
+ int i9100_peripheral_native_destroy(i9100_peripheral_native **owner)
+ {
+  if(!owner||!*owner)return I9100_GPIO_ARGUMENT;i9100_peripheral_native *c=*owner;
++ if(__sync_fetch_and_add(&c->gpio2_op,0)!=(uint32_t)I9100_GOP_IDLE)
++  return I9100_GPIO_BUSY;
+  if(__sync_fetch_and_add(&c->children,0))return I9100_GPIO_BUSY;
+  if(c->uart.live||c->uart.allowed_owner)return I9100_GPIO_BUSY;
+  if(c->sdio.live||c->sdio.allowed_owner)return I9100_GPIO_BUSY;
+  for(unsigned n=0;n<3;n++)if(c->buses[n].live)return I9100_GPIO_BUSY;
++ if(c->gpio2_ticket.magic)return I9100_GPIO_BUSY;
+  int e=i9100_cascade_enable(&c->eint,0);if(e)return e;
+  e=i9100_irq_registry_enable(&c->irqs,0);if(e){(void)i9100_cascade_enable(&c->eint,1);return e;}
+  e=i9100_gpio_broker_enable(&c->gpio,0);if(!e)e=i9100_clock_enable(&c->clocks,0);
