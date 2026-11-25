@@ -10,6 +10,13 @@
 #define I9100_VA_STRIDE (16U+I9100_VA_FRAMES)
 #define I9100_VA_SEARCH_LIMIT 2048U
 volatile uint32_t i9100_va_lock_trace[12+I9100_VA_CAPACITY*I9100_VA_STRIDE];
+/* Independent earliest owner sample. Keep the existing trace ABI unchanged.
+ * Native plugin frames retain surrounding stack storage before later waits
+ * overwrite their guards. Sequential copyin only; no lock policy changes. */
+#define I9100_VA_STACK_SLOTS 12U
+#define I9100_VA_STACK_STRIDE 136U
+volatile uint32_t i9100_va_first_stack[16+24*3+
+ I9100_VA_STACK_SLOTS*I9100_VA_STACK_STRIDE];
 static volatile UInt32 i9100_va_lock_guard;
 static uint32_t i9100_va_search_pid, i9100_va_search_calls;
 
@@ -101,16 +108,49 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
     row[4]=state->pc;row[5]=state->lr;row[6]=state->sp;
     row[7]=object[2];row[8]=object[11];row[9]=object[12];row[10]=object[7];row[11]=object[8];
     row[12]=object[21];row[13]=object[22];
-    uint32_t frame=state->r[7];
+    unsigned first=!count && !i9100_va_first_stack[0] && object[2] && object[11];
+    volatile uint32_t *stack=i9100_va_first_stack;
+    if(first){
+        stack[1]=1;stack[2]=pid;stack[3]=task;stack[4]=process->p_idversion;
+        stack[5]=image;stack[6]=trace[7];stack[7]=code;
+        stack[8]=(uint32_t)(uintptr_t)current_thread();stack[9]=state->sp;
+        stack[10]=object[2];stack[11]=object[11];stack[12]=object[12];
+        stack[13]=0;stack[14]=0;stack[15]=0;
+    }
+    uint32_t frame=state->r[7],callee_pc=state->lr&~1U;
     for(unsigned n=0;n<I9100_VA_FRAMES;n++){
         uint32_t pair[2];
         if((frame&3U) || frame<state->sp || frame<4096 || frame>0x3ffffff8U ||
            frame-state->sp>131072U || copyin(frame,pair,sizeof(pair)))break;
         row[16+n]=pair[1];row[14]=n+1;
+        if(first){
+            stack[16+n*3]=frame;stack[17+n*3]=pair[0];stack[18+n*3]=pair[1];
+            stack[13]=n+1;
+            unsigned pc=pair[1]&~1U,slot=stack[14];
+            /* The frame whose LR leaves the plugin still belongs to the
+             * plugin if the younger frame returned inside it. Preserve
+             * this bridge as well: it contains the outer HAL guard. */
+            unsigned native=(pc>=image && pc<image+0x228000U) ||
+                (callee_pc>=image && callee_pc<image+0x228000U);
+            if(native && slot<I9100_VA_STACK_SLOTS){
+                volatile uint32_t *saved=&stack[88+slot*I9100_VA_STACK_STRIDE];
+                saved[0]=frame;saved[1]=pair[0];saved[2]=pair[1];
+                saved[3]=0;saved[4]=UINT32_MAX;saved[5]=0;saved[6]=n;saved[7]=1;
+                if(frame>=384U && frame-384U>=state->sp &&
+                   frame<=0x3fffff80U){
+                    saved[3]=frame-384U;
+                    saved[4]=copyin(saved[3],(void *)&saved[8],512);
+                    if(!saved[4])saved[5]=512;
+                }
+                stack[14]=slot+1;
+            }
+        }
+        callee_pc=pair[1]&~1U;
         if(pair[0]<=frame)break;
         frame=pair[0];
     }
-    OSMemoryBarrier();row[0]=count+1;trace[0]=count+1;
+    OSMemoryBarrier();if(first)stack[0]=1;
+    row[0]=count+1;trace[0]=count+1;
 done:
     OSMemoryBarrier();i9100_va_lock_guard=0;
 }

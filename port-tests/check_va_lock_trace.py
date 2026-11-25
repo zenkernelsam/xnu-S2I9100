@@ -28,7 +28,7 @@ typedef void *task_info_t;
 #define TASK_DYLD_ALL_IMAGE_INFO_32 0
 #define KERN_SUCCESS 0
 #define OSMemoryBarrier() __sync_synchronize()
-static unsigned enabled=1,reads,bad_uuid,owner=123,task_cookie;
+static unsigned enabled=1,reads,bad_uuid,owner=123,task_cookie,stackcopies;
 static const uint8_t image_uuid[16]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};
 static void *current_task(void){return &task_cookie;}
 static void *current_thread(void){return current_task();}
@@ -56,29 +56,41 @@ static int copyin(uint32_t va,void *out,unsigned n){
  case 0x1636b04: {uint32_t data[23]={0};data[0]=0x162b498;data[2]=owner?0x40000:0;
   data[3]=0x4d555458;data[11]=owner;assert(n==sizeof(data));memcpy(out,data,n);return 0;}
  default:
-  if(va>=0x70020&&va<0x70220&&n==8){uint32_t pair[]={va+16,0x858585};memcpy(out,pair,n);return 0;}
+  if(va>=0x70200&&va<0x70400&&n==8){uint32_t pair[]={va+16,0x1401bc9};memcpy(out,pair,n);return 0;}
+  if(n==512&&va>=0x70000&&va<0x70400){memset(out,0xa5,n);stackcopies++;return 0;}
   return 14;
  }
 }
 #include "i9100_va_lock_trace.h"
 int main(int argc,char **argv){
- assert(argc==2);
+ assert(argc==3);
  struct proc storage={33,1,0,"mediaserverd",{0}};
  proc_t p=&storage;p->task=current_task();
  const uint8_t uuid[]={0xaf,0x72,0x56,0x4b,0xf8,0x71,0x3f,0xb8,0xb1,0x6e,0xe6,0x4c,0x5e,0xe8,0x55,0x68};
  memcpy(p->p_uuid,uuid,16);
- arm_saved_state_t state={.sp=0x70000,.cpsr=16};state.r[7]=0x70020;
+ arm_saved_state_t state={.sp=0x70000,.cpsr=16};state.r[7]=0x70200;
  enabled=0;i9100_va_note(p,301,&state);assert(!reads);
  enabled=1;bad_uuid=1;i9100_va_note(p,301,&state);assert(!i9100_va_lock_trace[0]);
  i9100_va_search_calls=0;bad_uuid=0;i9100_va_note(p,301,&state);
  assert(i9100_va_lock_trace[0]==1 && i9100_va_lock_trace[8]==0x1400000);
  assert(i9100_va_lock_trace[1]==2 && i9100_va_lock_trace[3]==40 && i9100_va_lock_trace[12+14]==24);
- assert(i9100_va_lock_trace[12+8]==123 && i9100_va_lock_trace[12+16]==0x858585);
+ assert(i9100_va_lock_trace[12+8]==123 && i9100_va_lock_trace[12+16]==0x1401bc9);
+ assert(i9100_va_first_stack[0]==1&&i9100_va_first_stack[13]==24&&i9100_va_first_stack[14]==12&&stackcopies==12);
+ assert(i9100_va_first_stack[88]==0x70200&&i9100_va_first_stack[91]==0x70080&&i9100_va_first_stack[93]==512);
+ uint32_t earliest[sizeof(i9100_va_first_stack)/4];memcpy(earliest,(const void*)i9100_va_first_stack,sizeof(earliest));
+ FILE *first=fopen(argv[2],"wb");assert(first);fwrite(earliest,1,sizeof(earliest),first);fclose(first);
  i9100_va_note(p,301,&state);assert(i9100_va_lock_trace[0]==1);
  owner=0;i9100_va_note(p,301,&state);assert(i9100_va_lock_trace[0]==2 && !i9100_va_lock_trace[12+I9100_VA_STRIDE+8]);
  p->p_idversion++;unsigned previous=reads;i9100_va_note(p,301,&state);assert(reads==previous);
  p->p_idversion--;for(unsigned n=0;n<60;n++){owner=n+1;i9100_va_note(p,301,&state);}
  assert(i9100_va_lock_trace[0]==32);
+ assert(!memcmp(earliest,(const void*)i9100_va_first_stack,sizeof(earliest))&&stackcopies==12);
+ i9100_va_lock_trace[0]=i9100_va_lock_trace[4]=i9100_va_lock_trace[7]=i9100_va_lock_trace[8]=0;
+ i9100_va_search_calls=0;
+ memset((void*)i9100_va_first_stack,0,sizeof(i9100_va_first_stack));stackcopies=0;owner=123;
+ state.sp=0x701f0;state.r[7]=0x70200;i9100_va_note(p,301,&state);
+ assert(i9100_va_first_stack[14]==12&&i9100_va_first_stack[92]==UINT32_MAX&&i9100_va_first_stack[93]==0&&stackcopies==0);
+ fputs("PASS earliest native FP chain and bounded 512B slots retained across later owners\n",stdout);
  FILE *f=fopen(argv[1],"wb");assert(f);fwrite((const void*)i9100_va_lock_trace,1,sizeof(i9100_va_lock_trace),f);fclose(f);
  puts("PASS exact plugin identity, disabled gate, owner transitions, reused identity rejection and bounded retention");
 }
@@ -87,5 +99,5 @@ int main(int argc,char **argv){
 subprocess.run(['clang', '-O1', '-g', '-fno-pie', '-no-pie', '-fsanitize=address,undefined',
                 '-fno-sanitize-recover=all', '-I' + str(repo / 'bsd/dev/arm'), str(out / 'check.c'),
                 '-o', str(out / 'check')], check=True)
-subprocess.run([str(out / 'check'), str(out / 'trace.bin')], check=True)
+subprocess.run([str(out / 'check'), str(out / 'trace.bin'), str(out / 'first-stack.bin')], check=True)
 print('EVIDENCE', out)
