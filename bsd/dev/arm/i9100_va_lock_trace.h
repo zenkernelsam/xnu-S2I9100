@@ -88,7 +88,10 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
         unsigned attempt=i9100_va_search_calls;
         if(attempt>=I9100_VA_SEARCH_LIMIT)goto done;
         i9100_va_search_calls=attempt+1;
-        if(attempt%64U)goto done;
+        /* The plugin can be loaded between the first sample and sample64.
+         * Inspect each bounded single-threaded startup checkpoint so its
+         * original code can be patched before another thread exists. */
+        if(attempt%64U && get_task_numacts(process->task)!=1)goto done;
         image=i9100_va_locate();
         if(!image)goto done;
     }

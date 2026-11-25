@@ -25,7 +25,10 @@ static int i9100_va_event_branch(uint32_t site,uint32_t target,uint32_t *out)
 static void i9100_va_events_prepare(proc_t p,uint32_t image)
 {
  volatile uint32_t *d=i9100_va_events_install;
- if(d[1]==2 || get_task_numacts(p->task)!=1 ||
+ unsigned threads=get_task_numacts(p->task);
+ if(d[12]!=UINT32_MAX)d[12]++;
+ d[13]=threads;if(!d[14])d[14]=threads;
+ if(d[1]==2 || threads!=1 ||
     current_task()!=p->task || current_map()!=get_task_map(p->task))return;
  if(d[1]==3 && d[2]==(uint32_t)p->p_pid && d[3]==(uint32_t)(uintptr_t)p->task)return;
  uint32_t sites[2]={image+0x1354U,image+0x1432U},page=(image+0x1354U)&~4095U;

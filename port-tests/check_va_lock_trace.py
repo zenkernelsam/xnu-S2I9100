@@ -36,6 +36,7 @@ static unsigned enabled=1,reads,bad_uuid,owner=123,task_cookie,stackcopies;
 static const uint8_t image_uuid[16]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};
 static void *current_task(void){return &task_cookie;}
 static void *current_thread(void){return current_task();}
+static unsigned get_task_numacts(void *task){assert(task==current_task());return 2;}
 static int ml_at_interrupt_context(void){return 0;}
 static int ml_get_interrupts_enabled(void){return 1;}
 static int get_preemption_level(void){return 0;}
