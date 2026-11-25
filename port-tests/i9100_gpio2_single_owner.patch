@@ -1,0 +1,305 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
+@@ -37,6 +37,133 @@
+  }
+  return i9100_gpio2_shared_prepare(enable);
+ }
++/* Single-authority native parent opt-in (i9100gpio2single, default
++ * OFF). A missing or 0 value keeps the R115 multiple-parent legacy
++ * semantics; 1 requires the strict shared=1 decision path and a
++ * REAL ON gate - any other value, a missing shared=1 or a failed
++ * prepare is a permanent FAILED decision with zero allocations and
++ * no fallback. The once-decision runs inside create(enabled=1)
++ * BEFORE this context's first IOMalloc/map/lock callback; a sibling
++ * decide in flight or a callback reentry returns BUSY rather than
++ * proceeding half-decided. create(enabled!=1) never decides and
++ * allocates nothing.
++ *
++ * The decision is a REAL latch, not a one-shot flag: every later
++ * valid create re-runs the strict PE_parse and compares against the
++ * latched encoding (absent/0/1). The identical configuration is
++ * idempotent; a reversed value (OFF-after-ON, ON-after-OFF), an
++ * illegal value or a changed required-shared parse is a permanent
++ * FAILED with no fallback and no output/owner touch.
++ *
++ * single_op is the real creation reservation: FREE->CREATING is
++ * CAS-taken before the parent's first allocation so two
++ * constructors can never interleave. The ACTUAL context pointer -
++ * not a bool/count - is published through an atomic CAS before
++ * CREATING->LIVE; every reader/writer of single_owner, single_build,
++ * single_state, single_op, single_latch and single_failure goes
++ * through __sync RMW/CAS so publication, revocation and the failure
++ * word carry real ordering (volatile alone is not synchronization).
++ * LIVE rejects every new create with zero alloc/map/MMIO; RETIRING
++ * spans the whole disable/dispose callback sequence so
++ * allocator/free/retire reentries still see BUSY, and the owner
++ * cell is cleared atomically only as the LAST teardown step after
++ * dispose returned. This registers the boot-qualified parent
++ * authority; a per-operation GPIO ticket is never an owner.
++ *
++ * single_build is the atomic handle to the object under CREATING so
++ * output-parameter span checks can reject overlap with a
++ * constructing parent too; it is cleared on publish/abort.
++ *
++ * The authority LIFECYCLE is independent of later config errors: a
++ * FAILED decision record (drifted flags) rejects future creates but
++ * can never degrade an acquired authority. destroy determines the
++ * authority path from the actual reservation (single_op != FREE) -
++ * never from the decision state - so a registered owner under a
++ * recorded error still completes the real atomic
++ * LIVE->RETIRING->dispose->revoke->FREE sequence; single_active()
++ * names only the armed-create mode, never the lifecycle. */
++enum {I9100_GSO_NEW,I9100_GSO_DECIDING,I9100_GSO_LEGACY,
++      I9100_GSO_SINGLE,I9100_GSO_FAILED};
++enum {I9100_GSOP_FREE,I9100_GSOP_CREATING,I9100_GSOP_LIVE,
++      I9100_GSOP_RETIRING};
++static volatile uint32_t single_state;
++static volatile uint32_t single_op;
++static volatile i9100_peripheral_native *single_owner;
++static volatile i9100_peripheral_native *single_build;
++static volatile uint32_t single_latch;
++static volatile int single_failure;
++/* Defined after struct i9100_peripheral_native: the registered /
++ * constructing parent-domain span checks need its full sizeof. */
++static int single_out_ok(i9100_peripheral_native **out);
++static int single_fail(int rc)
++{
++ __sync_lock_test_and_set(&single_failure,rc);
++ __sync_lock_test_and_set(&single_state,I9100_GSO_FAILED);
++ return rc;
++}
++static int single_decide(void)
++{
++ uint32_t s=__sync_fetch_and_add(&single_state,0);
++ if(s==I9100_GSO_DECIDING)return I9100_GSH_BUSY;
++ if(s==I9100_GSO_FAILED)
++  return __sync_fetch_and_add(&single_failure,0);
++ if(s==I9100_GSO_SINGLE||s==I9100_GSO_LEGACY){
++  /* Latched configuration: re-run the strict parse on EVERY valid
++   * request - an absent boot arg cannot appear, a present byte must
++   * equal the latched encoding, and a SINGLE authority additionally
++   * requires the strict shared=1 parse to still hold ON. */
++  unsigned value=0;
++  int present=PE_parse_boot_argn("i9100gpio2single",&value,
++                                 sizeof(value));
++  uint32_t enc=present?value+1U:0U;
++  if(enc!=__sync_fetch_and_add(&single_latch,0)||value>1U)
++   return single_fail(I9100_GPIO_ARGUMENT);
++  if(s==I9100_GSO_SINGLE){
++   unsigned shared=0;
++   if(!PE_parse_boot_argn("i9100gpio2shared",&shared,sizeof(shared))||
++      shared!=1U||i9100_gpio2_shared_state()!=I9100_GSH_ON)
++    return single_fail(I9100_GPIO_ARGUMENT);
++  }
++  return 0;
++ }
++ if(!__sync_bool_compare_and_swap(&single_state,I9100_GSO_NEW,
++                                  I9100_GSO_DECIDING))return I9100_GSH_BUSY;
++ int rc=0;unsigned value=0;
++ if(PE_parse_boot_argn("i9100gpio2single",&value,sizeof(value))){
++  __sync_lock_test_and_set(&single_latch,value+1U);
++  if(value==1U){
++   rc=gpio2_shared_decide(); /* strict shared=1 parse + real prepare */
++   if(!rc&&i9100_gpio2_shared_state()!=I9100_GSH_ON)rc=I9100_GPIO_ARGUMENT;
++   if(rc==I9100_GSH_BUSY){__sync_bool_compare_and_swap(&single_state,
++                          I9100_GSO_DECIDING,I9100_GSO_NEW);return rc;}
++  }else if(value)rc=I9100_GPIO_ARGUMENT;
++ }else __sync_lock_test_and_set(&single_latch,0);
++ uint32_t next=rc?I9100_GSO_FAILED:(value==1U?I9100_GSO_SINGLE:I9100_GSO_LEGACY);
++ __sync_lock_test_and_set(&single_failure,rc);
++ __sync_bool_compare_and_swap(&single_state,I9100_GSO_DECIDING,next);
++ return rc;
++}
++static int single_active(void)
++{return __sync_fetch_and_add(&single_state,0)==I9100_GSO_SINGLE;}
++/* Reservation return paths are only reached AFTER dispose() fully
++ * returned, so allocator/lock-free callbacks inside the unwind still
++ * observe CREATING and a reentrant create keeps seeing BUSY. */
++static int single_abort_create(int single,i9100_peripheral_native *c,int rc)
++{
++ if(single){
++  if(c)__sync_bool_compare_and_swap(&single_build,c,
++       (i9100_peripheral_native *)0);
++  __sync_bool_compare_and_swap(&single_op,I9100_GSOP_CREATING,
++                               I9100_GSOP_FREE);
++ }
++ return rc;
++}
++static int single_unretire(int single,int rc)
++{
++ if(single)__sync_bool_compare_and_swap(&single_op,I9100_GSOP_RETIRING,
++                                        I9100_GSOP_LIVE);
++ return rc;
++}
+ enum {MAP_GPIO0,MAP_GPIO1,MAP_GPZ,MAP_CMU,MAP_GIC,MAP_I2C1,MAP_I2C6,MAP_I2C7,MAP_UART0,MAP_SDIO3,MAP_COUNT};
+ struct native_i2c {
+  struct i9100_peripheral_native *context;unsigned index,live;
+@@ -271,6 +398,37 @@
+ {return l&&!l->owned&&(!l->self||l->self==(uintptr_t)l);}
+ static bool ranges_overlap(uintptr_t a,size_t an,uintptr_t b,size_t bn)
+ {return a>~(uintptr_t)0-an||b>~(uintptr_t)0-bn||(a+an>b&&b+bn>a);}
++/* Output-slot qualification shared by create(result) and
++ * destroy(owner): real pointer alignment, an exclusive end that
++ * cannot wrap, never a control-cell alias, and no byte overlap with
++ * a registered live/retiring (single_owner) or constructing
++ * (single_build) parent domain. Any failure rejects BEFORE the
++ * first dereference - misaligned reads never reach the CPU. */
++static int single_out_ok(i9100_peripheral_native **out)
++{
++ uintptr_t a=(uintptr_t)out;
++ if(a&(alignof(i9100_peripheral_native *)-1))return 0;
++ if(a>~(uintptr_t)0-sizeof(*out))return 0;
++ if(ranges_overlap(a,sizeof(*out),(uintptr_t)&single_state,
++                   sizeof(single_state))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_op,
++                   sizeof(single_op))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_owner,
++                   sizeof(single_owner))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_build,
++                   sizeof(single_build))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_latch,
++                   sizeof(single_latch))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_failure,
++                   sizeof(single_failure)))return 0;
++ i9100_peripheral_native *o=(i9100_peripheral_native *)
++    __sync_fetch_and_add(&single_owner,0);
++ if(o&&ranges_overlap(a,sizeof(*out),(uintptr_t)o,sizeof(*o)))return 0;
++ i9100_peripheral_native *b=(i9100_peripheral_native *)
++    __sync_fetch_and_add(&single_build,0);
++ if(b&&ranges_overlap(a,sizeof(*out),(uintptr_t)b,sizeof(*b)))return 0;
++ return 1;
++}
+ static bool lease_outputs_valid(i9100_peripheral_native *c,i9100_native_transport_lease *l,const void *out,size_t size)
+ {return c&&l&&out&&!ranges_overlap((uintptr_t)l,sizeof(*l),(uintptr_t)c,sizeof(*c))&&
+  !ranges_overlap((uintptr_t)l,sizeof(*l),(uintptr_t)out,size)&&
+@@ -314,13 +472,31 @@
+ }
+ int i9100_peripheral_native_create(int enabled,i9100_peripheral_native **result)
+ {
+- if(!result)return I9100_GPIO_ARGUMENT;*result=0;if(enabled!=1)return I9100_GPIO_DISABLED;
++ /* The output slot is qualified BEFORE its first dereference: real
++  * alignment, exclusive end, no control-cell alias and no overlap
++  * with a registered live/constructing/retiring parent domain. A
++  * non-empty valid slot is refused without being overwritten - the
++  * same standard for the disabled, IRQ-off, invalid and decide-
++  * failure exits, so a live owner entry can never be clobbered. */
++ if(!result||!single_out_ok(result))return I9100_GPIO_ARGUMENT;
++ if(*result)return I9100_GPIO_ARGUMENT;
++ if(enabled!=1)return I9100_GPIO_DISABLED; /* create(0): no decision, zero alloc */
+  if(!ml_get_interrupts_enabled()||i9100_u1_profile_validate())return I9100_GPIO_ARGUMENT;
+- i9100_peripheral_native *c=(i9100_peripheral_native *)IOMalloc(sizeof(*c));if(!c)return I9100_GPIO_BUSY;
++ {int derr=single_decide();if(derr)return derr;}
++ int single=single_active();
++ if(single){
++  if(ml_at_interrupt_context())return I9100_GPIO_ARGUMENT;
++  if(!__sync_bool_compare_and_swap(&single_op,I9100_GSOP_FREE,
++                                   I9100_GSOP_CREATING))return I9100_GPIO_BUSY;
++ }
++ i9100_peripheral_native *c=(i9100_peripheral_native *)IOMalloc(sizeof(*c));if(!c)return single_abort_create(single,0,I9100_GPIO_BUSY);
++ if(single)__sync_bool_compare_and_swap(&single_build,
++   (i9100_peripheral_native *)0,c); /* constructing span now visible to
++   * output-slot qualification until publish/abort clears it */
+  memset(c,0,sizeof(*c));c->gpio_lock=IOLockAlloc();c->clock_lock=IOLockAlloc();c->irq_lock=IOSimpleLockAlloc();
+- if(!c->gpio_lock||!c->clock_lock||!c->irq_lock){dispose(c);return I9100_GPIO_BUSY;}
++ if(!c->gpio_lock||!c->clock_lock||!c->irq_lock){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
+  const uint32_t addresses[MAP_COUNT]={0x11400000U,0x11000000U,0x03860000U,0x10030000U,0x10490000U,0x13870000U,0x138c0000U,0x138d0000U,0x13800000U,0x12540000U};
+- for(unsigned n=0;n<MAP_COUNT;n++)if(!map(c,n,addresses[n],n==MAP_CMU?65536U:4096U)){dispose(c);return I9100_GPIO_BUSY;}
++ for(unsigned n=0;n<MAP_COUNT;n++)if(!map(c,n,addresses[n],n==MAP_CMU?65536U:4096U)){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
+  i9100_gpio_io gpio={c,gpio_read,gpio_write,gpio_lock,gpio_unlock};
+  i9100_clock_io clocks={c,clock_read,clock_write,clock_lock,clock_unlock};
+  i9100_irq_io irqs={c,irq_read,irq_write,irq_enter,irq_leave};uint32_t allowed[8];i9100_u1_irq_whitelist(allowed);
+@@ -328,35 +504,77 @@
+  if(i9100_gpio_broker_init(&c->gpio,&gpio,i9100_u1_banks,I9100_BANK_COUNT)||
+     i9100_clock_init(&c->clocks,&clocks,i9100_u1_gates,I9100_GATE_COUNT)||
+     i9100_irq_registry_init(&c->irqs,&irqs,allowed)||
+-    i9100_cascade_init(&c->eint,&eint,I9100_CASCADE_EINT,0,(1U<<21)|(1U<<22))){dispose(c);return I9100_GPIO_ARGUMENT;}
++    i9100_cascade_init(&c->eint,&eint,I9100_CASCADE_EINT,0,(1U<<21)|(1U<<22))){dispose(c);return single_abort_create(single,c,I9100_GPIO_ARGUMENT);}
+  for(unsigned n=0;n<3;n++){
+   native_i2c *b=&c->buses[n];b->context=c;b->index=n;b->outer=IOLockAlloc();b->controller=IOLockAlloc();
+-  if(!b->outer||!b->controller){dispose(c);return I9100_GPIO_BUSY;}
++  if(!b->outer||!b->controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
+  }
+  c->uart.context=c;c->uart.outer=IOLockAlloc();c->uart.controller=IOLockAlloc();
+- if(!c->uart.outer||!c->uart.controller){dispose(c);return I9100_GPIO_BUSY;}
++ if(!c->uart.outer||!c->uart.controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
+  c->sdio.context=c;c->sdio.outer=IOLockAlloc();c->sdio.controller=IOLockAlloc();
+- if(!c->sdio.outer||!c->sdio.controller){dispose(c);return I9100_GPIO_BUSY;}
+- {int derr=gpio2_shared_decide();if(derr){dispose(c);return derr;}}
++ if(!c->sdio.outer||!c->sdio.controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++ {int derr=gpio2_shared_decide();if(derr){dispose(c);return single_abort_create(single,c,derr);}}
+  if(i9100_gpio_broker_enable(&c->gpio,1)||i9100_clock_enable(&c->clocks,1)||i9100_irq_registry_enable(&c->irqs,1)||i9100_cascade_enable(&c->eint,1))
+-  {dispose(c);return I9100_GPIO_BUSY;}
++  {dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++ if(single){
++  /* publish the ACTUAL context pointer atomically before flipping
++   * LIVE - CAS is a full barrier so the owner store is ordered
++   * before any observer can see LIVE */
++  __sync_bool_compare_and_swap(&single_owner,
++    (i9100_peripheral_native *)0,c);
++  __sync_bool_compare_and_swap(&single_build,c,
++    (i9100_peripheral_native *)0);
++  __sync_bool_compare_and_swap(&single_op,I9100_GSOP_CREATING,I9100_GSOP_LIVE);}
+  *result=c;return 0;
+ }
+ int i9100_peripheral_native_destroy(i9100_peripheral_native **owner)
+ {
+- if(!owner||!*owner)return I9100_GPIO_ARGUMENT;i9100_peripheral_native *c=*owner;
++ /* Same output-slot qualification as create: an owner slot that is
++  * misaligned, wrapping, a control-cell alias or inside a registered
++  * parent domain is refused before its first dereference - and a
++  * slot living inside the object it names can never reach dispose,
++  * so *owner=0 can never write into freed memory. */
++ if(!owner||!single_out_ok(owner))return I9100_GPIO_ARGUMENT;
++ i9100_peripheral_native *c=*owner;if(!c)return I9100_GPIO_ARGUMENT;
++ if(ranges_overlap((uintptr_t)owner,sizeof(*owner),(uintptr_t)c,
++                   sizeof(*c)))return I9100_GPIO_ARGUMENT;
++ /* The authority lifecycle exists while the reservation is held -
++   * CREATING/LIVE/RETIRING - regardless of any later FAILED decision
++   * record: a registered owner must always finish the real atomic
++   * teardown (never silently demoted to the legacy branch by a
++   * config error). */
++ int single=__sync_fetch_and_add(&single_op,0)!=I9100_GSOP_FREE;
++ if(single){
++  /* RETIRING atomically pins the whole teardown: the caller must be
++   * the ACTUAL registered owner and the slot must be LIVE. Any
++   * allocator/free/retire callback inside the sequence still rejects
++   * a new create. A pointer that is not the registered owner fails
++   * here; forged lookalike pointers remain the caller-serialized /
++   * UAF responsibility documented on the API. */
++  if((i9100_peripheral_native *)__sync_fetch_and_add(&single_owner,0)!=c||
++     !__sync_bool_compare_and_swap(&single_op,I9100_GSOP_LIVE,
++                                   I9100_GSOP_RETIRING))return I9100_GPIO_BUSY;
++ }
+  if(__sync_fetch_and_add(&c->gpio2_op,0)!=(uint32_t)I9100_GOP_IDLE)
+-  return I9100_GPIO_BUSY;
+- if(__sync_fetch_and_add(&c->children,0))return I9100_GPIO_BUSY;
+- if(c->uart.live||c->uart.allowed_owner)return I9100_GPIO_BUSY;
+- if(c->sdio.live||c->sdio.allowed_owner)return I9100_GPIO_BUSY;
+- for(unsigned n=0;n<3;n++)if(c->buses[n].live)return I9100_GPIO_BUSY;
+- if(c->gpio2_ticket.magic)return I9100_GPIO_BUSY;
+- int e=i9100_cascade_enable(&c->eint,0);if(e)return e;
+- e=i9100_irq_registry_enable(&c->irqs,0);if(e){(void)i9100_cascade_enable(&c->eint,1);return e;}
++  return single_unretire(single,I9100_GPIO_BUSY);
++ if(__sync_fetch_and_add(&c->children,0))return single_unretire(single,I9100_GPIO_BUSY);
++ if(c->uart.live||c->uart.allowed_owner)return single_unretire(single,I9100_GPIO_BUSY);
++ if(c->sdio.live||c->sdio.allowed_owner)return single_unretire(single,I9100_GPIO_BUSY);
++ for(unsigned n=0;n<3;n++)if(c->buses[n].live)return single_unretire(single,I9100_GPIO_BUSY);
++ if(c->gpio2_ticket.magic)return single_unretire(single,I9100_GPIO_BUSY);
++ int e=i9100_cascade_enable(&c->eint,0);if(e)return single_unretire(single,e);
++ e=i9100_irq_registry_enable(&c->irqs,0);if(e){(void)i9100_cascade_enable(&c->eint,1);return single_unretire(single,e);}
+  e=i9100_gpio_broker_enable(&c->gpio,0);if(!e)e=i9100_clock_enable(&c->clocks,0);
+- if(e){(void)i9100_cascade_enable(&c->eint,1);(void)i9100_irq_registry_enable(&c->irqs,1);(void)i9100_gpio_broker_enable(&c->gpio,1);return e;}
+- dispose(c);*owner=0;return 0;
++ if(e){(void)i9100_cascade_enable(&c->eint,1);(void)i9100_irq_registry_enable(&c->irqs,1);(void)i9100_gpio_broker_enable(&c->gpio,1);return single_unretire(single,e);}
++ dispose(c);*owner=0;
++ if(single){
++  /* LAST step: the owner cell is revoked atomically only after the
++   * complete disable/dispose - the CAS publishes FREE only after the
++   * context is unreachable */
++  __sync_bool_compare_and_swap(&single_owner,c,
++    (i9100_peripheral_native *)0);
++  __sync_bool_compare_and_swap(&single_op,I9100_GSOP_RETIRING,I9100_GSOP_FREE);}
++ return 0;
+ }
+ struct i9100_gpio_broker *i9100_peripheral_native_gpio(i9100_peripheral_native *c){return c?&c->gpio:0;}
+ struct i9100_clock_gates *i9100_peripheral_native_clocks(i9100_peripheral_native *c){return c?&c->clocks:0;}
