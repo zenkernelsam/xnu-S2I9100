@@ -37,11 +37,11 @@ static void i9100_notes_keyboard_transform_code(uint8_t *out,uint32_t slide)
  memcpy(out,bytes,sizeof(bytes));
  i9100_notes_background_mov(out+0x54,12,0x32f33611U+slide);
  i9100_notes_background_mov(out+0x6a,2,0x333a5768U+slide);
- i9100_notes_background_mov(out+0x72,12,0x333a0ad5U+slide);
+ i9100_notes_background_mov(out+0x72,12,0x333a0ad4U+slide);
  i9100_notes_background_mov(out+0xa0,2,0x333afe31U+slide);
- i9100_notes_background_mov(out+0xa8,12,0x333a0ad5U+slide);
+ i9100_notes_background_mov(out+0xa8,12,0x333a0ad4U+slide);
  i9100_notes_background_mov(out+0x110,1,0x333afe7cU+slide);
- i9100_notes_background_mov(out+0x140,12,0x333a0aa5U+slide);
+ i9100_notes_background_mov(out+0x140,12,0x333a0aa4U+slide);
  uint32_t target=0x330333d5U+slide;memcpy(out+0x180,&target,4);
 }
 static int i9100_notes_keyboard_transform_prepare(proc_t p,uint32_t slide)

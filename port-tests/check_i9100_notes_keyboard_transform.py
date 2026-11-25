@@ -86,6 +86,14 @@ for n,cc in enumerate(commands):
  r=subprocess.run(cc,text=True,capture_output=True);(out/f'command-{n}.log').write_text(r.stdout+r.stderr);r.check_returncode()
  if r.stdout:print(r.stdout.strip())
 production=(out/'code.bin').read_bytes();template=(out/'template.bin').read_bytes()
+def decode_mov(at):
+ values=[]
+ for n in range(2):
+  a,b=struct.unpack_from('<2H',production,at+n*4)
+  values.append((a&15)<<12 | ((a>>10)&1)<<11 | ((b>>12)&7)<<8 | b&255)
+ return values[0]|values[1]<<16
+for at,va in ((0x72,0x333a0ad4),(0xa8,0x333a0ad4),(0x140,0x333a0aa4)):
+ assert decode_mov(at)==va+0x1d6f000,'Original dispatch is ARM; Thumb bit would corrupt r0 output'
 patches=set()
 for at in (0x54,0x6a,0x72,0xa0,0xa8,0x110,0x140):patches.update(range(at,at+8))
 patches.update(range(0x180,0x184))
@@ -113,8 +121,8 @@ with (root/'assets/ios6-extract/dyld_cache6_armv7').open('rb') as f,mmap.mmap(f.
     x=v>>(n*16)&65535
     struct.pack_into('<HH',emitted,pos+n*4,(0xf2c0 if n else 0xf240)|((x>>12)&15)|((x>>11&1)<<10),
      ((x>>8&7)<<12)|(reg<<8)|(x&255))
-  for at,reg,va in ((0x54,12,0x32f33611),(0x6a,2,0x333a5768),(0x72,12,0x333a0ad5),
-   (0xa0,2,0x333afe31),(0xa8,12,0x333a0ad5),(0x110,1,0x333afe7c),(0x140,12,0x333a0aa5)):
+  for at,reg,va in ((0x54,12,0x32f33611),(0x6a,2,0x333a5768),(0x72,12,0x333a0ad4),
+   (0xa0,2,0x333afe31),(0xa8,12,0x333a0ad4),(0x110,1,0x333afe7c),(0x140,12,0x333a0aa4)):
    mov32(at,reg,va)
   struct.pack_into('<I',emitted,0x180,0x330333d5);u.mem_write(0x100000,bytes(emitted))
   sp=0x11e000;u.reg_write(UC_ARM_REG_SP,sp);u.reg_write(UC_ARM_REG_R7,sp+0xe8)
@@ -142,11 +150,13 @@ with (root/'assets/ios6-extract/dyld_cache6_armv7').open('rb') as f,mmap.mmap(f.
    if address==0x32f33610:
     assert u.reg_read(UC_ARM_REG_R0)==0x101800;ret(0x101900)
    elif address==0x333a0ad4:
+    assert not u.reg_read(UC_ARM_REG_CPSR)&32,'Dispatch must enter ARM'
     sel=u.reg_read(UC_ARM_REG_R2);dst=u.reg_read(UC_ARM_REG_R0)
     if sel==0x333a5768:u.mem_write(dst,struct.pack('<4f',0,0,parentw,parenth))
     else:assert sel==0x333afe31;u.mem_write(dst,struct.pack('<6f',*transform))
     ret(dst)
    elif address==0x333a0aa4:
+    assert not u.reg_read(UC_ARM_REG_CPSR)&32,'Dispatch must enter ARM'
     assert u.reg_read(UC_ARM_REG_R0)==0x101800 and u.reg_read(UC_ARM_REG_R1)==0x333afe7c
     a,b=struct.unpack('<2f',struct.pack('<2I',u.reg_read(UC_ARM_REG_R2),u.reg_read(UC_ARM_REG_R3)))
     rest=struct.unpack('<4f',u.mem_read(u.reg_read(UC_ARM_REG_SP),16))
