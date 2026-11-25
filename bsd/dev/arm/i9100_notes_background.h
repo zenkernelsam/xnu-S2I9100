@@ -15,6 +15,7 @@ static void i9100_notes_background_mov(uint8_t *out,unsigned reg,uint32_t value)
   memcpy(out+n*4,pair,4);
  }
 }
+#include "i9100_notes_keyboard_transform.h"
 static void i9100_notes_background_code(uint8_t out[64],uint32_t header,uint32_t slide)
 {
  /* Independent encoding: port-tests/notes-navbar-template.s. Original
@@ -134,6 +135,7 @@ static int i9100_notes_background_prepare(proc_t p,unsigned pc,unsigned cpsr)
  if(kr!=KERN_SUCCESS){d[8]=13;goto restore;}
  d[11]=d[15]=1;OSMemoryBarrier();d[1]=2;
  error=i9100_notes_keyboard_width_prepare(p,slide);
+ if(!error)error=i9100_notes_keyboard_transform_prepare(p,slide);
  i9100_notes_background_guard=0;return error;
 restore:
  for(unsigned n=0;n<2;n++)if(touched&(1U<<n)){

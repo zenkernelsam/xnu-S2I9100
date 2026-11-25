@@ -37,6 +37,7 @@ static unsigned header=0x10000,slide=0x76c000;
 static unsigned threads=1,irq,masked,preempt,enabled=1,copycount,protectcount,failcopy,failprotect,badsite,writes,removes;
 static uint8_t sitebytes[8],artbytes[8],generated[168];
 static uint32_t widths[3]={0x43a00000,0x43a00000,0x43a00000};
+static uint8_t transformsite[12]={0x45,0xf2,4,0x20,0,0x22,0xc0,0xf2,0x7a,0x60,0,0x23};
 static const uint8_t originalbytes[8]={0x42,0xf2,0x8a,0x60,0x4f,0xf0,0x7e,0x55};
 static const uint8_t originalart[8]={0x10,0x46,0xc7,0xf7,0x4b,0xbe,0x00,0xbf};
 static void *current_task(void){return (void*)1;}
@@ -64,6 +65,8 @@ static int copyin(uint32_t at,void *dest,unsigned size){
  else if(at==0x333ae22c+slide){assert(size==29);memcpy(dest,"setPreferredSharedImageScale:",29);}
  else if(at==0x3310e9c4+slide){assert(size==8);uint8_t p[8]={0x10,0x46,0x79,0xf6,0x87,0xbf,0,0xbf};memcpy(dest,p,8);}
  else if(at==0x32f85e94+slide){assert(size==8);memcpy(dest,artbytes,8);}
+ else if(at==0x330333c8+slide){assert(size==12);memcpy(dest,transformsite,size);}
+ else if(at==0x32f48968+slide){assert(size==8);uint8_t p[8]={0xf0,0xb5,3,0xaf,0x2d,0xe9,0,0x0d};memcpy(dest,p,size);}
  else if(at==0x32fa98f8+slide || at==0x3302f748+slide || at==0x3303b6cc+slide){
   assert(size==4);unsigned n=at==0x32fa98f8+slide?0:at==0x3302f748+slide?1:2;memcpy(dest,&widths[n],4);}
  else{assert(at==header+0x1bb4a && size==8);memcpy(dest,sitebytes,8);if(badsite)((uint8_t*)dest)[0]^=1;}
@@ -75,7 +78,8 @@ static int copyout(const void *src,uint32_t at,unsigned size){
  if(at==0x32fa98f8+slide || at==0x3302f748+slide || at==0x3303b6cc+slide){
   assert(size==4);unsigned n=at==0x32fa98f8+slide?0:at==0x3302f748+slide?1:2;memcpy(&widths[n],src,4);return 0;}
  writes++;
- if(at==0x100000){assert(size==168);memcpy(generated,src,size);}
+ if(at==0x100000){assert(size==168||size==388);if(size==168)memcpy(generated,src,size);}
+ else if(at==0x330333c8+slide){assert(size==8);memcpy(transformsite,src,size);}
  else if(at==0x32f85e94+slide){assert(size==8);memcpy(artbytes,src,size);}
  else{assert(at==header+0x1bb4a && size==8);memcpy(sitebytes,src,size);}
  return writes==failcopy?14:0;}
@@ -84,19 +88,21 @@ static int vm_map_protect(vm_map_t map,uint32_t begin,uint32_t end,unsigned prot
  assert(prot==5 || prot==19);protectcount++;return protectcount==failprotect?2:0;}
 static int vm_map_remove(vm_map_t map,uint32_t begin,uint32_t end,unsigned flags){
  assert(map==1 && begin==0x100000 && end==begin+4096 && !flags);removes++;return 0;}
-static void flush_dcache(uint32_t at,unsigned size,int phys){assert(!phys && (size==168||size==8||size==4));(void)at;}
+static void flush_dcache(uint32_t at,unsigned size,int phys){assert(!phys && (size==168||size==388||size==8||size==4));(void)at;}
 static void invalidate_icache(uint32_t at,unsigned size,int phys){flush_dcache(at,size,phys);}
 #include "i9100_notes_background.h"
 static void reset(void){
  memset((void*)i9100_notes_background_diag,0,sizeof(i9100_notes_background_diag));i9100_notes_background_diag[0]=2;i9100_notes_background_guard=0;
  for(unsigned n=0;n<3;n++)widths[n]=0x43a00000;
+ uint8_t tx[12]={0x45,0xf2,4,0x20,0,0x22,0xc0,0xf2,0x7a,0x60,0,0x23};memcpy(transformsite,tx,12);
  threads=enabled=1;irq=masked=preempt=copycount=protectcount=failcopy=failprotect=badsite=writes=removes=0;memcpy(sitebytes,originalbytes,8);memcpy(artbytes,originalart,8);}
 int main(int argc,char **argv){
  assert(argc==2);struct proc p={42,(void*)1,7,"MobileNotes",{0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}};
  reset();assert(!i9100_notes_background_prepare(&p,0x399e8e00,16));
- assert(i9100_notes_background_diag[1]==2 && i9100_notes_background_diag[15]==1 && writes==3 && !removes);
+ assert(i9100_notes_background_diag[1]==2 && i9100_notes_background_diag[15]==1 &&
+  i9100_notes_keyboard_transform_diag[1]==2 && writes==5 && !removes);
  FILE *f=fopen(argv[1],"wb");assert(f);assert(fwrite(generated,1,168,f)==168);fclose(f);
- i9100_notes_background_prepare(&p,0x399e8e00,16);assert(writes==3);
+ i9100_notes_background_prepare(&p,0x399e8e00,16);assert(writes==5);
  for(unsigned mode=0;mode<7;mode++){reset();
   if(mode==0)threads=2;if(mode==1)irq=1;if(mode==2)masked=1;
   if(mode==3)preempt=1;if(mode==4)enabled=0;
