@@ -123,10 +123,12 @@ CONTRACT_HEADERS = ("i9100_gpio2_shared.h", "i9100_gpio_broker.h",
                     "i9100_i2c_samsung.h", "i9100_uart_bluetooth.h",
                     "i9100_sdio.h")
 SCENARIOS = ("borrow-children", "borrow-out-qualify", "release-qualify",
-             "borrow-window-busy", "borrow-create-reentry",
-             "borrow-retire-reentry", "borrow-failed-live",
-             "borrow-failed-initial", "borrow-exhaust", "borrow-irq")
-TSAN_CASES = ("tsan-borrow-window", "tsan-retire-vs-borrow")
+             "borrow-window-busy", "borrow-window-real",
+             "borrow-create-reentry", "borrow-retire-reentry",
+             "borrow-failed-live", "borrow-failed-initial",
+             "borrow-exhaust", "borrow-irq")
+TSAN_CASES = ("tsan-borrow-window", "tsan-borrow-window-real",
+              "tsan-retire-vs-borrow")
 EXPECTED_LOGS = {"smoke-off-owner-tests.log": ("SMOKE off-owner ok",)}
 for _s in SCENARIOS:
     EXPECTED_LOGS["scenario-" + _s + "-tests.log"] = (
@@ -281,8 +283,15 @@ def main():
                     default=R119_CLOSURE,
                     help="R119 closure json - explicit provenance for "
                          "the base link (kernel 5c95f72a)")
+    ap.add_argument("--closure-round", default="R121",
+                    help="Round that OWNS the compile closure/staged "
+                         "operand (default R121); the model receipt "
+                         "round (--round) and the closure round are "
+                         "verified as separate identities - the "
+                         "closure json's round field must equal this")
     a = ap.parse_args()
     allowed = real_round_root(a.round)
+    closure_allowed = real_round_root(a.closure_round)
     if a.stage_dir:
         STAGE = Path(a.stage_dir)
         if not STAGE.is_absolute():
@@ -481,10 +490,19 @@ def main():
         fail("staged SHA map drift vs live staged bytes")
 
     # ---- compile closure: command/.d/.o bytes, dep maps ------------
+    # model_round and closure_round are separate identities: the
+    # closure json belongs to --closure-round (its recorded stage
+    # dir/replay scratch live under THAT round), while this round's
+    # canonical staged source must carry byte-identical content.
     clo = load_json(a.closure, "closure json")
-    if clo.get("round") != a.round:
-        fail("closure round %r != --round %r"
-             % (clo.get("round"), a.round))
+    if clo.get("round") != a.closure_round:
+        fail("closure round %r != --closure-round %r"
+             % (clo.get("round"), a.closure_round))
+    closure_stage = (closure_allowed / "staged").resolve()
+    if not (closure_stage / STAGE_UNIT).is_file() or \
+            sha_path(closure_stage / STAGE_UNIT) != \
+            sha_path(STAGE / STAGE_UNIT):
+        fail("model staged bytes != closure-round canonical staged")
     units = clo.get("units", {})
     roles = clo.get("role", {})
     if set(units) != {STAGE_UNIT} or set(roles) != {STAGE_UNIT}:
@@ -508,21 +526,24 @@ def main():
         fail("closure original_sources != live production bytes")
     if clo.get("staged_sources") != {STAGE_UNIT: staged_now}:
         fail("closure staged_sources != live staged bytes")
-    if clo.get("stage_dir") != str(STAGE.relative_to(ROOT)):
-        fail("closure stage_dir drift vs this round's canonical stage")
-    # R121 compiles the canonical staged file IN PLACE: the recorded
-    # compile-stage dir/sources must be the canonical stage itself and
-    # the replay scratch must live inside this round root - no repo
-    # out/ source copy anywhere.
-    if clo.get("compile_stage_dir") != str(STAGE.relative_to(ROOT)) or \
+    if clo.get("stage_dir") != str(closure_stage.relative_to(ROOT)):
+        fail("closure stage_dir drift vs closure-round canonical "
+             "stage")
+    # The closure round compiles ITS canonical staged file IN PLACE:
+    # the recorded compile-stage dir/sources must be that round's
+    # canonical stage and the replay scratch must live inside the
+    # CLOSURE round root - no repo out/ source copy anywhere.
+    if clo.get("compile_stage_dir") != \
+            str(closure_stage.relative_to(ROOT)) or \
             clo.get("compile_stage_sources") != \
             {STAGE_UNIT: staged_now}:
         fail("closure compile-stage != canonical staged bytes")
     replay_dir = clo.get("replay_scratch_dir")
     if not replay_dir or not str(replay_dir).startswith(
-            str(allowed.relative_to(ROOT)) + "/"):
-        fail("closure replay scratch is not inside this round root")
-    if not (allowed / Path(replay_dir).name).is_dir():
+            str(closure_allowed.relative_to(ROOT)) + "/"):
+        fail("closure replay scratch is not inside the closure "
+             "round root")
+    if not (closure_allowed / Path(replay_dir).name).is_dir():
         fail("closure replay scratch dir missing on disk")
     evdir = inside(ROOT / clo["evidence_dir"], "closure evidence dir")
     live_gate_h = sha_path(PLATFORM / "i9100_gpio2_shared.h")
@@ -571,14 +592,15 @@ def main():
                          % (unit, tag, path))
                 if sha_path(p) != recorded:
                     fail("%s %s dep drifted: %s" % (unit, tag, path))
-        if after.get(str((STAGE / unit).resolve())) != \
+        if after.get(str((closure_stage / unit).resolve())) != \
                 staged_now:
-            fail("%s .d does not bind the live staged source" % unit)
+            fail("%s .d does not bind the closure-round live staged "
+                 "source" % unit)
         src_ops = [t for t in rec["command"]
                    if str(t).endswith("/" + unit)]
-        if src_ops != [str(STAGE / unit)]:
-            fail("%s compile argv does not carry the canonical "
-                 "staged source operand" % unit)
+        if src_ops != [str(closure_stage / unit)]:
+            fail("%s compile argv does not carry the closure-round "
+                 "canonical staged source operand" % unit)
         if any("/out/" in str(t).replace("\\", "/")
                for t in rec["command"]
                if str(t).endswith("/" + unit)):

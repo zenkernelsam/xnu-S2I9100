@@ -178,5 +178,25 @@ extern "C" thread_t current_thread(void){return &ad_thread_tag;}
 #ifndef I9100_BORROW_STAGED_NATIVE
 #error "I9100_BORROW_STAGED_NATIVE undefined - compile via check_i9100_gpio2_parent_borrow.py (-include <round>/staged/config/parent-borrow-stage.h)"
 #endif
+/* R122 F13: host-only REAL-atomic observer for the staged TU. The
+ * wrapper executes the real __sync builtin first - the CAS, its full
+ * barrier and every other atomic keep exact production semantics;
+ * only a SUCCESSFUL CAS on an observer-registered exact address
+ * additionally invokes the test hook after the real write is already
+ * visible. No production callback is added, no function is cloned
+ * and no extra synchronization is inserted into kernel code: the
+ * macro is scoped to this include only and the hook lives entirely
+ * on the host side. ad_observed_cas is defined BEFORE the macro so
+ * its own builtin call is never re-wrapped. */
+static const volatile void *ad_cas_observe_target;
+static void (*ad_cas_observe_hook)(uintptr_t,uintptr_t);
+template<class T,class O,class N>
+static bool ad_observed_cas(T *p,O o,N n)
+{bool rc=__sync_bool_compare_and_swap(p,o,n);
+ if(rc&&(const volatile void *)p==ad_cas_observe_target&&
+    ad_cas_observe_hook)ad_cas_observe_hook((uintptr_t)o,(uintptr_t)n);
+ return rc;}
+#define __sync_bool_compare_and_swap(p,o,n) ad_observed_cas(p,o,n)
 #include I9100_BORROW_STAGED_NATIVE
+#undef __sync_bool_compare_and_swap
 #endif

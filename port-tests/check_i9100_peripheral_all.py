@@ -382,13 +382,13 @@ def main():
                 continue
             if test == "i9100_gpio2_parent_borrow_test.cpp":
                 sdk = REPO / "port-tests/offline-native-sdk"
-                cfg = ROOT / "_relay/rounds/R121/staged/config" \
+                cfg = ROOT / "_relay/rounds/R122/staged/config" \
                             / "parent-borrow-stage.h"
                 if not cfg.is_file():
                     raise RuntimeError(
                         "parent-borrow stage config missing - run "
-                        "check_i9100_gpio2_parent_borrow.py --round R121 "
-                        "first to stage the R121 delta evidence")
+                        "check_i9100_gpio2_parent_borrow.py --round R122 "
+                        "first to stage the R122 delta evidence")
                 flags = ["-O1", "-Wall", "-Wextra", "-Werror", "-fno-pie",
                          "-fsanitize=address,undefined",
                          "-fno-sanitize-recover=all",
@@ -417,6 +417,7 @@ def main():
                       "smoke-off-owner-tests", cwd=str(REPO / "port-tests"))
                 for scenario in ("borrow-children", "borrow-out-qualify",
                                  "release-qualify", "borrow-window-busy",
+                                 "borrow-window-real",
                                  "borrow-create-reentry",
                                  "borrow-retire-reentry",
                                  "borrow-failed-live",

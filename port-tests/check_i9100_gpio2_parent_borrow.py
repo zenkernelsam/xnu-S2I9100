@@ -42,10 +42,12 @@ PARENT_HEADER = "i9100_peripheral_parent.h"
 PLATFORM_REL = "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform"
 ROOT = ob.ROOT
 SCENARIOS = ["borrow-children", "borrow-out-qualify", "release-qualify",
-             "borrow-window-busy", "borrow-create-reentry",
-             "borrow-retire-reentry", "borrow-failed-live",
-             "borrow-failed-initial", "borrow-exhaust", "borrow-irq"]
-TSAN_CASES = ["tsan-borrow-window", "tsan-retire-vs-borrow"]
+             "borrow-window-busy", "borrow-window-real",
+             "borrow-create-reentry", "borrow-retire-reentry",
+             "borrow-failed-live", "borrow-failed-initial",
+             "borrow-exhaust", "borrow-irq"]
+TSAN_CASES = ["tsan-borrow-window", "tsan-borrow-window-real",
+              "tsan-retire-vs-borrow"]
 C_SOURCES = ["i9100_gpio_broker.c", "i9100_clock_gates.c",
              "i9100_irq_registry.c", "i9100_peripheral_board.c",
              "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c",

@@ -34,6 +34,7 @@ static void setup()
  ad_alloc_hook=ad_try_hook=ad_unlock_hook=ad_sync_hook=ad_free_hook=0;
  ad_alloc_arg=ad_try_arg=ad_unlock_arg=ad_sync_arg=ad_free_arg=0;
  ad_malloc_hook=0;ad_malloc_arg=0;
+ ad_cas_observe_target=0;ad_cas_observe_hook=0;
  ad_try_log.clear();ad_unlock_log.clear();ad_alloc_log.clear();ad_seq.clear();
  ad_irq_enabled=true;ad_in_irq=false;common_lock=0;
  ad_memory[0x11000000U].resize(1024);
@@ -110,17 +111,19 @@ static void s_borrow_out_qualify()
  setup();boot2(1,1,1,1);
  i9100_peripheral_native *c=parent();capture_common(1);
  unsigned a0=ad_alloc_calls,p0=ad_parse_calls,b0=ad_barriers;
- unsigned char snap[16];
  assert(i9100_peripheral_parent_borrow(0)==I9100_GPIO_ARGUMENT);
  union {struct i9100_native_parent_hold h;unsigned char b[sizeof(struct i9100_native_parent_hold)+8];} u;
- memset(u.b,0xAA,sizeof u);memcpy(snap,u.b,sizeof snap);
+ memset(u.b,0xAA,sizeof u);unsigned char usnap[sizeof u];memcpy(usnap,u.b,sizeof u);
  struct i9100_native_parent_hold *mis=(struct i9100_native_parent_hold *)(u.b+1);
  assert(i9100_peripheral_parent_borrow(mis)==I9100_GPIO_ARGUMENT);
+ assert(!memcmp(usnap,u.b,sizeof u));          /* slot bytes preserved */
  struct i9100_native_parent_hold *wr=(struct i9100_native_parent_hold *)(uintptr_t)(~(uintptr_t)0-sizeof(*wr)+1);
  assert(i9100_peripheral_parent_borrow(wr)==I9100_GPIO_ARGUMENT);
  assert(i9100_peripheral_parent_borrow((struct i9100_native_parent_hold *)&single_op)==I9100_GPIO_ARGUMENT);
  assert(i9100_peripheral_parent_borrow((struct i9100_native_parent_hold *)&single_state)==I9100_GPIO_ARGUMENT);
  assert(i9100_peripheral_parent_borrow((struct i9100_native_parent_hold *)c)==I9100_GPIO_ARGUMENT); /* inside parent domain */
+ assert(__sync_fetch_and_add(&single_op,0)==I9100_GSOP_LIVE);       /* cells untouched */
+ assert((uintptr_t)__sync_fetch_and_add(&single_owner,0)==(uintptr_t)c);
  struct i9100_native_parent_hold h={};
  h.context=c;
  assert(i9100_peripheral_parent_borrow(&h)==I9100_GPIO_ARGUMENT&&h.context==c);
@@ -165,10 +168,11 @@ static void s_release_qualify()
  printf("SCENARIO release-qualify ok\n");
 }
 static void s_borrow_window_busy()
-{ /* deterministic concurrency A: the test thread itself performs the
-   * REAL LIVE->BORROWING CAS on the precise authority cell (exactly
-   * what the borrow winner executes) and holds the window; while it
-   * is held every other op meets the same zero-callback BUSY */
+{ /* STATE-precondition test only (R122 F13): pinning the real
+   * authority cell BORROWING proves the loser's zero-callback BUSY
+   * decision paths, but it is NOT a winner-interleave proof - the
+   * actual borrow() winner pausing inside its own CAS is proven by
+   * borrow-window-real / tsan-borrow-window-real below. */
  setup();boot2(1,1,1,1);
  i9100_peripheral_native *c=parent();capture_common(1);
  assert(__sync_bool_compare_and_swap(&single_op,I9100_GSOP_LIVE,I9100_GSOP_BORROWING));
@@ -192,6 +196,61 @@ static void s_borrow_window_busy()
  assert(i9100_peripheral_native_destroy(&c)==0&&!c);
  printf("SCENARIO borrow-window-busy ok\n");
 }
+/* F13 REAL winner interleave: the winner thread runs the actual
+ * i9100_peripheral_parent_borrow; the facade's host-only atomic
+ * observer pauses it inside the REAL function immediately after its
+ * successful LIVE->BORROWING CAS (the real write is already visible
+ * when the hook fires). While the winner truly holds the window a
+ * live second thread's destroy/create/borrow are all the same
+ * zero-callback BUSY with zero new debt; after the winner resumes,
+ * hold_get publishes the real children debt before the op returns to
+ * LIVE. Deterministic condvar handshake - no sleeps, no spinners. */
+static std::mutex wmu;static std::condition_variable wcv;
+static unsigned wphase;static int wrc;
+static struct i9100_native_parent_hold whold;
+static void observe_winner_cas(uintptr_t oldv,uintptr_t newv)
+{if(oldv!=I9100_GSOP_LIVE||newv!=I9100_GSOP_BORROWING)return;
+ std::unique_lock<std::mutex> g(wmu);
+ wphase=1;wcv.notify_all();
+ wcv.wait(g,[]{return wphase==2;});}
+static void real_winner(){wrc=i9100_peripheral_parent_borrow(&whold);}
+static void borrow_window_real_impl()
+{
+ setup();boot2(1,1,1,1);
+ i9100_peripheral_native *c=parent();capture_common(1);
+ memset(&whold,0,sizeof whold);wphase=0;wrc=99;
+ ad_cas_observe_target=&single_op;
+ ad_cas_observe_hook=observe_winner_cas;
+ std::thread winner(real_winner);
+ {std::unique_lock<std::mutex> g(wmu);
+  wcv.wait(g,[]{return wphase==1;});}
+ /* the REAL borrow winner is provably paused inside the function
+  * holding BORROWING - losers see BUSY, no debt yet */
+ assert(__sync_fetch_and_add(&single_op,0)==I9100_GSOP_BORROWING);
+ assert(!__sync_fetch_and_add(&c->children,0));
+ unsigned a0=ad_alloc_calls,b0=ad_barriers;
+ i9100_peripheral_native *d=c,*o=0;
+ struct i9100_native_parent_hold loser={};
+ assert(i9100_peripheral_native_destroy(&d)==I9100_GPIO_BUSY&&d==c);
+ assert(i9100_peripheral_native_create(1,&o)==I9100_GPIO_BUSY&&!o);
+ assert(i9100_peripheral_parent_borrow(&loser)==I9100_GPIO_BUSY);
+ assert(!loser.context&&!loser.self&&!loser.owned);
+ assert(ad_alloc_calls==a0&&ad_barriers==b0);
+ {std::unique_lock<std::mutex> g(wmu);wphase=2;wcv.notify_all();}
+ winner.join();
+ ad_cas_observe_hook=0;ad_cas_observe_target=0;
+ assert(wrc==0&&whold.owned&&whold.context==c);
+ assert(__sync_fetch_and_add(&single_op,0)==I9100_GSOP_LIVE);
+ assert(__sync_fetch_and_add(&c->children,0)==1);
+ assert(i9100_peripheral_native_destroy(&c)==I9100_GPIO_BUSY);
+ assert(!i9100_peripheral_parent_release(&whold));
+ assert(i9100_peripheral_native_destroy(&c)==0&&!c);
+ assert(!__sync_fetch_and_add(&single_owner,0));
+ assert(!__sync_fetch_and_add(&single_build,0));
+ assert(__sync_fetch_and_add(&single_op,0)==I9100_GSOP_FREE);
+}
+static void s_borrow_window_real()
+{borrow_window_real_impl();printf("SCENARIO borrow-window-real ok\n");}
 static struct i9100_native_parent_hold reentry_h;
 static int reentry_rc;
 static void borrow_in_malloc(void *)
@@ -359,6 +418,8 @@ static void borrow_while_retiring()
  tsan_loser_rc=i9100_peripheral_parent_borrow(&tsan_loser_hold);
  tsan_phase=2;tsan_cv.notify_all();
 }
+static void tsan_borrow_window_real()
+{borrow_window_real_impl();printf("TSAN borrow-window-real ok\n");}
 static void tsan_retire_vs_borrow()
 { /* concurrency B: destroy is provably inside its real RETIRING
    * free-callback when the borrow attempt runs - BUSY, and the loser
@@ -384,6 +445,7 @@ static const struct {const char *name;void (*fn)(void);} CASES[]={
  {"borrow-out-qualify",s_borrow_out_qualify},
  {"release-qualify",s_release_qualify},
  {"borrow-window-busy",s_borrow_window_busy},
+ {"borrow-window-real",s_borrow_window_real},
  {"borrow-create-reentry",s_borrow_create_reentry},
  {"borrow-retire-reentry",s_borrow_retire_reentry},
  {"borrow-failed-live",s_borrow_failed_live},
@@ -391,6 +453,7 @@ static const struct {const char *name;void (*fn)(void);} CASES[]={
  {"borrow-exhaust",s_borrow_exhaust},
  {"borrow-irq",s_borrow_irq},
  {"tsan-borrow-window",tsan_borrow_window},
+ {"tsan-borrow-window-real",tsan_borrow_window_real},
  {"tsan-retire-vs-borrow",tsan_retire_vs_borrow}
 };
 int main(int argc,char **argv)
