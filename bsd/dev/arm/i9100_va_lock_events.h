@@ -152,7 +152,7 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
        !copyin(image+0x3baf2U,branches[2],4) &&
        !copyin(image+0x5b324U,branches[3],4) &&
        !copyin(image+0x5b64aU,branches[4],4) &&
-       !copyin(image+0x5b660U,branches[5],4) &&
+       !copyin(image+0x5b67eU,branches[5],4) &&
        !memcmp(branches[0],i9100_va_file_branch0,4) &&
        !memcmp(branches[1],i9100_va_file_branch1,4) &&
        !memcmp(branches[2],i9100_va_file_branch2,4) &&

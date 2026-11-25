@@ -15,7 +15,7 @@ repo=Path(__file__).resolve().parents[1];root=repo.parent
 work=repo/'out'/('va-file-events-check-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
 work.mkdir()
 original=root/'research/original-va-loader-20261125/VirtualAudio'
-reference=root/'research/va-exception-event-20261126/patched-plugin.bin'
+reference=root/'research/va-exception-common-20261126/patched-plugin.bin'
 assert hashlib.sha256(original.read_bytes()).hexdigest()=='685b05b76a12189e4dd1d67600d20ea28dd83a2695c3e96f1ef3ec47a9683212'
 source=r'''
 #include <assert.h>

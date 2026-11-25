@@ -54,7 +54,7 @@ static int copyin(uint32_t at,void*p,unsigned n){
  else if(at==image+0x900){assert(n==768);memcpy(p,filecode,n);if(bad_file)((uint8_t*)p)[0]^=1;}
  else if(at==image+0x5b324){assert(n==4);memcpy(p,i9100_va_file_branch3,n);}
  else if(at==image+0x5b64a){assert(n==4);memcpy(p,i9100_va_file_branch4,n);}
- else if(at==image+0x5b660){assert(n==4);memcpy(p,i9100_va_file_branch5,n);}
+ else if(at==image+0x5b67e){assert(n==4);memcpy(p,i9100_va_file_branch5,n);}
  else if(at==image+0x1354){assert(n==8||n==4);memcpy(p,sites[0],n);}
  else if(at==image+0x1432){assert(n==8||n==4);memcpy(p,sites[1],n);}
  else if(at==image+0x3baf2){assert(n==8||n==4);memcpy(p,sites[2],n);}
