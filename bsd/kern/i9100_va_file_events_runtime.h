@@ -2,9 +2,8 @@
 #define I9100_VA_FILE_EVENTS_RUNTIME_H
 #include "../dev/arm/i9100_va_file_events.h"
 #include <pexpert/pexpert.h>
-#include <libkern/crypto/crypto_internal.h>
 #include <libkern/OSAtomic.h>
-#include <corecrypto/ccdigest.h>
+#include "i9100_va_sha256.h"
 
 /* Called only with an owned, fully decoded Type4 buffer. Admission is
  * independent of the faulting task: file pages can be requested by a pager.
@@ -29,13 +28,10 @@ static int i9100_va_file_events_decoded(uint8_t *block,unsigned bytes,unsigned c
 {
  if(chunk!=0 && chunk!=3)return 0;
  OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[0]);
- if(bytes!=65536 || !g_crypto_funcs || !g_crypto_funcs->ccsha256_di ||
-    g_crypto_funcs->ccsha256_di->output_size!=32 ||
-    !g_crypto_funcs->ccdigest_fn){
+ uint8_t digest[32];
+ if(bytes!=65536 || !i9100_va_sha256(block,bytes,digest)){
   OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[1]);return EIO;
  }
- uint8_t digest[32];
- g_crypto_funcs->ccdigest_fn(g_crypto_funcs->ccsha256_di,bytes,block,digest);
  if(!i9100_va_file_events_transform(block,bytes,chunk,digest)){
   OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[2]);return EIO;
  }
