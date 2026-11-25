@@ -1,7 +1,7 @@
 #ifndef I9100_VA_LOCK_EVENTS_H
 #define I9100_VA_LOCK_EVENTS_H
 /* Own single-threaded original plugin code only. Observe normal successful
- * base Lock and normal Unlock before publishing/clearing the C++ owner.
+ * base Lock, TryLock and normal Unlock before publishing/clearing the C++ owner.
  * Original instructions, result and synchronization remain unchanged. */
 volatile uint32_t i9100_va_events_install[16]={1};
 volatile uint32_t i9100_va_lock_events[4+64*64];
@@ -31,27 +31,33 @@ static void i9100_va_events_prepare(proc_t p,uint32_t image)
  if(d[1]==2 || threads!=1 ||
     current_task()!=p->task || current_map()!=get_task_map(p->task))return;
  if(d[1]==3 && d[2]==(uint32_t)p->p_pid && d[3]==(uint32_t)(uintptr_t)p->task)return;
- uint32_t sites[2]={image+0x1354U,image+0x1432U},page=(image+0x1354U)&~4095U;
- static const uint8_t expected[2][8]={
+ uint32_t sites[3]={image+0x1354U,image+0x1432U,image+0x3baf2U};
+ uint32_t pages[2]={sites[0]&~4095U,sites[2]&~4095U};
+ static const unsigned lengths[3]={4,8,8};
+ static const uint8_t expected[3][8]={
   {0x01,0x20,0xa5,0x60,0xf0,0xbd,0x04,0x20},
-  {0x00,0x20,0xa0,0x60,0x04,0xf1,0x0c,0x00}};
- uint8_t original[2][8],code[256]={0};vm_map_t map=current_map();
- vm_map_offset_t address=image+0x240000U;unsigned touched=0,allocated=0;
+  {0x00,0x20,0xa0,0x60,0x04,0xf1,0x0c,0x00},
+  {0x01,0x20,0xc5,0xf8,0x08,0x80,0x20,0x70}};
+ uint8_t original[3][8],code[384]={0};vm_map_t map=current_map();
+ /* The original image reserves through __LINKEDIT end at +0x24d000.
+  * Keep generated code beyond all later MAP_FIXED segment mappings. */
+ vm_map_offset_t address=image+0x24d000U;unsigned touched=0,allocated=0,writable=0;
  d[1]=1;d[2]=p->p_pid;d[3]=(uint32_t)(uintptr_t)p->task;d[4]=p->p_idversion;d[5]=image;
  for(unsigned n=6;n<16;n++)d[n]=0;
- for(unsigned n=0;n<2;n++)if(copyin(sites[n],original[n],8) || memcmp(original[n],expected[n],8)){
+ for(unsigned n=0;n<3;n++)if(copyin(sites[n],original[n],8) || memcmp(original[n],expected[n],8)){
   d[6]=1;goto failed;
  }
  kern_return_t kr=vm_map_enter(map,&address,4096,0,VM_FLAGS_ANYWHERE,
   VM_OBJECT_NULL,0,FALSE,VM_PROT_READ|VM_PROT_WRITE,VM_PROT_ALL,VM_INHERIT_COPY);
  d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=2;goto failed;}allocated=1;
- if(address<4096 || address>0x3ffff000U){d[6]=2;goto failed;}
- for(unsigned n=0;n<2;n++){
+ if(address<image+0x24d000U || address>0x3ffff000U){d[6]=2;goto failed;}
+ for(unsigned n=0;n<3;n++){
   memcpy(code+n*128,i9100_va_event_prefix,72);code[n*128+32]=n+1;
   if(!n)memcpy(code+72,original[0],6);
   else{
-   memcpy(code+128+72,original[1],8);
-   uint32_t tail[2]={0xf000f8dfU,image+0x143bU};memcpy(code+128+80,tail,8);
+   memcpy(code+n*128+72,original[n],8);
+   uint32_t tail[2]={0xf000f8dfU,n==1?image+0x143bU:image+0x3bafbU};
+   memcpy(code+n*128+80,tail,8);
   }
  }
  d[8]=(uint32_t)address;
@@ -61,28 +67,40 @@ static void i9100_va_events_prepare(proc_t p,uint32_t image)
  flush_dcache(address,sizeof(code),FALSE);invalidate_icache(address,sizeof(code),FALSE);
  kr=vm_map_protect(map,address,address+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
  d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=4;goto failed;}
- kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
- d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=5;goto failed;}
+ /* Both pages must be writable before any original instruction changes.
+  * Track each successful protection separately so a later failure restores
+  * the first page as well as any partially written instructions. */
  for(unsigned n=0;n<2;n++){
+  kr=vm_map_protect(map,pages[n],pages[n]+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+  d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=5;goto restore;}writable|=1U<<n;
+ }
+ for(unsigned n=0;n<3;n++){
   uint32_t branch[2]={n?0xf002f8dfU:0xf000f8dfU,(uint32_t)address+n*128+1U};
   touched|=1U<<n;
-  if(copyout(n?(const void *)branch:(const void *)&lock_branch,sites[n],n?8:4)){d[6]=6;goto restore;}
-  flush_dcache(sites[n],n?8:4,FALSE);invalidate_icache(sites[n],n?8:4,FALSE);
+  if(copyout(n?(const void *)branch:(const void *)&lock_branch,sites[n],lengths[n])){d[6]=6;goto restore;}
+  flush_dcache(sites[n],lengths[n],FALSE);invalidate_icache(sites[n],lengths[n],FALSE);
  }
- kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
- d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=7;goto restore;}
- d[9]=3;OSMemoryBarrier();d[1]=2;return;
+ for(unsigned n=0;n<2;n++){
+  kr=vm_map_protect(map,pages[n],pages[n]+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+  d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=7;goto restore;}
+ }
+ d[9]=7;OSMemoryBarrier();d[1]=2;return;
 restore:
- kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
- if(kr==KERN_SUCCESS){
-  for(unsigned n=0;n<2;n++)if(touched&(1U<<n)){
-   int error=copyout(original[n],sites[n],n?8:4);
-   if(!error)touched&=~(1U<<n);else d[10]=error;
-   flush_dcache(sites[n],n?8:4,FALSE);invalidate_icache(sites[n],n?8:4,FALSE);
+ for(unsigned page=0;page<2;page++)if(writable&(1U<<page)){
+  unsigned on_page=page?4U:3U;
+  if(touched&on_page){
+   kr=vm_map_protect(map,pages[page],pages[page]+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+   if(kr==KERN_SUCCESS){
+    for(unsigned n=0;n<3;n++)if((touched&on_page)&(1U<<n)){
+     int error=copyout(original[n],sites[n],lengths[n]);
+     if(!error)touched&=~(1U<<n);else d[10]=error;
+     flush_dcache(sites[n],lengths[n],FALSE);invalidate_icache(sites[n],lengths[n],FALSE);
+    }
+   }else d[10]=kr;
   }
- }else d[10]=kr;
- kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
- if(kr!=KERN_SUCCESS)d[10]=kr;
+  kr=vm_map_protect(map,pages[page],pages[page]+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+  if(kr!=KERN_SUCCESS)d[10]=kr;
+ }
 failed:
  if(allocated && !touched)vm_map_remove(map,address,address+4096,0);
  d[11]=touched;OSMemoryBarrier();d[1]=3;
@@ -95,19 +113,22 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
  if(!p || code!=20 || d[1]!=2 || p->task!=current_task() ||
     d[2]!=(uint32_t)p->p_pid || d[3]!=(uint32_t)(uintptr_t)p->task ||
     d[4]!=(uint32_t)p->p_idversion || (s->cpsr&31U)!=16 ||
-    s->r[0]<1 || s->r[0]>2 || s->pc!=d[8]+(s->r[0]-1)*128U+40U ||
+    s->r[0]<1 || s->r[0]>3 || s->pc!=d[8]+(s->r[0]-1)*128U+40U ||
     ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0)return;
  uint32_t regs[14];
  if(s->sp<4096 || s->sp>0x3ffffe80U ||
-    copyin(s->sp+272U,regs,sizeof(regs)) || regs[4]!=d[5]+I9100_VA_OBJECT)return;
- uint32_t object[16];if(copyin(regs[4],object,sizeof(object)) ||
+    copyin(s->sp+272U,regs,sizeof(regs)))return;
+ unsigned phase=s->r[0];
+ uint32_t object_address=regs[phase==3?5:4];
+ if(object_address!=d[5]+I9100_VA_OBJECT)return;
+ uint32_t object[16];if(copyin(object_address,object,sizeof(object)) ||
     object[0]!=d[5]+I9100_VA_VTABLE || object[3]!=0x4d555458U)return;
  if(!OSCompareAndSwap(0,1,&i9100_va_events_guard))return;
  unsigned n=i9100_va_lock_events[0];if(n>=64)goto done;
  volatile uint32_t *r=&i9100_va_lock_events[4+n*64];
  r[1]=s->r[0];r[2]=p->p_pid;r[3]=(uint32_t)(uintptr_t)p->task;
  r[4]=(uint32_t)(uintptr_t)current_thread();r[5]=s->sp+328U;
- r[6]=regs[4];r[7]=regs[0];r[8]=regs[5];r[9]=object[2];
+ r[6]=object_address;r[7]=regs[0];r[8]=regs[phase==3?8:5];r[9]=object[2];
  r[10]=object[11];r[11]=object[12];r[12]=regs[7];r[13]=regs[13];r[14]=0;r[15]=1;
  uint32_t fp=regs[7];
  for(unsigned i=0;i<16;i++){
