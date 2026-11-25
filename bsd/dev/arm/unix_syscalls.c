@@ -134,6 +134,7 @@ extern const char *syscallnames[];
 #include "i9100_audio_target_select.h"
 #include "i9100_audio_wait_diag.h"
 #include "i9100_va_lock_trace.h"
+#include "i9100_va_map_observation.h"
 #include "i9100_early_process_diag.h"
 #include "i9100_assets_observation.h"
 static void i9100_ls_file_note(struct proc *p,unsigned code,void *arguments,
@@ -859,6 +860,8 @@ void unix_syscall(arm_saved_state_t * state)
         (uint32_t)uthread->uu_rval[0],state);
     i9100_assets_note(p,code,(void *)uthread->uu_arg,arm_argument_error,2,error,
         (uint32_t)uthread->uu_rval[0],state);
+    i9100_va_map_note(p,code,(const struct mmap_args *)uthread->uu_arg,
+        arm_argument_error,error,(uint32_t)uthread->uu_rval[0],state);
     if (mdns_role) i9100_mdns_syscall_note(p, mdns_role, code, mdns_args,
         (unsigned)callp->sy_narg, error, (uint32_t)uthread->uu_rval[0], mdns_pc, mdns_lr, 2);
     if (mdns_spawn_slot) {
