@@ -129,6 +129,9 @@ extern void ios7i9100_signal_request(unsigned, unsigned, unsigned, unsigned,
  * Opt-in count +16 {target,signal,source,pc,lr,caller,irq,flavor,name[4],stage}. */
 volatile uint32_t i9100_init_term_diag[1 + 16 * 13];
 volatile uint32_t i9100_media_signal_diag[1+8*13];
+/* Notes signal requests only: original 13 fields followed by target task,
+ * target idversion and publication stage at15. No user copies or locks. */
+volatile uint32_t i9100_notes_signal_diag[1+16*16];
 #include "i9100_media_kill_payload.h"
 static void i9100_springboard_signal_note(proc_t p, int signum,
     unsigned caller_pc, unsigned flavor)
@@ -136,11 +139,12 @@ static void i9100_springboard_signal_note(proc_t p, int signum,
     int init_term = p != PROC_NULL && p->p_pid == 1 &&
         signum == SIGTERM && !strcmp(p->p_comm, "launchd");
     int media=p!=PROC_NULL && !strcmp(p->p_comm,"mediaserverd");
+    int notes=p!=PROC_NULL && !strcmp(p->p_comm,"MobileNotes");
     if ((signum != SIGTERM && signum != SIGKILL && signum != SIGABRT) || p == PROC_NULL ||
-        (strcmp(p->p_comm, "SpringBoard") && !init_term && !media) || p->task == TASK_NULL ||
+        (strcmp(p->p_comm, "SpringBoard") && !init_term && !media && !notes) || p->task == TASK_NULL ||
         is_kerneltask(p->task) || (p->p_lflag & P_LEXIT) ||
         (p->p_flag & P_REBOOT)) return;
-    if (init_term || media) {
+    if (init_term || media || notes) {
         int enabled = 0;
         if (!PE_parse_boot_argn("i9100xpcdiag", &enabled, sizeof(enabled)) ||
             enabled != 1) return;
@@ -161,11 +165,12 @@ static void i9100_springboard_signal_note(proc_t p, int signum,
             }
         }
     }
-    if (media || init_term) {
-        volatile uint32_t *table=media?i9100_media_signal_diag:i9100_init_term_diag;
+    if (media || init_term || notes) {
+        volatile uint32_t *table=notes?i9100_notes_signal_diag:
+            media?i9100_media_signal_diag:i9100_init_term_diag;
         UInt32 slot = table[0];
         if (slot >= (media?8U:16U) || !OSCompareAndSwap(slot, slot + 1, &table[0])) return;
-        volatile uint32_t *row = &table[1 + slot * 13];
+        volatile uint32_t *row = &table[1 + slot * (notes?16U:13U)];
         char name[16] = {0};
         const char *source = context ? context->p_comm : "kernel";
         unsigned n;
@@ -173,8 +178,11 @@ static void i9100_springboard_signal_note(proc_t p, int signum,
         row[0] = p->p_pid; row[1] = signum; row[2] = context ? context->p_pid : 0;
         row[3] = pc; row[4] = lr; row[5] = caller_pc; row[6] = irq; row[7] = flavor;
         memcpy((void *)&row[8], name, sizeof(name));
-        OSMemoryBarrier(); row[12] = 1;
-        if (!irq && !media)
+        if(notes){
+            row[12]=(uint32_t)(uintptr_t)p->task;row[13]=p->p_idversion;row[14]=0;
+            OSMemoryBarrier();row[15]=1;
+        }else{OSMemoryBarrier();row[12]=1;}
+        if (!irq && !media && !notes)
             printf("I9100 init-term source=%u name=%s pc=%x lr=%x caller=%x flavor=%u\n",
                 row[2], name, pc, lr, caller_pc, flavor);
     } else {

@@ -194,6 +194,9 @@ extern unsigned int vm_page_free_count;
 volatile uint32_t i9100_mdns_lifecycle_diag[1 + 8 * 9];
 /* First eight media exits, including original wait status and CS flags. */
 volatile uint32_t i9100_media_lifecycle_diag[1+8*10];
+/* Notes exits correlate original status with requests by pid/idversion/task.
+ * Record foreign termination as foreign; do not borrow its exception data. */
+volatile uint32_t i9100_notes_exit_diag[1+8*12];
 extern void ios7i9100_process_exit(unsigned, unsigned, unsigned, unsigned,
     unsigned, unsigned, unsigned, unsigned, unsigned, unsigned);
 /* A remote termination (for example jetsam) must never attribute the killing
@@ -203,6 +206,20 @@ static void i9100_springboard_exit_note(proc_t p, int rv, thread_t self,
                                       struct uthread *ut)
 {
     i9100_early_exit_note(p,rv,self,ut);
+    int notes_enabled=0;
+    if(!strcmp(p->p_comm,"MobileNotes") &&
+       PE_parse_boot_argn("i9100xpcdiag",&notes_enabled,sizeof(notes_enabled)) && notes_enabled==1){
+        UInt32 slot=i9100_notes_exit_diag[0];
+        if(slot<8 && OSCompareAndSwap(slot,slot+1,&i9100_notes_exit_diag[0])){
+            unsigned own=get_threadtask(self)==p->task;
+            volatile uint32_t *row=&i9100_notes_exit_diag[1+slot*12];
+            row[0]=p->p_pid;row[1]=p->p_idversion;row[2]=(uint32_t)(uintptr_t)p->task;
+            row[3]=rv;row[4]=own;row[5]=own && ut?ut->uu_exception:0;
+            row[6]=own && ut?ut->uu_code:0;row[7]=own && ut?ut->uu_subcode:0;
+            row[8]=p->p_csflags;row[9]=vm_page_free_count;row[10]=0;
+            OSMemoryBarrier();row[11]=1;
+        }
+    }
     int media_enabled=0;
     if(!strcmp(p->p_comm,"mediaserverd") &&
        PE_parse_boot_argn("i9100xpcdiag",&media_enabled,sizeof(media_enabled)) && media_enabled==1){
