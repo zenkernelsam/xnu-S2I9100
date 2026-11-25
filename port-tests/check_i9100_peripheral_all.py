@@ -152,6 +152,10 @@ TESTS = [
         "i9100_irq_registry.c", "i9100_peripheral_board.c", "i9100_i2c_samsung.c",
         "i9100_uart_bluetooth.c", "i9100_sdio.c", "i9100_irq_cascade.c",
         "i9100_gpio2_shared.cpp", "i9100_peripheral_native.cpp"]),
+    ("i9100_gpio2_parent_borrow_test.cpp", ["i9100_gpio_broker.c", "i9100_clock_gates.c",
+        "i9100_irq_registry.c", "i9100_peripheral_board.c", "i9100_i2c_samsung.c",
+        "i9100_uart_bluetooth.c", "i9100_sdio.c", "i9100_irq_cascade.c",
+        "i9100_gpio2_shared.cpp", "i9100_peripheral_native.cpp"]),
     ("i9100_audio_transport_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_audio_output_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_wifi_bluetooth_test.c", ["i9100_sdio.c", "i9100_bcm4330.c", "i9100_bluetooth_h4.c"]),
@@ -371,6 +375,53 @@ def main():
                                  "failed-teardown",
                                  "failed-nested-destroy",
                                  "failed-lease-hold"):
+                    e.run([str(e.out / "models"), scenario],
+                          "scenario-" + scenario + "-tests",
+                          cwd=str(REPO / "port-tests"))
+                e.out = previous
+                continue
+            if test == "i9100_gpio2_parent_borrow_test.cpp":
+                sdk = REPO / "port-tests/offline-native-sdk"
+                cfg = ROOT / "_relay/rounds/R121/staged/config" \
+                            / "parent-borrow-stage.h"
+                if not cfg.is_file():
+                    raise RuntimeError(
+                        "parent-borrow stage config missing - run "
+                        "check_i9100_gpio2_parent_borrow.py --round R121 "
+                        "first to stage the R121 delta evidence")
+                flags = ["-O1", "-Wall", "-Wextra", "-Werror", "-fno-pie",
+                         "-fsanitize=address,undefined",
+                         "-fno-sanitize-recover=all",
+                         "-I" + str(sdk), "-I" + str(PLATFORM)]
+                objects = []
+                for source in ("i9100_gpio_broker.c", "i9100_clock_gates.c",
+                               "i9100_irq_registry.c",
+                               "i9100_peripheral_board.c",
+                               "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c",
+                               "i9100_sdio.c", "i9100_irq_cascade.c",
+                               "i9100_gpio2_shared.cpp"):
+                    cpp = source.endswith(".cpp")
+                    dst = e.out / ("host-model-" + source + ".o")
+                    e.run(["clang++" if cpp else "clang",
+                           "-std=c++11" if cpp else "-std=c99", *flags,
+                           "-c", str(PLATFORM / source), "-o", str(dst)],
+                          "host-" + source, cwd=str(REPO / "port-tests"))
+                    objects.append(str(dst))
+                e.run(["clang++", "-std=c++11", *flags, "-include",
+                       str(cfg), "-no-pie",
+                       str(REPO / "port-tests" / test), *objects,
+                       "-o", str(e.out / "models"), "-lpthread"],
+                      "compile-parent-borrow-models",
+                      cwd=str(REPO / "port-tests"))
+                e.run([str(e.out / "models"), "smoke-off-owner"],
+                      "smoke-off-owner-tests", cwd=str(REPO / "port-tests"))
+                for scenario in ("borrow-children", "borrow-out-qualify",
+                                 "release-qualify", "borrow-window-busy",
+                                 "borrow-create-reentry",
+                                 "borrow-retire-reentry",
+                                 "borrow-failed-live",
+                                 "borrow-failed-initial", "borrow-exhaust",
+                                 "borrow-irq"):
                     e.run([str(e.out / "models"), scenario],
                           "scenario-" + scenario + "-tests",
                           cwd=str(REPO / "port-tests"))

@@ -1,0 +1,103 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
+@@ -3,6 +3,7 @@
+ #include "i9100_gpio_view_native.h"
+ #include "i9100_i2c_samsung.h"
+ #include "i9100_gpio2_shared.h"
++#include "i9100_peripheral_parent.h"
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOMemoryDescriptor.h>
+@@ -85,7 +86,7 @@
+ enum {I9100_GSO_NEW,I9100_GSO_DECIDING,I9100_GSO_LEGACY,
+       I9100_GSO_SINGLE,I9100_GSO_FAILED};
+ enum {I9100_GSOP_FREE,I9100_GSOP_CREATING,I9100_GSOP_LIVE,
+-      I9100_GSOP_RETIRING};
++      I9100_GSOP_RETIRING,I9100_GSOP_BORROWING};
+ static volatile uint32_t single_state;
+ static volatile uint32_t single_op;
+ static volatile i9100_peripheral_native *single_owner;
+@@ -597,6 +598,83 @@
+   * cannot fail from contention and touches no parent after the drop. */
+  hold->owned=0;__sync_fetch_and_sub(&c->children,1U);return 0;
+ }
++/* R121 safe borrow (F12): the global owner lookup runs under a REAL
++ * lifecycle interlock. The authority reservation is CASed
++ * LIVE->BORROWING before the pointee single_owner names is ever
++ * dereferenced, so a concurrent create/destroy/borrow meets the same
++ * zero-callback BUSY door as any other reservation holder. Only the
++ * window winner then reads the registered owner and runs the REAL
++ * hold_get: the typed children debt is published strictly before the
++ * window returns to LIVE, so a destroy that runs afterwards provably
++ * sees it. hold_get failure restores LIVE with no debt and the
++ * output untouched. BORROWING keeps its own value - FREE/CREATING/
++ * LIVE/RETIRING are unchanged. */
++int i9100_peripheral_parent_borrow(i9100_native_parent_hold *out)
++{
++ if(!out)return I9100_GPIO_ARGUMENT;
++ if(((uintptr_t)out&(_Alignof(i9100_native_parent_hold)-1U))||
++    (uintptr_t)out>~(uintptr_t)0-sizeof(*out))return I9100_GPIO_ARGUMENT;
++ if(ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_owner,sizeof(single_owner))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_build,sizeof(single_build))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_state,sizeof(single_state))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_op,sizeof(single_op))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_latch,sizeof(single_latch))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_failure,sizeof(single_failure)))return I9100_GPIO_ARGUMENT;
++ /* The owner VALUE is read atomically here only to prove the output
++  * slot cannot live inside the registered parent domain; the object
++  * itself is still untouched. */
++ uintptr_t owner=(uintptr_t)__sync_fetch_and_add(&single_owner,0);
++ if(owner&&ranges_overlap((uintptr_t)out,sizeof(*out),owner,
++                          sizeof(i9100_peripheral_native)))return I9100_GPIO_ARGUMENT;
++ /* a non-empty slot is never a candidate: borrowed/self/copy marks
++  * are real state, not something to overwrite - read only AFTER the
++  * slot was proven outside every authority domain it could alias */
++ if(out->context||out->self||out->owned)return I9100_GPIO_ARGUMENT;
++ if(!ml_get_interrupts_enabled()||ml_at_interrupt_context())return I9100_GPIO_ARGUMENT;
++ /* Pin the lifecycle before any owner dereference: the CAS is the
++  * only door into BORROWING. No authority exists while the
++  * reservation is FREE; a held window is BUSY. */
++ if(!__sync_bool_compare_and_swap(&single_op,I9100_GSOP_LIVE,
++                                  I9100_GSOP_BORROWING)){
++  uint32_t op=__sync_fetch_and_add(&single_op,0);
++  return op==I9100_GSOP_FREE?I9100_GPIO_OWNER:I9100_GPIO_BUSY;
++ }
++ int rc=I9100_GPIO_OWNER;
++ owner=(uintptr_t)__sync_fetch_and_add(&single_owner,0);
++ if(owner)rc=i9100_peripheral_native_hold_get((i9100_peripheral_native *)owner,out);
++ /* A successful hold_get already made the real children debt
++  * visible; a destroy running after this window provably sees it.
++  * The CAS back to LIVE cannot fail - the winner alone owns
++  * BORROWING. */
++ __sync_bool_compare_and_swap(&single_op,I9100_GSOP_BORROWING,
++                              I9100_GSOP_LIVE);
++ return rc;
++}
++int i9100_peripheral_parent_release(i9100_native_parent_hold *hold)
++{
++ if(!hold)return I9100_GPIO_ARGUMENT;
++ if(((uintptr_t)hold&(_Alignof(i9100_native_parent_hold)-1U))||
++    (uintptr_t)hold>~(uintptr_t)0-sizeof(*hold))return I9100_GPIO_ARGUMENT;
++ /* the returned slot must not live inside the authority cells or the
++  * registered parent domain - hold_put's owned-clearing write must
++  * provably land in the caller's own memory */
++ if(ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_owner,sizeof(single_owner))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_build,sizeof(single_build))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_state,sizeof(single_state))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_op,sizeof(single_op))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_latch,sizeof(single_latch))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_failure,sizeof(single_failure)))return I9100_GPIO_ARGUMENT;
++ uintptr_t downer=(uintptr_t)__sync_fetch_and_add(&single_owner,0);
++ if(downer&&ranges_overlap((uintptr_t)hold,sizeof(*hold),downer,
++                           sizeof(i9100_peripheral_native)))return I9100_GPIO_ARGUMENT;
++ /* a copied slot's self names the original; a double return carries
++  * no owned debt - neither is a successful drop */
++ if(hold->self!=(uintptr_t)hold||!hold->owned||!hold->context)return I9100_GPIO_ARGUMENT;
++ if(!ml_get_interrupts_enabled()||ml_at_interrupt_context())return I9100_GPIO_ARGUMENT;
++ /* real hold_put: the owned debt is preserved on every error and
++  * no parent is touched after the final drop */
++ return i9100_peripheral_native_hold_put(hold);
++}
+ int i9100_gpio_view_native_export(const i9100_native_parent_hold *hold,i9100_gpio_view *out)
+ {
+  if(!hold||!out||!ml_get_interrupts_enabled())return I9100_GPIO_ARGUMENT;
