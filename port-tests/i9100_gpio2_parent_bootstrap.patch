@@ -1,0 +1,288 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp
+@@ -4,6 +4,7 @@
+ #include "i9100_i2c_samsung.h"
+ #include "i9100_gpio2_shared.h"
+ #include "i9100_peripheral_parent.h"
++#include "i9100_peripheral_parent_boot.h"
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOMemoryDescriptor.h>
+@@ -93,9 +94,32 @@
+ static volatile i9100_peripheral_native *single_build;
+ static volatile uint32_t single_latch;
+ static volatile int single_failure;
++/* R123 kernel-lifetime parent bootstrap (i9100parent, default OFF).
++ * The root pin is a REAL typed hold owned by the kernel itself:
++ * single_root_hold lives in a kernel-private cell, is filled by the
++ * actual hold_get BEFORE the owner is published and can never be
++ * returned through parent_release - a root-pinned parent keeps
++ * children>=1 forever, so every legal destroy is BUSY. single_root
++ * marks the LIVE owner as pinned; idempotent bootstrap requires it
++ * because an unpinned published owner can never be retrofitted.
++ * boot_state/boot_latch/boot_failure are the i9100parent decision
++ * record - the same strict real-latch discipline as the single gate:
++ * missing/0 is OFF (no-op, zero alloc), 1 requires the strict
++ * shared=1/single=1 real-ON path, any other value or a drifted flag
++ * is a permanent FAILED. A FAILED boot record rejects future
++ * bootstraps but never erases an already registered authority. */
++enum {I9100_GB_NEW,I9100_GB_DECIDING,I9100_GB_OFF,I9100_GB_ON,
++      I9100_GB_FAILED};
++static volatile uint32_t single_root;
++static volatile uint32_t boot_state;
++static volatile uint32_t boot_latch;
++static volatile int boot_failure;
++static i9100_native_parent_hold single_root_hold;
+ /* Defined after struct i9100_peripheral_native: the registered /
+  * constructing parent-domain span checks need its full sizeof. */
+ static int single_out_ok(i9100_peripheral_native **out);
++static int create_body(int single,int kernel_pin,
++                       i9100_peripheral_native **result);
+ static int single_fail(int rc)
+ {
+  __sync_lock_test_and_set(&single_failure,rc);
+@@ -146,6 +170,53 @@
+ }
+ static int single_active(void)
+ {return __sync_fetch_and_add(&single_state,0)==I9100_GSO_SINGLE;}
++static int parent_fail(int rc)
++{
++ __sync_lock_test_and_set(&boot_failure,rc);
++ __sync_lock_test_and_set(&boot_state,I9100_GB_FAILED);
++ return rc;
++}
++/* The i9100parent decision is a REAL latch like single_decide: once
++ * recorded every later bootstrap re-runs the strict PE_parse and
++ * compares the encoding. OFF is a no-op returning DISABLED; ON
++ * re-verifies the full shared=1/single=1 real-gate path EVERY call
++ * through single_decide + single_active, so a drifting or reversed
++ * flag is a permanent FAILED with no fallback. A transient sibling
++ * decide propagates BUSY without recording. */
++static int parent_decide(void)
++{
++ uint32_t s=__sync_fetch_and_add(&boot_state,0);
++ if(s==I9100_GB_DECIDING)return I9100_GSH_BUSY;
++ if(s==I9100_GB_FAILED)
++  return __sync_fetch_and_add(&boot_failure,0);
++ if(s==I9100_GB_OFF||s==I9100_GB_ON){
++  unsigned value=0;
++  int present=PE_parse_boot_argn("i9100parent",&value,sizeof(value));
++  uint32_t enc=present?value+1U:0U;
++  if(enc!=__sync_fetch_and_add(&boot_latch,0)||value>1U)
++   return parent_fail(I9100_GPIO_ARGUMENT);
++  if(s==I9100_GB_OFF)return I9100_GPIO_DISABLED;
++  {int derr=single_decide();if(derr)return parent_fail(derr);}
++  if(!single_active())return parent_fail(I9100_GPIO_ARGUMENT);
++  return 0;
++ }
++ if(!__sync_bool_compare_and_swap(&boot_state,I9100_GB_NEW,
++                                  I9100_GB_DECIDING))return I9100_GSH_BUSY;
++ int rc=0;unsigned value=0;
++ if(PE_parse_boot_argn("i9100parent",&value,sizeof(value))){
++  __sync_lock_test_and_set(&boot_latch,value+1U);
++  if(value==1U){
++   rc=single_decide(); /* strict shared=1 + single=1 + real ON */
++   if(rc==I9100_GSH_BUSY){__sync_bool_compare_and_swap(&boot_state,
++                          I9100_GB_DECIDING,I9100_GB_NEW);return rc;}
++   if(!rc&&!single_active())rc=I9100_GPIO_ARGUMENT;
++  }else if(value)rc=I9100_GPIO_ARGUMENT;
++ }else __sync_lock_test_and_set(&boot_latch,0);
++ uint32_t next=rc?I9100_GB_FAILED:(value==1U?I9100_GB_ON:I9100_GB_OFF);
++ __sync_lock_test_and_set(&boot_failure,rc);
++ __sync_bool_compare_and_swap(&boot_state,I9100_GB_DECIDING,next);
++ return value==1U?rc:(rc?rc:I9100_GPIO_DISABLED);
++}
+ /* Reservation return paths are only reached AFTER dispose() fully
+  * returned, so allocator/lock-free callbacks inside the unwind still
+  * observe CREATING and a reentrant create keeps seeing BUSY. */
+@@ -159,6 +230,19 @@
+  }
+  return rc;
+ }
++/* A bootstrap winner that actually STARTED construction records the
++ * substantive failure while it still holds the CREATING reservation:
++ * parent_fail lands before the reservation is released, so a later
++ * bootstrap can never reopen construction on a deterministic FAILED
++ * record. The rc name is never trusted - a construction BUSY is a
++ * real failure like any other. A normal create (pin==0) never touches
++ * the boot latch, and a competitor that never acquired the
++ * reservation keeps its transient BUSY with no failure record. */
++static int create_abort(int single,int pin,i9100_peripheral_native *c,int rc)
++{
++ if(single&&pin)parent_fail(rc);
++ return single_abort_create(single,c,rc);
++}
+ static int single_unretire(int single,int rc)
+ {
+  if(single)__sync_bool_compare_and_swap(&single_op,I9100_GSOP_RETIRING,
+@@ -428,6 +512,16 @@
+  i9100_peripheral_native *b=(i9100_peripheral_native *)
+     __sync_fetch_and_add(&single_build,0);
+  if(b&&ranges_overlap(a,sizeof(*out),(uintptr_t)b,sizeof(*b)))return 0;
++ if(ranges_overlap(a,sizeof(*out),(uintptr_t)&single_root,
++                   sizeof(single_root))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&boot_state,
++                   sizeof(boot_state))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&boot_latch,
++                   sizeof(boot_latch))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&boot_failure,
++                   sizeof(boot_failure))||
++    ranges_overlap(a,sizeof(*out),(uintptr_t)&single_root_hold,
++                   sizeof(single_root_hold)))return 0;
+  return 1;
+ }
+ static bool lease_outputs_valid(i9100_peripheral_native *c,i9100_native_transport_lease *l,const void *out,size_t size)
+@@ -490,14 +584,27 @@
+   if(!__sync_bool_compare_and_swap(&single_op,I9100_GSOP_FREE,
+                                    I9100_GSOP_CREATING))return I9100_GPIO_BUSY;
+  }
+- i9100_peripheral_native *c=(i9100_peripheral_native *)IOMalloc(sizeof(*c));if(!c)return single_abort_create(single,0,I9100_GPIO_BUSY);
++ return create_body(single,0,result);
++}
++/* The shared construction body: identical allocation/lock/map/gate
++ * sequence for a normal create and a bootstrap winner. kernel_pin
++ * adds the kernel-lifetime qualification strictly BETWEEN the last
++ * successful init and the atomic owner publication - a REAL typed
++ * hold into the kernel-private single_root_hold, then the single_root
++ * mark, so no observer can ever see a published root owner without
++ * its permanent children debt. Rollback paths above never reach the
++ * pin, so a failed bootstrap leaves no pin and no map debt. */
++static int create_body(int single,int kernel_pin,
++                       i9100_peripheral_native **result)
++{
++ i9100_peripheral_native *c=(i9100_peripheral_native *)IOMalloc(sizeof(*c));if(!c)return create_abort(single,kernel_pin,0,I9100_GPIO_BUSY);
+  if(single)__sync_bool_compare_and_swap(&single_build,
+    (i9100_peripheral_native *)0,c); /* constructing span now visible to
+    * output-slot qualification until publish/abort clears it */
+  memset(c,0,sizeof(*c));c->gpio_lock=IOLockAlloc();c->clock_lock=IOLockAlloc();c->irq_lock=IOSimpleLockAlloc();
+- if(!c->gpio_lock||!c->clock_lock||!c->irq_lock){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++ if(!c->gpio_lock||!c->clock_lock||!c->irq_lock){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
+  const uint32_t addresses[MAP_COUNT]={0x11400000U,0x11000000U,0x03860000U,0x10030000U,0x10490000U,0x13870000U,0x138c0000U,0x138d0000U,0x13800000U,0x12540000U};
+- for(unsigned n=0;n<MAP_COUNT;n++)if(!map(c,n,addresses[n],n==MAP_CMU?65536U:4096U)){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++ for(unsigned n=0;n<MAP_COUNT;n++)if(!map(c,n,addresses[n],n==MAP_CMU?65536U:4096U)){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
+  i9100_gpio_io gpio={c,gpio_read,gpio_write,gpio_lock,gpio_unlock};
+  i9100_clock_io clocks={c,clock_read,clock_write,clock_lock,clock_unlock};
+  i9100_irq_io irqs={c,irq_read,irq_write,irq_enter,irq_leave};uint32_t allowed[8];i9100_u1_irq_whitelist(allowed);
+@@ -505,29 +612,88 @@
+  if(i9100_gpio_broker_init(&c->gpio,&gpio,i9100_u1_banks,I9100_BANK_COUNT)||
+     i9100_clock_init(&c->clocks,&clocks,i9100_u1_gates,I9100_GATE_COUNT)||
+     i9100_irq_registry_init(&c->irqs,&irqs,allowed)||
+-    i9100_cascade_init(&c->eint,&eint,I9100_CASCADE_EINT,0,(1U<<21)|(1U<<22))){dispose(c);return single_abort_create(single,c,I9100_GPIO_ARGUMENT);}
++    i9100_cascade_init(&c->eint,&eint,I9100_CASCADE_EINT,0,(1U<<21)|(1U<<22))){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_ARGUMENT);}
+  for(unsigned n=0;n<3;n++){
+   native_i2c *b=&c->buses[n];b->context=c;b->index=n;b->outer=IOLockAlloc();b->controller=IOLockAlloc();
+-  if(!b->outer||!b->controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++  if(!b->outer||!b->controller){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
+  }
+  c->uart.context=c;c->uart.outer=IOLockAlloc();c->uart.controller=IOLockAlloc();
+- if(!c->uart.outer||!c->uart.controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++ if(!c->uart.outer||!c->uart.controller){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
+  c->sdio.context=c;c->sdio.outer=IOLockAlloc();c->sdio.controller=IOLockAlloc();
+- if(!c->sdio.outer||!c->sdio.controller){dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
+- {int derr=gpio2_shared_decide();if(derr){dispose(c);return single_abort_create(single,c,derr);}}
++ if(!c->sdio.outer||!c->sdio.controller){dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
++ {int derr=gpio2_shared_decide();if(derr){dispose(c);return create_abort(single,kernel_pin,c,derr);}}
+  if(i9100_gpio_broker_enable(&c->gpio,1)||i9100_clock_enable(&c->clocks,1)||i9100_irq_registry_enable(&c->irqs,1)||i9100_cascade_enable(&c->eint,1))
+-  {dispose(c);return single_abort_create(single,c,I9100_GPIO_BUSY);}
++  {dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
+  if(single){
++  if(kernel_pin){
++   /* The kernel-lifetime debt is REAL and precedes publication: the
++    * actual hold_get writes the kernel-private typed hold - its
++    * children debt is visible before the owner can ever be seen, so
++    * no window exists where a published root parent is destroyable.
++    * hold_get failure still aborts with zero pin/debt leaked. */
++   if(i9100_peripheral_native_hold_get(c,&single_root_hold))
++    {dispose(c);return create_abort(single,kernel_pin,c,I9100_GPIO_BUSY);}
++  }
+   /* publish the ACTUAL context pointer atomically before flipping
+    * LIVE - CAS is a full barrier so the owner store is ordered
+    * before any observer can see LIVE */
+   __sync_bool_compare_and_swap(&single_owner,
+     (i9100_peripheral_native *)0,c);
++  if(kernel_pin)__sync_lock_test_and_set(&single_root,1U);
+   __sync_bool_compare_and_swap(&single_build,c,
+     (i9100_peripheral_native *)0);
+   __sync_bool_compare_and_swap(&single_op,I9100_GSOP_CREATING,I9100_GSOP_LIVE);}
+  *result=c;return 0;
+ }
++int i9100_peripheral_parent_bootstrap(i9100_peripheral_native **out)
++{
++ /* The optional output slot is qualified before its first
++  * dereference by the same standard as create(result): alignment,
++  * exclusive end, no control-cell alias (including the new
++  * root/boot cells and the kernel-private root hold) and no overlap
++  * with a registered live/constructing parent domain; a non-empty
++  * slot is refused without being overwritten. */
++ if(out){
++  if(!single_out_ok(out))return I9100_GPIO_ARGUMENT;
++  if(*out)return I9100_GPIO_ARGUMENT;
++ }
++ if(!ml_get_interrupts_enabled()||i9100_u1_profile_validate()||
++    ml_at_interrupt_context())return I9100_GPIO_ARGUMENT;
++ {int derr=parent_decide();if(derr)return derr;}
++ /* ON: the door is the identical FREE->CREATING CAS reservation -
++  * a concurrent create/destroy/borrow/bootstrap meets the same
++  * zero-callback BUSY. An already-LIVE owner is idempotent ONLY
++  * when it carries the kernel-lifetime root pin; a published
++  * unpinned owner can never be retrofitted into an indestructible
++  * one - BUSY, never a second instance. */
++ uint32_t op=__sync_fetch_and_add(&single_op,0);
++ if(op==I9100_GSOP_LIVE){
++  if(!__sync_fetch_and_add(&single_root,0))return I9100_GPIO_BUSY;
++  i9100_peripheral_native *o=(i9100_peripheral_native *)
++     __sync_fetch_and_add(&single_owner,0);
++  if(!o)return I9100_GPIO_BUSY;
++  if(out)*out=o;
++  return 0;
++ }
++ if(op!=I9100_GSOP_FREE)return I9100_GPIO_BUSY;
++ if(!__sync_bool_compare_and_swap(&single_op,I9100_GSOP_FREE,
++                                  I9100_GSOP_CREATING))return I9100_GPIO_BUSY;
++ /* A competitor that read ON before a real construction failure must
++  * re-qualify after winning the reservation and before ANY new
++  * allocation: a FAILED record that landed while it waited closes
++  * this bootstrap permanently - the reservation is returned with
++  * zero allocation and the recorded failure is replayed, never a
++  * reopen. */
++ if(__sync_fetch_and_add(&boot_state,0)==I9100_GB_FAILED){
++  int ferr=__sync_fetch_and_add(&boot_failure,0);
++  single_abort_create(1,(i9100_peripheral_native *)0,
++                      ferr?ferr:I9100_GPIO_BUSY);
++  return ferr?ferr:I9100_GPIO_BUSY;}
++ i9100_peripheral_native *c=0;
++ int rc=create_body(1,1,&c);
++ if(!rc&&out)*out=c;
++ return rc;
++}
+ int i9100_peripheral_native_destroy(i9100_peripheral_native **owner)
+ {
+  /* Same output-slot qualification as create: an owner slot that is
+@@ -619,7 +785,12 @@
+     ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_state,sizeof(single_state))||
+     ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_op,sizeof(single_op))||
+     ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_latch,sizeof(single_latch))||
+-    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_failure,sizeof(single_failure)))return I9100_GPIO_ARGUMENT;
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_failure,sizeof(single_failure))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_root,sizeof(single_root))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&single_root_hold,sizeof(single_root_hold))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&boot_state,sizeof(boot_state))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&boot_latch,sizeof(boot_latch))||
++    ranges_overlap((uintptr_t)out,sizeof(*out),(uintptr_t)&boot_failure,sizeof(boot_failure)))return I9100_GPIO_ARGUMENT;
+  /* The owner VALUE is read atomically here only to prove the output
+   * slot cannot live inside the registered parent domain; the object
+   * itself is still untouched. */
+@@ -663,7 +834,12 @@
+     ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_state,sizeof(single_state))||
+     ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_op,sizeof(single_op))||
+     ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_latch,sizeof(single_latch))||
+-    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_failure,sizeof(single_failure)))return I9100_GPIO_ARGUMENT;
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_failure,sizeof(single_failure))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_root,sizeof(single_root))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&single_root_hold,sizeof(single_root_hold))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&boot_state,sizeof(boot_state))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&boot_latch,sizeof(boot_latch))||
++    ranges_overlap((uintptr_t)hold,sizeof(*hold),(uintptr_t)&boot_failure,sizeof(boot_failure)))return I9100_GPIO_ARGUMENT;
+  uintptr_t downer=(uintptr_t)__sync_fetch_and_add(&single_owner,0);
+  if(downer&&ranges_overlap((uintptr_t)hold,sizeof(*hold),downer,
+                            sizeof(i9100_peripheral_native)))return I9100_GPIO_ARGUMENT;
