@@ -36,6 +36,7 @@ typedef struct{unsigned all_image_info_format,all_image_info_addr,all_image_info
 static unsigned header=0x10000,slide=0x76c000;
 static unsigned threads=1,irq,masked,preempt,enabled=1,copycount,protectcount,failcopy,failprotect,badsite,writes,removes;
 static uint8_t sitebytes[8],artbytes[8],generated[168];
+static uint32_t widths[3]={0x43a00000,0x43a00000,0x43a00000};
 static const uint8_t originalbytes[8]={0x42,0xf2,0x8a,0x60,0x4f,0xf0,0x7e,0x55};
 static const uint8_t originalart[8]={0x10,0x46,0xc7,0xf7,0x4b,0xbe,0x00,0xbf};
 static void *current_task(void){return (void*)1;}
@@ -63,12 +64,16 @@ static int copyin(uint32_t at,void *dest,unsigned size){
  else if(at==0x333ae22c+slide){assert(size==29);memcpy(dest,"setPreferredSharedImageScale:",29);}
  else if(at==0x3310e9c4+slide){assert(size==8);uint8_t p[8]={0x10,0x46,0x79,0xf6,0x87,0xbf,0,0xbf};memcpy(dest,p,8);}
  else if(at==0x32f85e94+slide){assert(size==8);memcpy(dest,artbytes,8);}
+ else if(at==0x32fa98f8+slide || at==0x3302f748+slide || at==0x3303b6cc+slide){
+  assert(size==4);unsigned n=at==0x32fa98f8+slide?0:at==0x3302f748+slide?1:2;memcpy(dest,&widths[n],4);}
  else{assert(at==header+0x1bb4a && size==8);memcpy(dest,sitebytes,8);if(badsite)((uint8_t*)dest)[0]^=1;}
  return 0;}
 static int vm_map_enter(vm_map_t map,vm_map_offset_t *at,unsigned size,unsigned mask,unsigned flags,void *obj,unsigned off,int copy,unsigned prot,unsigned max,unsigned inherit){
  (void)mask;(void)flags;(void)obj;(void)off;(void)copy;(void)prot;(void)max;(void)inherit;
  assert(map==1 && size==4096);*at=0x100000;return 0;}
 static int copyout(const void *src,uint32_t at,unsigned size){
+ if(at==0x32fa98f8+slide || at==0x3302f748+slide || at==0x3303b6cc+slide){
+  assert(size==4);unsigned n=at==0x32fa98f8+slide?0:at==0x3302f748+slide?1:2;memcpy(&widths[n],src,4);return 0;}
  writes++;
  if(at==0x100000){assert(size==168);memcpy(generated,src,size);}
  else if(at==0x32f85e94+slide){assert(size==8);memcpy(artbytes,src,size);}
@@ -79,11 +84,12 @@ static int vm_map_protect(vm_map_t map,uint32_t begin,uint32_t end,unsigned prot
  assert(prot==5 || prot==19);protectcount++;return protectcount==failprotect?2:0;}
 static int vm_map_remove(vm_map_t map,uint32_t begin,uint32_t end,unsigned flags){
  assert(map==1 && begin==0x100000 && end==begin+4096 && !flags);removes++;return 0;}
-static void flush_dcache(uint32_t at,unsigned size,int phys){assert(!phys && (size==168||size==8));(void)at;}
+static void flush_dcache(uint32_t at,unsigned size,int phys){assert(!phys && (size==168||size==8||size==4));(void)at;}
 static void invalidate_icache(uint32_t at,unsigned size,int phys){flush_dcache(at,size,phys);}
 #include "i9100_notes_background.h"
 static void reset(void){
  memset((void*)i9100_notes_background_diag,0,sizeof(i9100_notes_background_diag));i9100_notes_background_diag[0]=2;i9100_notes_background_guard=0;
+ for(unsigned n=0;n<3;n++)widths[n]=0x43a00000;
  threads=enabled=1;irq=masked=preempt=copycount=protectcount=failcopy=failprotect=badsite=writes=removes=0;memcpy(sitebytes,originalbytes,8);memcpy(artbytes,originalart,8);}
 int main(int argc,char **argv){
  assert(argc==2);struct proc p={42,(void*)1,7,"MobileNotes",{0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}};

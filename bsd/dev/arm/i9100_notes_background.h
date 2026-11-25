@@ -5,6 +5,7 @@
  * original rectangle API. Only the verified ARM32 Notes startup is patched. */
 volatile uint32_t i9100_notes_background_diag[20]={2};
 static volatile UInt32 i9100_notes_background_guard;
+#include "i9100_notes_keyboard_width.h"
 static void i9100_notes_background_mov(uint8_t *out,unsigned reg,uint32_t value)
 {
  for(unsigned n=0;n<2;n++){
@@ -131,7 +132,9 @@ static int i9100_notes_background_prepare(proc_t p,unsigned pc,unsigned cpsr)
  flush_dcache(art_site,8,FALSE);invalidate_icache(art_site,8,FALSE);
  kr=vm_map_protect(map,art_page,art_page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);d[9]=kr;
  if(kr!=KERN_SUCCESS){d[8]=13;goto restore;}
- d[11]=d[15]=1;OSMemoryBarrier();d[1]=2;i9100_notes_background_guard=0;return 0;
+ d[11]=d[15]=1;OSMemoryBarrier();d[1]=2;
+ error=i9100_notes_keyboard_width_prepare(p,slide);
+ i9100_notes_background_guard=0;return error;
 restore:
  for(unsigned n=0;n<2;n++)if(touched&(1U<<n)){
   unsigned target=n?art_site:site,pg=n?art_page:page;
