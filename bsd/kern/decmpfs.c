@@ -167,6 +167,14 @@ static lck_mtx_t *decompress_channel_mtx;
 
 vfs_context_t decmpfs_ctx;
 
+#if BOARD_CONFIG_EXYNOS4210_I9100
+#include "i9100_va_file_events_runtime.h"
+static int decmpfs_fetch_uncompressed_data_Type4(vnode_t,vfs_context_t,decmpfs_header *,
+ off_t,user_ssize_t,int,decmpfs_vector *,uint64_t *);
+static int decmpfs_fetch_uncompressed_data_Type4_read(vnode_t,vfs_context_t,decmpfs_header *,
+ off_t,user_ssize_t,int,decmpfs_vector *,uint64_t *,int);
+#endif
+
 #pragma mark --- decmp_get_func ---
 
 #define offsetof_func(func) ((uintptr_t)(&(((decmpfs_registration*)NULL)->func)))
@@ -1018,7 +1026,17 @@ decmpfs_fetch_uncompressed_data(vnode_t vp, decmpfs_cnode *cp, decmpfs_header *h
     lck_rw_lock_shared(decompressorsLock);
     decmpfs_fetch_uncompressed_data_func fetch = decmp_get_func(hdr->compression_type, fetch);
     if (fetch) {
+#if BOARD_CONFIG_EXYNOS4210_I9100
+        if(fetch==decmpfs_fetch_uncompressed_data_Type4 &&
+           decmpfs_cnode_get_vnode_state(cp)==FILE_IS_COMPRESSED)
+            err=decmpfs_fetch_uncompressed_data_Type4_read(vp,decmpfs_ctx,hdr,
+                offset,size,nvec,vec,bytes_read,1);
+        else {
+#endif
 		err = fetch(vp, decmpfs_ctx, hdr, offset, size, nvec, vec, bytes_read);
+#if BOARD_CONFIG_EXYNOS4210_I9100
+        }
+#endif
 		lck_rw_unlock_shared(decompressorsLock);
         if (err == 0) {
             uint64_t decompression_flags = decmpfs_cnode_get_decompression_flags(cp);
@@ -1829,8 +1847,8 @@ type4_rsrc_read(vnode_t vp, __unused vfs_context_t ctx, off_t off, void *buf, us
 }
 
 static int
-decmpfs_fetch_uncompressed_data_Type4(vnode_t vp, vfs_context_t ctx, decmpfs_header *hdr,
-	off_t offset, user_ssize_t size, int nvec, decmpfs_vector *vec, uint64_t *bytes_read)
+decmpfs_fetch_uncompressed_data_Type4_read(vnode_t vp, vfs_context_t ctx, decmpfs_header *hdr,
+	off_t offset, user_ssize_t size, int nvec, decmpfs_vector *vec, uint64_t *bytes_read,int read_only)
 {
 	int err = 0;
 	uint64_t nchunks, cstart, cend;
@@ -1845,6 +1863,11 @@ decmpfs_fetch_uncompressed_data_Type4(vnode_t vp, vfs_context_t ctx, decmpfs_hea
 	int vi = 0;
 	user_ssize_t vec_off = 0;
 	uint64_t base;
+#if BOARD_CONFIG_EXYNOS4210_I9100
+ int file_events=i9100_va_file_events_eligible(vp,hdr,read_only);
+#else
+ (void)read_only;
+#endif
 
 	*bytes_read = 0;
 	if (size <= 0 || offset < 0) {
@@ -1938,6 +1961,10 @@ decmpfs_fetch_uncompressed_data_Type4(vnode_t vp, vfs_context_t ctx, decmpfs_hea
 			err = EIO;
 			goto out;
 		}
+#if BOARD_CONFIG_EXYNOS4210_I9100
+        if(file_events && (err=i9100_va_file_events_decoded(ubuf,(unsigned)usize,i)))
+            goto out;
+#endif
 
 		copy_from = (i == (uint32_t)cstart) ?
 		    ((uint64_t)offset - (uint64_t)i * TYPE4_CHUNK) : 0;
@@ -1985,6 +2012,15 @@ out:
 	if (ubuf)
 		FREE(ubuf, M_TEMP);
 	return err;
+}
+
+static int
+decmpfs_fetch_uncompressed_data_Type4(vnode_t vp,vfs_context_t ctx,decmpfs_header *hdr,
+ off_t offset,user_ssize_t size,int nvec,decmpfs_vector *vec,uint64_t *bytes_read)
+{
+ /* Direct registered fetch and conversion/writeback remain original. */
+ return decmpfs_fetch_uncompressed_data_Type4_read(vp,ctx,hdr,offset,size,nvec,
+  vec,bytes_read,0);
 }
 
 static int

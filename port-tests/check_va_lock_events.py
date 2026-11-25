@@ -14,7 +14,7 @@ fixture=r'''
 #include <string.h>
 typedef uint32_t UInt32,vm_map_t,vm_map_offset_t;typedef int kern_return_t;
 typedef struct{uint32_t r[13],sp,lr,pc,cpsr;}arm_saved_state_t;
-struct proc{unsigned p_pid;void*task;unsigned p_idversion;};typedef struct proc*proc_t;
+struct proc{unsigned p_pid;void*task;unsigned p_idversion;char p_comm[16];uint8_t p_uuid[16];};typedef struct proc*proc_t;
 #define FALSE 0
 #define KERN_SUCCESS 0
 #define VM_FLAGS_ANYWHERE 1
@@ -29,7 +29,7 @@ struct proc{unsigned p_pid;void*task;unsigned p_idversion;};typedef struct proc*
 #define I9100_VA_OBJECT 0x236b04
 #define I9100_VA_VTABLE 0x22b498
 #define OSMemoryBarrier() __sync_synchronize()
-static unsigned threads=1,writes,protects,failwrite,failprotect,killed,removes,irq,masked,preempt,restorefail,failallocate;
+static unsigned threads=1,writes,protects,failwrite,failprotect,killed,removes,irq,masked,preempt,restorefail,failallocate,file_enabled,bad_file;
 static uint8_t sites[3][8],codebytes[384];
 static const uint8_t initial[3][8]={{1,0x20,0xa5,0x60,0xf0,0xbd,4,0x20},{0,0x20,0xa0,0x60,4,0xf1,0xc,0},
  {1,0x20,0xc5,0xf8,8,0x80,0x20,0x70}};
@@ -42,11 +42,14 @@ static unsigned ml_at_interrupt_context(void){return irq;}
 static unsigned ml_get_interrupts_enabled(void){return !masked;}
 static unsigned get_preemption_level(void){return preempt;}
 static int OSCompareAndSwap(unsigned a,unsigned b,volatile unsigned*p){return __sync_bool_compare_and_swap(p,a,b);}
+static int PE_parse_boot_argn(const char*n,int*p,unsigned size){assert(!strcmp(n,"i9100vafileevents")&&size==4);*p=file_enabled;return 1;}
+static uint32_t i9100_va_locate(void){return image;}
 static void psignal(proc_t p,int s){assert(s==9);killed++;}
 static int copyin(uint32_t at,void*p,unsigned n){
- if(at==image+0x1354){assert(n==8);memcpy(p,sites[0],8);}
- else if(at==image+0x1432){assert(n==8);memcpy(p,sites[1],8);}
- else if(at==image+0x3baf2){assert(n==8);memcpy(p,sites[2],8);}
+ if(at==image+0x900){assert(n==384);memcpy(p,codebytes,n);if(bad_file)((uint8_t*)p)[0]^=1;}
+ else if(at==image+0x1354){assert(n==8||n==4);memcpy(p,sites[0],n);}
+ else if(at==image+0x1432){assert(n==8||n==4);memcpy(p,sites[1],n);}
+ else if(at==image+0x3baf2){assert(n==8||n==4);memcpy(p,sites[2],n);}
  else if(at==0x70110){assert(n==56);memcpy(p,saved,56);}
  else if(at==image+I9100_VA_OBJECT){assert(n==64);memcpy(p,object,64);}
  else if(at==0x70200){assert(n==8);uint32_t pair[]={0,0x9999};memcpy(p,pair,8);}
@@ -74,7 +77,7 @@ static void reset(void){
  memset((void*)i9100_va_events_install,0,sizeof(i9100_va_events_install));
  i9100_va_events_install[0]=1;
  memset((void*)i9100_va_lock_events,0,sizeof(i9100_va_lock_events));
- threads=1;writes=protects=failwrite=failprotect=killed=removes=irq=masked=preempt=restorefail=writable_pages=failallocate=0;
+ threads=1;writes=protects=failwrite=failprotect=killed=removes=irq=masked=preempt=restorefail=writable_pages=failallocate=file_enabled=bad_file=0;
  memcpy(sites,initial,24);memset(object,0,sizeof(object));object[0]=image+I9100_VA_VTABLE;object[3]=0x4d555458;
 }
 int main(int argc,char**argv){
@@ -112,12 +115,27 @@ int main(int argc,char**argv){
  }
  reset();failwrite=2;restorefail=1;i9100_va_events_prepare(&p,image);
  assert(killed==1&&!removes&&i9100_va_events_install[11]==1);
+ /* Already mapped immutable file events admit an identity with 10 threads,
+  * without any copyout, allocation or protection change. */
+ reset();threads=10;file_enabled=1;strcpy(p.p_comm,"mediaserverd");
+ uint8_t uuid[16]={0xaf,0x72,0x56,0x4b,0xf8,0x71,0x3f,0xb8,0xb1,0x6e,0xe6,0x4c,0x5e,0xe8,0x55,0x68};memcpy(p.p_uuid,uuid,16);
+ memcpy(codebytes,i9100_va_file_event_code,384);
+ memcpy(sites[0],i9100_va_file_branch0,4);memcpy(sites[1],i9100_va_file_branch1,4);memcpy(sites[2],i9100_va_file_branch2,4);
+ s.r[0]=3;s.pc=image+0xa28;saved[4]=0x5555;saved[5]=image+I9100_VA_OBJECT;saved[8]=0xaaaa;
+ bad_file=1;i9100_va_event_note(&p,20,&s);assert(i9100_va_events_install[1]==0&&!i9100_va_lock_events[0]);
+ bad_file=0;file_enabled=0;i9100_va_event_note(&p,20,&s);assert(!i9100_va_events_install[1]);
+ file_enabled=1;s.pc+=2;i9100_va_event_note(&p,20,&s);assert(!i9100_va_events_install[1]);s.pc-=2;
+ i9100_va_event_note(&p,20,&s);
+ assert(i9100_va_events_install[1]==2&&i9100_va_events_install[15]==1&&i9100_va_lock_events[0]==1&&!writes&&!protects);
+ assert(i9100_va_lock_events[4+8]==0xaaaa);
+ f=fopen(argv[6],"wb");assert(f);fwrite((const void*)i9100_va_events_install,1,64,f);fclose(f);
+ p.p_idversion++;unsigned old_count=i9100_va_lock_events[0];i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==old_count);
  puts("PASS actual event installer and saved frame scope, rollback and unsafe-context refusal");
 }
 '''
 (out/'fixture.c').write_text(fixture)
 for n,cc in enumerate((['clang','-O1','-g','-fno-pie','-no-pie','-fsanitize=address,undefined','-fno-sanitize-recover=all',
- '-I'+str(repo/'bsd/dev/arm'),str(out/'fixture.c'),'-o',str(out/'fixture')],[str(out/'fixture'),str(out/'code.bin'),str(out/'sites.bin'),str(out/'install.bin'),str(out/'events.bin'),str(out/'events-trylock.bin')],
+ '-I'+str(repo/'bsd/dev/arm'),str(out/'fixture.c'),'-o',str(out/'fixture')],[str(out/'fixture'),str(out/'code.bin'),str(out/'sites.bin'),str(out/'install.bin'),str(out/'events.bin'),str(out/'events-trylock.bin'),str(out/'file-install.bin')],
  ['arm-none-eabi-as','-march=armv7-a',str(repo/'port-tests/va-lock-event.s'),'-o',str(out/'template.o')],
  ['arm-none-eabi-objcopy','-O','binary','-j','.text',str(out/'template.o'),str(out/'template.bin')])):
  r=subprocess.run(cc,capture_output=True,text=True);(out/f'command-{n}.log').write_text(r.stdout+r.stderr);r.check_returncode()
