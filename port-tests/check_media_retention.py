@@ -53,6 +53,24 @@ int main(int argc,char**argv){
   if(n==0)irq=1;if(n==1)interrupts=0;if(n==2)preemption=1;if(n==3)enabled=0;if(n==4)signum=15;if(n==5)flavor=1;
   i9100_media_kill_note(&p,&s,signum,flavor);assert(threads_calls==calls&&copies==before);
  }
+ irq=0;interrupts=1;preemption=0;enabled=1;
+ p.p_comm="MobileNotes";p.p_pid=1652;p.task=(void*)0x7777;s.r[5]=0x50000;
+ i9100_media_kill_note(&p,&s,9,0);
+ assert(i9100_notes_kill_payload[0]==1 && i9100_notes_kill_payload[1]==1652 &&
+        i9100_notes_kill_payload[15]==3 && i9100_notes_kill_payload[11]==512);
+ assert(threads_calls==calls && !memcmp(earliest,(const void*)i9100_media_kill_payload,sizeof(earliest)));
+ unsigned after=copies;
+ i9100_media_kill_note(&p,&s,9,0);assert(copies==after);
+ p.p_pid=1653;i9100_media_kill_note(&p,&s,9,0);assert(copies==after &&
+   i9100_notes_kill_payload[1]==1652);
+ i9100_notes_kill_payload[0]=0;i9100_notes_kill_guard=0;
+ s.pc+=4;i9100_media_kill_note(&p,&s,9,0);assert(!i9100_notes_kill_payload[0] && copies==after);s.pc-=4;
+ for(unsigned n=0;n<6;n++){
+  irq=0;interrupts=1;preemption=0;enabled=1;unsigned sig=9,flavor=0;
+  if(n==0)irq=1;if(n==1)interrupts=0;if(n==2)preemption=1;if(n==3)enabled=0;
+  if(n==4)sig=15;if(n==5)flavor=1;
+  i9100_media_kill_note(&p,&s,sig,flavor);assert(!i9100_notes_kill_payload[0] && copies==after);
+ }
  FILE*f=fopen(argv[1],"wb");assert(f);fwrite(earliest,1,sizeof(earliest),f);fclose(f);
  f=fopen(argv[2],"wb");assert(f);fwrite((const void*)i9100_media_audio_runtime,1,sizeof(i9100_media_audio_runtime),f);fclose(f);
  puts("PASS original first failure retained, later selected callback captured once, foreign/later tasks and unsafe contexts excluded");

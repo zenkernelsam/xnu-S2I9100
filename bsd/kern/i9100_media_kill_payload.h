@@ -5,29 +5,34 @@
  * do not infer a string layout or change the signal/exception policy. */
 volatile uint32_t i9100_media_kill_payload[64+128];
 volatile uint32_t i9100_springboard_kill_payload[64+128];
+volatile uint32_t i9100_notes_kill_payload[64+128];
 extern volatile uint32_t i9100_audio_property_runtime[4];
 extern volatile uint32_t i9100_audio_property_lock_diag[12];
 volatile uint32_t i9100_media_audio_runtime[8+16];
 #include "../../pexpert/arm/i9100_media_threads.h"
 static volatile UInt32 i9100_media_kill_guard;
 static volatile UInt32 i9100_springboard_kill_guard;
+static volatile UInt32 i9100_notes_kill_guard;
 static volatile UInt32 i9100_media_audio_guard;
 static void i9100_media_kill_note(proc_t p,const arm_saved_state_t *state,int signum,unsigned flavor)
 {
     int enabled=0;
     if(!p || !state || signum!=SIGKILL || flavor ||
-       (strcmp(p->p_comm,"mediaserverd") && strcmp(p->p_comm,"SpringBoard")) || (state->cpsr&0x1fU)!=0x10U ||
+       (strcmp(p->p_comm,"mediaserverd") && strcmp(p->p_comm,"SpringBoard") &&
+        strcmp(p->p_comm,"MobileNotes")) || (state->cpsr&0x1fU)!=0x10U ||
        ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0 ||
        !PE_parse_boot_argn("i9100xpcdiag",&enabled,sizeof(enabled)) || enabled!=1)return;
     uint32_t slide=(state->lr&~1U)-0x316a426eU;
     unsigned springboard=!strcmp(p->p_comm,"SpringBoard");
-    volatile UInt32 *guard=springboard?&i9100_springboard_kill_guard:&i9100_media_kill_guard;
+    unsigned notes=!strcmp(p->p_comm,"MobileNotes");
+    volatile UInt32 *guard=notes?&i9100_notes_kill_guard:
+        springboard?&i9100_springboard_kill_guard:&i9100_media_kill_guard;
     if((slide&4095U) || slide>=0x40000000U-0x392cc840U ||
        state->pc!=0x392cc838U+slide || state->r[1]!=SIGKILL)return;
     /* Keep the earliest failure payload, while allowing the shared target to
      * select a later task whose callback actually ran. */
-    if(!springboard)i9100_media_threads_note((unsigned)p->p_pid,slide);
-    if(!springboard && !i9100_media_audio_runtime[0] && i9100_audio_observation_target[1]==2 &&
+    if(!springboard && !notes)i9100_media_threads_note((unsigned)p->p_pid,slide);
+    if(!springboard && !notes && !i9100_media_audio_runtime[0] && i9100_audio_observation_target[1]==2 &&
        i9100_audio_observation_target[2]==(uint32_t)p->p_pid &&
        i9100_audio_observation_target[3]==(uint32_t)(uintptr_t)p->task &&
        OSCompareAndSwap(0U,1U,&i9100_media_audio_guard)){
@@ -46,10 +51,11 @@ static void i9100_media_kill_note(proc_t p,const arm_saved_state_t *state,int si
         OSMemoryBarrier();audio[0]=1;
     }
     if(!OSCompareAndSwap(0U,1U,guard))return;
-    volatile uint32_t *out=springboard?i9100_springboard_kill_payload:i9100_media_kill_payload;
+    volatile uint32_t *out=notes?i9100_notes_kill_payload:
+        springboard?i9100_springboard_kill_payload:i9100_media_kill_payload;
     out[1]=p->p_pid;out[2]=(uint32_t)(uintptr_t)p->task;out[3]=state->pc;
     out[4]=state->lr;out[5]=state->sp;out[6]=state->r[7];out[12]=slide;out[13]=1;
-    out[14]=signum;out[15]=springboard?2U:1U;
+    out[14]=signum;out[15]=notes?3U:springboard?2U:1U;
     uint32_t frame=state->r[7];
     for(unsigned n=0;n<16;n++){
         uint32_t pair[2];

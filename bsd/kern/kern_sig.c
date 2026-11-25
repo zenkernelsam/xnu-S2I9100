@@ -160,7 +160,7 @@ static void i9100_springboard_signal_note(proc_t p, int signum,
             if (context != PROC_NULL && state != NULL &&
                 (state->cpsr & 0x1fU) == 0x10U) {
                 pc = state->pc; lr = state->lr;
-                if(context==p && (media || !strcmp(p->p_comm,"SpringBoard")))
+                if(context==p && (media || notes || !strcmp(p->p_comm,"SpringBoard")))
                     i9100_media_kill_note(p,state,signum,flavor);
             }
         }
