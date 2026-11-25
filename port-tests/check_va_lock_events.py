@@ -12,6 +12,7 @@ fixture=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "i9100_va_file_events.h"
 typedef uint32_t UInt32,vm_map_t,vm_map_offset_t;typedef int kern_return_t;
 typedef struct{uint32_t r[13],sp,lr,pc,cpsr;}arm_saved_state_t;
 struct proc{unsigned p_pid;void*task;unsigned p_idversion;char p_comm[16];uint8_t p_uuid[16];};typedef struct proc*proc_t;
@@ -31,6 +32,7 @@ struct proc{unsigned p_pid;void*task;unsigned p_idversion;char p_comm[16];uint8_
 #define OSMemoryBarrier() __sync_synchronize()
 static unsigned threads=1,writes,protects,failwrite,failprotect,killed,removes,irq,masked,preempt,restorefail,failallocate,file_enabled,bad_file;
 static uint8_t sites[3][8],codebytes[384];
+static uint8_t filecode[640];
 static const uint8_t initial[3][8]={{1,0x20,0xa5,0x60,0xf0,0xbd,4,0x20},{0,0x20,0xa0,0x60,4,0xf1,0xc,0},
  {1,0x20,0xc5,0xf8,8,0x80,0x20,0x70}};
 static unsigned writable_pages;
@@ -46,7 +48,9 @@ static int PE_parse_boot_argn(const char*n,int*p,unsigned size){assert(!strcmp(n
 static uint32_t i9100_va_locate(void){return image;}
 static void psignal(proc_t p,int s){assert(s==9);killed++;}
 static int copyin(uint32_t at,void*p,unsigned n){
- if(at==image+0x900){assert(n==384);memcpy(p,codebytes,n);if(bad_file)((uint8_t*)p)[0]^=1;}
+ if(at==image+0x900){assert(n==640);memcpy(p,filecode,n);if(bad_file)((uint8_t*)p)[0]^=1;}
+ else if(at==image+0x5b324){assert(n==4);memcpy(p,i9100_va_file_branch3,n);}
+ else if(at==image+0x5b64a){assert(n==4);memcpy(p,i9100_va_file_branch4,n);}
  else if(at==image+0x1354){assert(n==8||n==4);memcpy(p,sites[0],n);}
  else if(at==image+0x1432){assert(n==8||n==4);memcpy(p,sites[1],n);}
  else if(at==image+0x3baf2){assert(n==8||n==4);memcpy(p,sites[2],n);}
@@ -119,7 +123,7 @@ int main(int argc,char**argv){
   * without any copyout, allocation or protection change. */
  reset();threads=10;file_enabled=1;strcpy(p.p_comm,"mediaserverd");
  uint8_t uuid[16]={0xaf,0x72,0x56,0x4b,0xf8,0x71,0x3f,0xb8,0xb1,0x6e,0xe6,0x4c,0x5e,0xe8,0x55,0x68};memcpy(p.p_uuid,uuid,16);
- memcpy(codebytes,i9100_va_file_event_code,384);
+ memcpy(filecode,i9100_va_file_event_code,640);
  memcpy(sites[0],i9100_va_file_branch0,4);memcpy(sites[1],i9100_va_file_branch1,4);memcpy(sites[2],i9100_va_file_branch2,4);
  s.r[0]=3;s.pc=image+0xa28;saved[4]=0x5555;saved[5]=image+I9100_VA_OBJECT;saved[8]=0xaaaa;
  bad_file=1;i9100_va_event_note(&p,20,&s);assert(i9100_va_events_install[1]==0&&!i9100_va_lock_events[0]);
@@ -128,6 +132,10 @@ int main(int argc,char**argv){
  i9100_va_event_note(&p,20,&s);
  assert(i9100_va_events_install[1]==2&&i9100_va_events_install[15]==1&&i9100_va_lock_events[0]==1&&!writes&&!protects);
  assert(i9100_va_lock_events[4+8]==0xaaaa);
+ s.r[0]=4;s.pc=image+0xaa8;saved[0]=0x555888;
+ i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==2&&i9100_va_lock_events[4+64+7]==0x555888);
+ s.r[0]=5;s.pc=image+0xb28;
+ i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==3);
  f=fopen(argv[6],"wb");assert(f);fwrite((const void*)i9100_va_events_install,1,64,f);fclose(f);
  p.p_idversion++;unsigned old_count=i9100_va_lock_events[0];i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==old_count);
  puts("PASS actual event installer and saved frame scope, rollback and unsafe-context refusal");

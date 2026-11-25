@@ -26,7 +26,7 @@ static int i9100_va_file_events_eligible(vnode_t vp,decmpfs_header *hdr,int read
 }
 static int i9100_va_file_events_decoded(uint8_t *block,unsigned bytes,unsigned chunk)
 {
- if(chunk!=0 && chunk!=3)return 0;
+ if(chunk!=0 && chunk!=3 && chunk!=5)return 0;
  OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[0]);
  uint8_t digest[32];
  if(bytes!=65536 || !i9100_va_sha256(block,bytes,digest)){
@@ -35,7 +35,7 @@ static int i9100_va_file_events_decoded(uint8_t *block,unsigned bytes,unsigned c
  if(!i9100_va_file_events_transform(block,bytes,chunk,digest)){
   OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[2]);return EIO;
  }
- OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[3+chunk]);
+ OSAddAtomic(1,(volatile SInt32 *)&i9100_va_file_events_diag[chunk==5?4:3+chunk]);
  return 0;
 }
 #endif

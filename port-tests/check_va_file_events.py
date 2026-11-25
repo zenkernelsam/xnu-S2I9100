@@ -15,7 +15,7 @@ repo=Path(__file__).resolve().parents[1];root=repo.parent
 work=repo/'out'/('va-file-events-check-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
 work.mkdir()
 original=root/'research/original-va-loader-20261125/VirtualAudio'
-reference=root/'research/va-file-events-prototype-20261126/patched-plugin.bin'
+reference=root/'research/va-deferred-events-20261126/patched-plugin.bin'
 assert hashlib.sha256(original.read_bytes()).hexdigest()=='685b05b76a12189e4dd1d67600d20ea28dd83a2695c3e96f1ef3ec47a9683212'
 source=r'''
 #include <assert.h>
@@ -31,7 +31,7 @@ int main(int argc,char**argv){
   unsigned bytes=fread(block,1,65536,input);if(!bytes)break;
   memcpy(before,block,bytes);
   uint8_t hash[32]={0};
-  if(chunk==0 || chunk==3)memcpy(hash,chunk==0?i9100_va_file_hash0:i9100_va_file_hash3,32);
+  if(chunk==0 || chunk==3 || chunk==5)memcpy(hash,chunk==0?i9100_va_file_hash0:chunk==3?i9100_va_file_hash3:i9100_va_file_hash5,32);
   for(unsigned n=0;n<32;n++){
    uint8_t bad[32];memcpy(bad,hash,32);bad[n]^=1;
    assert(!i9100_va_file_events_transform(block,bytes,chunk,bad));
@@ -39,7 +39,7 @@ int main(int argc,char**argv){
   }
   assert(!i9100_va_file_events_transform(block,bytes-1,chunk,hash));assert(!memcmp(block,before,bytes));
   int transformed=i9100_va_file_events_transform(block,bytes,chunk,hash);
-  assert(transformed==(chunk==0 || chunk==3));
+  assert(transformed==(chunk==0 || chunk==3 || chunk==5));
   assert(fwrite(block,1,bytes,out)==bytes);
   chunk++;
  }
