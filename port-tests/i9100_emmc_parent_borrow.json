@@ -1,0 +1,37 @@
+{
+  "sources": {
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.cpp": "119afad5bad728c13d9a4f30e258a707ecbe7b18b470d8841aec9cbc03ddedc4",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.h": "8c78bc48928dfaf9cd1278d30142e700c3f26fef294e623a05cdf625e70659a1"
+  },
+  "patch_sha256": "f3fc24ede6b1cb23aa781a9cf6e11b7f0c9b99d2cf59dddeaacb830f606bab87",
+  "applied": false,
+  "hardware_enabled": false,
+  "staged": {
+    "i9100_emmc_boot.cpp": "9001a661bd5e1d1f73ba483fe937106316574aca378cb4c527eb131b2b38f71f",
+    "i9100_emmc_boot.h": "ec77f81252da392ff60d30bf650432124f389accf22e1b14c570289eecc0488c"
+  },
+  "requires": {
+    "parent_native_staged_sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47",
+    "parent_native_patches": [
+      {
+        "name": "i9100_gpio2_shared_adapters.patch",
+        "sha256": "463b267dd43a6f83447fdf239442f4537fbfd356aa4d453b00e194028896ee9f"
+      },
+      {
+        "name": "i9100_gpio2_single_owner.patch",
+        "sha256": "eefad4c484f72e46570af760939fdedadbf9539030dd51eea537523c95dad86f"
+      },
+      {
+        "name": "i9100_gpio2_parent_borrow.patch",
+        "sha256": "d514b2c0bd9a2b5ec2963ec5053d9b7721ab52c9bd167250a0a834b34e27b2e6"
+      },
+      {
+        "name": "i9100_gpio2_parent_bootstrap.patch",
+        "sha256": "f5530ee643e966200f2d228c3f6d3cdd0919abf1bc17edb4bc1a339d0c532174"
+      }
+    ],
+    "parent_header": "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_parent.h",
+    "parent_bootstrap_gate": "i9100parent=1 (default OFF, kernel-lifetime root owner)"
+  },
+  "requirements": "eMMC boot owner borrows the shared kernel-lifetime parent via i9100_peripheral_parent_borrow instead of standalone native_create; cleanup keeps raw-liveness first, then real native_close, then real parent_release, then platform release/free. No bootstrap call, no lazy init, no fallback second parent. 256B contract/REVIEWED/non-model/CID/GPT/PIT/HFS identity, userdata-only-RW, system read-only, published-raw hold and failed-no-auto-reprobe are unchanged."
+}

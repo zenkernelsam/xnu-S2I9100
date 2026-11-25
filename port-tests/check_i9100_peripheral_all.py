@@ -160,6 +160,17 @@ TESTS = [
         "i9100_irq_registry.c", "i9100_peripheral_board.c", "i9100_i2c_samsung.c",
         "i9100_uart_bluetooth.c", "i9100_sdio.c", "i9100_irq_cascade.c",
         "i9100_gpio2_shared.cpp", "i9100_peripheral_native.cpp"]),
+    ("i9100_emmc_parent_test.cpp", ["i9100_emmc.c", "i9100_emmc_layout.c",
+        "i9100_emmc_writer.c", "i9100_emmc_host.c", "i9100_emmc_boot_contract.c",
+        "i9100_emmc_clock.c", "i9100_gpio_broker.c", "i9100_clock_gates.c",
+        "i9100_irq_registry.c", "i9100_peripheral_board.c", "i9100_irq_cascade.c",
+        "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c", "i9100_sdio.c",
+        "i9100_bluetooth_h4.c", "i9100_bcm_f2.c", "i9100_emmc_idmac.c",
+        "i9100_dma_guard.c", "i9100_emmc_native_fixture.c",
+        "i9100_emmc_native.cpp", "i9100_emmc_worker.cpp", "i9100_camera_mmio.cpp",
+        "IOS6I9100EMMCStorage.cpp", "IOS6I9100EMMCRaw.cpp", "IOS6I9100EMMCBlockDriver.cpp",
+        "i9100_emmc_alias.cpp", "i9100_emmc_publication.cpp", "i9100_emmc_boot.cpp",
+        "i9100_peripheral_native.cpp", "i9100_dma_native.cpp", "i9100_gpio2_shared.cpp"]),
     ("i9100_audio_transport_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_audio_output_test.c", ["i9100_dma_guard.c", "i9100_pl330.c", "i9100_i2s.c", "i9100_mc1n2.c", "i9100_pcm_stream.c"]),
     ("i9100_wifi_bluetooth_test.c", ["i9100_sdio.c", "i9100_bcm4330.c", "i9100_bluetooth_h4.c"]),
@@ -487,6 +498,16 @@ def main():
                     e.run([str(e.out / "models"), scenario],
                           "scenario-" + scenario + "-tests",
                           cwd=str(REPO / "port-tests"))
+            if test == "i9100_emmc_parent_test.cpp":
+                # R128: delegate to the dedicated checker - it does the
+                # in-memory patch replay into this round's relay scratch,
+                # SHA-binds both staged operands, compiles the full real
+                # eMMC environment and runs all 18 scenarios; the suite
+                # registers the checker run.
+                e.run(["python3", "-B",
+                       str(REPO / "port-tests" / "check_i9100_emmc_parent.py"),
+                       "--evidence-prefix", "emmc-parent-model-suite"],
+                      "emmc-parent-checker", cwd=str(REPO / "port-tests"))
                 e.out = previous
                 continue
             if test.endswith(".cpp"):

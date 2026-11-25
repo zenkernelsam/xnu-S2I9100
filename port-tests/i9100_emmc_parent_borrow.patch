@@ -1,0 +1,58 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.cpp
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: BSD-2-Clause */
+ #include "i9100_emmc_boot.h"
+ #include "i9100_emmc_publication.h"
++#include "i9100_peripheral_parent.h"
+ #include "IOS6I9100EMMCRaw.h"
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+@@ -10,7 +11,7 @@
+ #include <string.h>
+ enum {BOOT_NEW=1,BOOT_HOST=2,BOOT_VERIFIED=3,BOOT_PUBLISHED=4,BOOT_FAILED=5};
+ struct i9100_emmc_boot_owner {
+- uintptr_t self;IOService *platform;i9100_peripheral_native *parent;
++ uintptr_t self;IOService *platform;i9100_native_parent_hold parent_hold;
+  i9100_emmc_native *native;IOS6I9100EMMCRaw *raw;
+  i9100_emmc_boot_contract contract;uint32_t phase;int error,cleanup_error;
+ };
+@@ -21,7 +22,7 @@
+ {
+  if(o->raw)return I9100_EMMC_BUSY;
+  if(o->native){int e=i9100_emmc_native_close(&o->native);if(e)return e;}
+- if(o->parent){int e=i9100_peripheral_native_destroy(&o->parent);if(e)return e;}
++ if(o->parent_hold.owned){int e=i9100_peripheral_parent_release(&o->parent_hold);if(e)return e;}
+  if(o->platform){o->platform->release();o->platform=0;}return 0;
+ }
+ int i9100_emmc_boot_open(int enabled,IOService *platform,const uint8_t *wire,unsigned bytes,i9100_emmc_boot_owner **out)
+@@ -34,13 +35,13 @@
+  i9100_emmc_boot_owner *o=(i9100_emmc_boot_owner *)IOMalloc(sizeof(*o));if(!o)return I9100_EMMC_IO;
+  memset(o,0,sizeof(*o));o->self=(uintptr_t)o;o->contract=c;o->phase=BOOT_NEW;o->platform=platform;
+  platform->retain();*out=o;
+- e=i9100_peripheral_native_create(1,&o->parent);if(e)goto fail;
++ e=i9100_peripheral_parent_borrow(&o->parent_hold);if(e)goto fail;
+  if(o->contract.idmac_enabled)
+-  e=i9100_emmc_native_open_configured(1,o->parent,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,
++  e=i9100_emmc_native_open_configured(1,o->parent_hold.context,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,
+       o->contract.sdr.width?&o->contract.sdr:0,o->contract.idmac_reviewed,&o->native);
+  else if(o->contract.sdr.width)
+-  e=i9100_emmc_native_open_sdr(1,o->parent,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,&o->contract.sdr,&o->native);
+- else e=i9100_emmc_native_open(1,o->parent,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,&o->native);
++  e=i9100_emmc_native_open_sdr(1,o->parent_hold.context,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,&o->contract.sdr,&o->native);
++ else e=i9100_emmc_native_open(1,o->parent_hold.context,&o->contract.host,I9100_EMMC_N_DATA_RW,&o->contract.card,&o->native);
+  if(e)goto fail;o->phase=BOOT_HOST;
+  {
+   struct i9100_emmc_native_snapshot observed;
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.h
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_emmc_boot.h
+@@ -13,7 +13,8 @@
+ /* Optional PE hook only. No ordinary boot creates a host or maps other
+  * peripherals. Explicit selected internal root requires a REVIEWED/non-model
+  * DT contract and actual card/tables/HFS stable identities before publication.
+- * Success pins platform, parent, host and raw media for the boot lifetime;
++ * Success pins platform, a typed safe-borrow hold on the shared kernel-
++ * lifetime parent, host and raw media for the boot lifetime;
+  * close cannot claim success while the published storage tree is alive.
+  * Failed native cleanup preserves its owner; no automatic reopen/reprobe. */
+ #endif
