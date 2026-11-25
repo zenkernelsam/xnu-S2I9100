@@ -9,6 +9,7 @@
 #define I9100_VA_FRAMES 24U
 #define I9100_VA_STRIDE (16U+I9100_VA_FRAMES)
 #define I9100_VA_SEARCH_LIMIT 2048U
+#include "i9100_va_lock_events.h"
 volatile uint32_t i9100_va_lock_trace[12+I9100_VA_CAPACITY*I9100_VA_STRIDE];
 /* Independent earliest owner sample. Keep the existing trace ABI unchanged.
  * Native plugin frames retain surrounding stack storage before later waits
@@ -91,6 +92,7 @@ static void i9100_va_note(proc_t process,unsigned code,const arm_saved_state_t *
         image=i9100_va_locate();
         if(!image)goto done;
     }
+    i9100_va_events_prepare(process,image);
     uint32_t object[23];
     trace[7]++;
     if(copyin(image+I9100_VA_OBJECT,object,sizeof(object)) ||

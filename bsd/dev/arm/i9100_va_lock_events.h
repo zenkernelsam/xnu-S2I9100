@@ -1,0 +1,120 @@
+#ifndef I9100_VA_LOCK_EVENTS_H
+#define I9100_VA_LOCK_EVENTS_H
+/* Own single-threaded original plugin code only. Observe normal successful
+ * base Lock and normal Unlock before publishing/clearing the C++ owner.
+ * Original instructions, result and synchronization remain unchanged. */
+volatile uint32_t i9100_va_events_install[16]={1};
+volatile uint32_t i9100_va_lock_events[4+64*64];
+static volatile UInt32 i9100_va_events_guard;
+static const uint8_t i9100_va_event_prefix[72]={
+ 0x2d,0xe9,0xff,0x5f,0xef,0xf3,0x00,0x8c,0x82,0xb0,0xcd,0xf8,0x00,0xc0,
+ 0x2d,0xed,0x20,0x0b,0x6d,0xed,0x20,0x0b,0x82,0xb0,0xf1,0xee,0x10,0xca,
+ 0xcd,0xf8,0x00,0xc0,0x01,0x20,0x4f,0xf0,0x14,0x0c,0x80,0xdf,0xdd,0xf8,
+ 0x00,0xc0,0xe1,0xee,0x10,0xca,0x02,0xb0,0xfd,0xec,0x20,0x0b,0xbd,0xec,
+ 0x20,0x0b,0xdd,0xf8,0x00,0xc0,0x02,0xb0,0x8c,0xf3,0x00,0x8c,0xbd,0xe8,
+ 0xff,0x5f};
+static int i9100_va_event_branch(uint32_t site,uint32_t target,uint32_t *out)
+{
+ int32_t delta=(int32_t)(target-site-4U);
+ if((delta&1) || delta<-(1<<24) || delta>=(1<<24))return 0;
+ uint32_t bits=(uint32_t)delta,s=(bits>>24)&1,i1=(bits>>23)&1,i2=(bits>>22)&1;
+ uint16_t lo=(uint16_t)(0xf000U|(s<<10)|((bits>>12)&0x3ffU));
+ uint16_t hi=(uint16_t)(0x9000U|((! (i1^s))<<13)|((! (i2^s))<<11)|((bits>>1)&0x7ffU));
+ *out=lo|((uint32_t)hi<<16);return 1;
+}
+static void i9100_va_events_prepare(proc_t p,uint32_t image)
+{
+ volatile uint32_t *d=i9100_va_events_install;
+ if(d[1]==2 || get_task_numacts(p->task)!=1 ||
+    current_task()!=p->task || current_map()!=get_task_map(p->task))return;
+ if(d[1]==3 && d[2]==(uint32_t)p->p_pid && d[3]==(uint32_t)(uintptr_t)p->task)return;
+ uint32_t sites[2]={image+0x1354U,image+0x1432U},page=(image+0x1354U)&~4095U;
+ static const uint8_t expected[2][8]={
+  {0x01,0x20,0xa5,0x60,0xf0,0xbd,0x04,0x20},
+  {0x00,0x20,0xa0,0x60,0x04,0xf1,0x0c,0x00}};
+ uint8_t original[2][8],code[256]={0};vm_map_t map=current_map();
+ vm_map_offset_t address=image+0x240000U;unsigned touched=0,allocated=0;
+ d[1]=1;d[2]=p->p_pid;d[3]=(uint32_t)(uintptr_t)p->task;d[4]=p->p_idversion;d[5]=image;
+ for(unsigned n=6;n<16;n++)d[n]=0;
+ for(unsigned n=0;n<2;n++)if(copyin(sites[n],original[n],8) || memcmp(original[n],expected[n],8)){
+  d[6]=1;goto failed;
+ }
+ kern_return_t kr=vm_map_enter(map,&address,4096,0,VM_FLAGS_ANYWHERE,
+  VM_OBJECT_NULL,0,FALSE,VM_PROT_READ|VM_PROT_WRITE,VM_PROT_ALL,VM_INHERIT_COPY);
+ d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=2;goto failed;}allocated=1;
+ if(address<4096 || address>0x3ffff000U){d[6]=2;goto failed;}
+ for(unsigned n=0;n<2;n++){
+  memcpy(code+n*128,i9100_va_event_prefix,72);code[n*128+32]=n+1;
+  if(!n)memcpy(code+72,original[0],6);
+  else{
+   memcpy(code+128+72,original[1],8);
+   uint32_t tail[2]={0xf000f8dfU,image+0x143bU};memcpy(code+128+80,tail,8);
+  }
+ }
+ d[8]=(uint32_t)address;
+ uint32_t lock_branch;
+ if(!i9100_va_event_branch(sites[0],(uint32_t)address,&lock_branch)){d[6]=8;goto failed;}
+ if(copyout(code,address,sizeof(code))){d[6]=3;goto failed;}
+ flush_dcache(address,sizeof(code),FALSE);invalidate_icache(address,sizeof(code),FALSE);
+ kr=vm_map_protect(map,address,address+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+ d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=4;goto failed;}
+ kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+ d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=5;goto failed;}
+ for(unsigned n=0;n<2;n++){
+  uint32_t branch[2]={n?0xf002f8dfU:0xf000f8dfU,(uint32_t)address+n*128+1U};
+  touched|=1U<<n;
+  if(copyout(n?(const void *)branch:(const void *)&lock_branch,sites[n],n?8:4)){d[6]=6;goto restore;}
+  flush_dcache(sites[n],n?8:4,FALSE);invalidate_icache(sites[n],n?8:4,FALSE);
+ }
+ kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+ d[7]=kr;if(kr!=KERN_SUCCESS){d[6]=7;goto restore;}
+ d[9]=3;OSMemoryBarrier();d[1]=2;return;
+restore:
+ kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+ if(kr==KERN_SUCCESS){
+  for(unsigned n=0;n<2;n++)if(touched&(1U<<n)){
+   int error=copyout(original[n],sites[n],n?8:4);
+   if(!error)touched&=~(1U<<n);else d[10]=error;
+   flush_dcache(sites[n],n?8:4,FALSE);invalidate_icache(sites[n],n?8:4,FALSE);
+  }
+ }else d[10]=kr;
+ kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+ if(kr!=KERN_SUCCESS)d[10]=kr;
+failed:
+ if(allocated && !touched)vm_map_remove(map,address,address+4096,0);
+ d[11]=touched;OSMemoryBarrier();d[1]=3;
+ /* Never return to partially restored executable code. */
+ if(d[10] || touched)psignal(p,SIGKILL);
+}
+static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *s)
+{
+ volatile uint32_t *d=i9100_va_events_install;
+ if(!p || code!=20 || d[1]!=2 || p->task!=current_task() ||
+    d[2]!=(uint32_t)p->p_pid || d[3]!=(uint32_t)(uintptr_t)p->task ||
+    d[4]!=(uint32_t)p->p_idversion || (s->cpsr&31U)!=16 ||
+    s->r[0]<1 || s->r[0]>2 || s->pc!=d[8]+(s->r[0]-1)*128U+40U ||
+    ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0)return;
+ uint32_t regs[14];
+ if(s->sp<4096 || s->sp>0x3ffffe80U ||
+    copyin(s->sp+272U,regs,sizeof(regs)) || regs[4]!=d[5]+I9100_VA_OBJECT)return;
+ uint32_t object[16];if(copyin(regs[4],object,sizeof(object)) ||
+    object[0]!=d[5]+I9100_VA_VTABLE || object[3]!=0x4d555458U)return;
+ if(!OSCompareAndSwap(0,1,&i9100_va_events_guard))return;
+ unsigned n=i9100_va_lock_events[0];if(n>=64)goto done;
+ volatile uint32_t *r=&i9100_va_lock_events[4+n*64];
+ r[1]=s->r[0];r[2]=p->p_pid;r[3]=(uint32_t)(uintptr_t)p->task;
+ r[4]=(uint32_t)(uintptr_t)current_thread();r[5]=s->sp+328U;
+ r[6]=regs[4];r[7]=regs[0];r[8]=regs[5];r[9]=object[2];
+ r[10]=object[11];r[11]=object[12];r[12]=regs[7];r[13]=regs[13];r[14]=0;r[15]=1;
+ uint32_t fp=regs[7];
+ for(unsigned i=0;i<16;i++){
+  uint32_t pair[2];
+  if((fp&3) || fp<r[5] || fp>0x3ffffff8U || fp-r[5]>131072 ||
+     copyin(fp,pair,8))break;
+  r[16+i*3]=fp;r[17+i*3]=pair[0];r[18+i*3]=pair[1];r[14]=i+1;
+  if(pair[0]<=fp)break;fp=pair[0];
+ }
+ OSMemoryBarrier();r[0]=n+1;i9100_va_lock_events[0]=n+1;
+done:OSMemoryBarrier();i9100_va_events_guard=0;
+}
+#endif

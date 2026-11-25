@@ -28,6 +28,10 @@ typedef void *task_info_t;
 #define TASK_DYLD_ALL_IMAGE_INFO_32 0
 #define KERN_SUCCESS 0
 #define OSMemoryBarrier() __sync_synchronize()
+/* This fixture tests the retained read observer; the independent event
+ * installer and native prefix have their production fixture. */
+#define I9100_VA_LOCK_EVENTS_H
+static void i9100_va_events_prepare(proc_t p,uint32_t image){(void)p;(void)image;}
 static unsigned enabled=1,reads,bad_uuid,owner=123,task_cookie,stackcopies;
 static const uint8_t image_uuid[16]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};
 static void *current_task(void){return &task_cookie;}

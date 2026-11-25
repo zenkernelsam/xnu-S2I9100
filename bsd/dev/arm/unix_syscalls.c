@@ -821,7 +821,10 @@ void unix_syscall(arm_saved_state_t * state)
     }
 #endif
 #if BOARD_CONFIG_EXYNOS4210_I9100
-    if(!arm_argument_error)i9100_va_note(p,code,state);
+    if(!arm_argument_error){
+        i9100_va_event_note(p,code,state);
+        i9100_va_note(p,code,state);
+    }
     i9100_audio_wait_note(p,code,arm_argument_error,state);
     i9100_early_process_note(p,code);
     i9100_assets_note(p,code,(void *)uthread->uu_arg,arm_argument_error,1,0,0,state);
