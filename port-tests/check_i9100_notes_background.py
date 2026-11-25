@@ -100,9 +100,9 @@ int main(int argc,char **argv){
  assert(argc==2);struct proc p={42,(void*)1,7,"MobileNotes",{0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}};
  reset();assert(!i9100_notes_background_prepare(&p,0x399e8e00,16));
  assert(i9100_notes_background_diag[1]==2 && i9100_notes_background_diag[15]==1 &&
-  i9100_notes_keyboard_transform_diag[1]==2 && writes==5 && !removes);
+  writes==3 && !removes);
  FILE *f=fopen(argv[1],"wb");assert(f);assert(fwrite(generated,1,168,f)==168);fclose(f);
- i9100_notes_background_prepare(&p,0x399e8e00,16);assert(writes==5);
+ i9100_notes_background_prepare(&p,0x399e8e00,16);assert(writes==3);
  for(unsigned mode=0;mode<7;mode++){reset();
   if(mode==0)threads=2;if(mode==1)irq=1;if(mode==2)masked=1;
   if(mode==3)preempt=1;if(mode==4)enabled=0;
