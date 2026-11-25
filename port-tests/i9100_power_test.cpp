@@ -117,11 +117,55 @@ static void sticky_soc_recharge_checks()
    assert(s.enabled && s.charging && !s.full && s.recharging && s.percent==100);
    assert(s.charge_start==started+2000000000ULL);
    m.time=s.charge_start+5400ULL*1000000000ULL;
-   assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
-   assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
+   assert(!i9100_power_poll(&s) && s.full && !s.timeout && !s.enabled && !s.recharging);
+   assert(!i9100_power_poll(&s) && s.full && !s.enabled && s.recharge_low_count==1);
+   assert(!i9100_power_poll(&s) && s.enabled && s.recharging && !s.timeout);
   }else assert(!s.enabled && !s.charging && !s.recharging);
  }
  puts("Sticky SOC100: captured 4.187V full stop then 4.057V restarts by voltage on main/sub; exact threshold, warm/timeout/no-battery/ADC guards and 90min deadline remain");
+}
+static I9100ChargeHandoff handoff_record(unsigned,uint64_t,unsigned,unsigned);
+static void maintenance_completion_checks()
+{
+ for(unsigned rev: {7U,14U}){
+  BatteryModel m;auto io=m.io();i9100_power_state s;
+  assert(!i9100_power_init(&s,&io,rev) && !i9100_power_poll(&s));
+  s.recharging=1;uint64_t first=s.charge_start;
+  m.time=first+5400ULL*1000000000ULL;
+  assert(!i9100_power_poll(&s) && s.full && !s.timeout && !s.enabled);
+  assert(!s.charge_start && !s.charge_elapsed_base && !s.recharging);
+  for(unsigned cycle=0;cycle<3;cycle++){
+   m.time+=1000000000ULL;
+   assert(!i9100_power_poll(&s) && s.full && !s.enabled && s.recharge_low_count==1);
+   m.time+=1000000000ULL;
+   assert(!i9100_power_poll(&s) && s.recharging && s.enabled && s.charge_start==m.time);
+   m.time+=5400ULL*1000000000ULL;
+   assert(!i9100_power_poll(&s) && s.full && !s.timeout && !s.enabled);
+  }
+  // Backwards/overflow clocks must never finish a maintenance period.
+  s.full=0;s.recharging=1;s.charge_start=m.time+1;
+  assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
+  for(unsigned n=0;n<3;n++)assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
+ }
+ for(unsigned rev: {7U,14U}){
+  BatteryModel m;auto io=m.io();i9100_power_state s;
+  assert(!i9100_power_init(&s,&io,rev) && !i9100_power_poll(&s));
+  s.recharging=1;m.time=s.charge_start+5400ULL*1000000000ULL;
+  if(rev==14)m.disableStuck=true;else m.mainDisableStuck=true;
+  uint64_t start=s.charge_start;
+  assert(i9100_power_poll(&s)==I9100_POWER_IO && s.stop_uncertain && !s.full);
+  assert(s.recharging && s.charge_start==start);
+  m.disableStuck=m.mainDisableStuck=false;m.time+=1000000000ULL;
+  assert(!i9100_power_poll(&s) && s.full && !s.timeout && !s.enabled && !s.stop_uncertain);
+ }
+ // Epoch/handoff must not relabel malformed or inherited timeout records.
+ BatteryModel m;auto io=m.io();i9100_power_state s;
+ assert(!i9100_power_init(&s,&io,14));
+ auto hand=handoff_record(14,5400,5400,1);
+ m.time=5401ULL*1000000000ULL;
+ assert(i9100_charge_adopt(&s,&hand,sizeof(hand),m.time)==I9100_CHARGE_ADOPT_APPLIED);
+ assert(!s.timeout && !i9100_power_poll(&s) && s.full && !s.enabled);
+ puts("Maintenance completion: repeated bounded recharge cycles, two fresh low-voltage samples, invalid clocks, failed-stop debt and expired handoff preserved");
 }
 static I9100ChargeHandoff handoff_record(unsigned revision,uint64_t sampled_seconds,
  unsigned elapsed,unsigned recharge=0)
@@ -152,7 +196,8 @@ static void handoff_checks()
    assert(s.charge_start==1000000000ULL && s.recharging==recharge);
    assert(!i9100_power_poll(&s) && s.enabled && !s.timeout);
    m.time=(uint64_t)(limit+1U)*1000000000ULL;
-   assert(!i9100_power_poll(&s) && s.timeout && !s.enabled && !m.sub);
+   assert(!i9100_power_poll(&s) && !s.enabled && !m.sub);
+   assert(recharge?(s.full && !s.timeout && !s.recharging):(s.timeout && !s.full));
    // A real cable detach remains the only timeout-reset path.
    m.plugged=false;m.pmic[0x10]=0;
    assert(!i9100_power_poll(&s) && !s.timeout && !s.charge_start);
@@ -259,8 +304,9 @@ static void policy_checks()
   uint64_t started=s.charge_start;m.time+=600ULL*1000000000ULL;
   assert(!i9100_power_poll(&s) && s.enabled && s.charge_start==started && s.charge_refresh==m.time);
   m.time=started+5400ULL*1000000000ULL;
-  assert(!i9100_power_poll(&s) && s.timeout && !s.enabled);
-  assert(!i9100_power_poll(&s) && s.timeout && !s.enabled); // Never auto-clear timeout.
+  assert(!i9100_power_poll(&s) && s.full && !s.timeout && !s.enabled);
+  assert(!i9100_power_poll(&s) && s.full && !s.enabled && s.recharge_low_count==1);
+  assert(!i9100_power_poll(&s) && s.enabled && s.recharging && !s.timeout);
   m.plugged=false;m.pmic[0x10]=0;assert(!i9100_power_poll(&s) && !s.full && !s.connected);
   m.plugged=true;m.pmic[0x10]=0x1a;assert(!i9100_power_poll(&s) && s.enabled);
   m.time+=18000ULL*1000000000ULL;
@@ -373,7 +419,8 @@ static void epoch_checks()
    assert(after.charge_start==destination.time && after.charge_elapsed_base==311000000000ULL);
    assert(!i9100_power_poll(&after) && after.enabled);
    destination.time=after.charge_start+(recharge?5400ULL:18000ULL)*1000000000ULL-after.charge_elapsed_base;
-   assert(!i9100_power_poll(&after) && after.timeout && !after.enabled && !destination.sub);
+   assert(!i9100_power_poll(&after) && !after.enabled && !destination.sub);
+   assert(recharge?(after.full && !after.timeout && !after.recharging):(after.timeout && !after.full));
    destination.plugged=false;destination.pmic[0x10]=0;
    assert(!i9100_power_poll(&after) && !after.timeout && !after.charge_elapsed_base && !after.refresh_elapsed_base);
   }
@@ -699,4 +746,4 @@ static void probe_checks()
  }
  puts("Charge probe: ADC1 restoration, bounded pause, original-policy restore, thermal/timeout/IO refusal and unchanged safety deadline passed");
 }
-int main(){muic_checks();sticky_soc_recharge_checks();policy_checks();handoff_checks();epoch_checks();failed_stop_recovery_checks();bus_checks();probe_checks();return 0;}
+int main(){muic_checks();sticky_soc_recharge_checks();policy_checks();handoff_checks();epoch_checks();maintenance_completion_checks();failed_stop_recovery_checks();bus_checks();probe_checks();return 0;}
