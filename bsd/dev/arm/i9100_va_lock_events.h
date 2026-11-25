@@ -144,21 +144,25 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
     }
    }
    if(uuid_match){
-    uint8_t original_code[768],branches[6][4];
-    if(!copyin(image+0x900U,original_code,768) &&
-       !memcmp(original_code,i9100_va_file_event_code,768) &&
+    uint8_t original_code[1024],branches[8][4];
+    if(!copyin(image+0x900U,original_code,1024) &&
+       !memcmp(original_code,i9100_va_file_event_code,1024) &&
        !copyin(image+0x1354U,branches[0],4) &&
        !copyin(image+0x1432U,branches[1],4) &&
        !copyin(image+0x3baf2U,branches[2],4) &&
        !copyin(image+0x5b324U,branches[3],4) &&
        !copyin(image+0x5b64aU,branches[4],4) &&
        !copyin(image+0x5b67eU,branches[5],4) &&
+       !copyin(image+0x5b340U,branches[6],4) &&
+       !copyin(image+0x5b444U,branches[7],4) &&
        !memcmp(branches[0],i9100_va_file_branch0,4) &&
        !memcmp(branches[1],i9100_va_file_branch1,4) &&
        !memcmp(branches[2],i9100_va_file_branch2,4) &&
        !memcmp(branches[3],i9100_va_file_branch3,4) &&
        !memcmp(branches[4],i9100_va_file_branch4,4) &&
        !memcmp(branches[5],i9100_va_file_branch5,4) &&
+       !memcmp(branches[6],i9100_va_file_branch6,4) &&
+       !memcmp(branches[7],i9100_va_file_branch7,4) &&
        OSCompareAndSwap(0,1,&i9100_va_events_guard)){
      /* A second event may finish copyin after the first event admitted
       * another process. Retain the first identity under the same guard. */
