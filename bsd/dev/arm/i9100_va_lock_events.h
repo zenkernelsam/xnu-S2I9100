@@ -114,7 +114,7 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
  volatile uint32_t *d=i9100_va_events_install;
  /* File-backed events are already immutable when mapped. Admission reads
   * their exact bytes; it never installs code in this multi-threaded task. */
- if(p && code==20 && d[1]!=2 && s->r[0]>=1 && s->r[0]<=5 &&
+ if(p && code==20 && d[1]!=2 && s->r[0]>=1 && s->r[0]<=6 &&
     p->task==current_task() && (s->cpsr&31U)==16 &&
     !ml_at_interrupt_context() && ml_get_interrupts_enabled() && get_preemption_level()==0){
   static const uint8_t media_uuid[16]={0xaf,0x72,0x56,0x4b,0xf8,0x71,0x3f,0xb8,
@@ -144,26 +144,28 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
     }
    }
    if(uuid_match){
-    uint8_t original_code[640],branches[5][4];
-    if(!copyin(image+0x900U,original_code,640) &&
-       !memcmp(original_code,i9100_va_file_event_code,640) &&
+    uint8_t original_code[768],branches[6][4];
+    if(!copyin(image+0x900U,original_code,768) &&
+       !memcmp(original_code,i9100_va_file_event_code,768) &&
        !copyin(image+0x1354U,branches[0],4) &&
        !copyin(image+0x1432U,branches[1],4) &&
        !copyin(image+0x3baf2U,branches[2],4) &&
        !copyin(image+0x5b324U,branches[3],4) &&
        !copyin(image+0x5b64aU,branches[4],4) &&
+       !copyin(image+0x5b660U,branches[5],4) &&
        !memcmp(branches[0],i9100_va_file_branch0,4) &&
        !memcmp(branches[1],i9100_va_file_branch1,4) &&
        !memcmp(branches[2],i9100_va_file_branch2,4) &&
        !memcmp(branches[3],i9100_va_file_branch3,4) &&
        !memcmp(branches[4],i9100_va_file_branch4,4) &&
+       !memcmp(branches[5],i9100_va_file_branch5,4) &&
        OSCompareAndSwap(0,1,&i9100_va_events_guard)){
      /* A second event may finish copyin after the first event admitted
       * another process. Retain the first identity under the same guard. */
      if(d[1]!=2){
       d[1]=1;d[2]=p->p_pid;d[3]=(uint32_t)(uintptr_t)p->task;
       d[4]=p->p_idversion;d[5]=image;d[8]=image+0x900U;
-      d[9]=31;d[15]=1;OSMemoryBarrier();d[1]=2;
+      d[9]=63;d[15]=1;OSMemoryBarrier();d[1]=2;
      }
      OSMemoryBarrier();i9100_va_events_guard=0;
     }
@@ -173,7 +175,7 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
  if(!p || code!=20 || d[1]!=2 || p->task!=current_task() ||
     d[2]!=(uint32_t)p->p_pid || d[3]!=(uint32_t)(uintptr_t)p->task ||
     d[4]!=(uint32_t)p->p_idversion || (s->cpsr&31U)!=16 ||
-    s->r[0]<1 || s->r[0]>(d[15]?5U:3U) || s->pc!=d[8]+(s->r[0]-1)*128U+40U ||
+    s->r[0]<1 || s->r[0]>(d[15]?6U:3U) || s->pc!=d[8]+(s->r[0]-1)*128U+40U ||
     ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0)return;
  uint32_t regs[14];
  if(s->sp<4096 || s->sp>0x3ffffe80U ||
