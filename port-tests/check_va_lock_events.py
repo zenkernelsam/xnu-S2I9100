@@ -48,7 +48,10 @@ static int PE_parse_boot_argn(const char*n,int*p,unsigned size){assert(!strcmp(n
 static uint32_t i9100_va_locate(void){return image;}
 static void psignal(proc_t p,int s){assert(s==9);killed++;}
 static int copyin(uint32_t at,void*p,unsigned n){
- if(at==image+0x900){assert(n==640);memcpy(p,filecode,n);if(bad_file)((uint8_t*)p)[0]^=1;}
+ if(at==image){assert(n==28);uint32_t mh[]={0xfeedface,12,9,8,1,24,0};memcpy(p,mh,n);}
+ else if(at==image+28){assert(n==8);uint32_t cmd[]={27,24};memcpy(p,cmd,n);}
+ else if(at==image+36){assert(n==16);uint8_t uuid[]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};memcpy(p,uuid,n);}
+ else if(at==image+0x900){assert(n==640);memcpy(p,filecode,n);if(bad_file)((uint8_t*)p)[0]^=1;}
  else if(at==image+0x5b324){assert(n==4);memcpy(p,i9100_va_file_branch3,n);}
  else if(at==image+0x5b64a){assert(n==4);memcpy(p,i9100_va_file_branch4,n);}
  else if(at==image+0x1354){assert(n==8||n==4);memcpy(p,sites[0],n);}
@@ -136,6 +139,10 @@ int main(int argc,char**argv){
  i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==2&&i9100_va_lock_events[4+64+7]==0x555888);
  s.r[0]=5;s.pc=image+0xb28;
  i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==3);
+ object[0]=object[3]=0;s.r[0]=4;s.pc=image+0xaa8;
+ i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==4&&i9100_va_lock_events[4+3*64+15]==2);
+ s.r[0]=1;s.pc=image+0x928;saved[4]=image+I9100_VA_OBJECT;
+ i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==4);
  f=fopen(argv[6],"wb");assert(f);fwrite((const void*)i9100_va_events_install,1,64,f);fclose(f);
  p.p_idversion++;unsigned old_count=i9100_va_lock_events[0];i9100_va_event_note(&p,20,&s);assert(i9100_va_lock_events[0]==old_count);
  puts("PASS actual event installer and saved frame scope, rollback and unsafe-context refusal");

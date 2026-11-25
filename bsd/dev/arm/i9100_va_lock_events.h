@@ -122,8 +122,28 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
   int requested=0;
   if(!strcmp(p->p_comm,"mediaserverd") && !memcmp(p->p_uuid,media_uuid,16) &&
      PE_parse_boot_argn("i9100vafileevents",&requested,4) && requested==1){
-   uint32_t image=i9100_va_locate();
-   if(image && s->pc==image+0x900U+(s->r[0]-1U)*128U+40U){
+   /* MH_BUNDLE initialization may precede dyld's public image list. The
+    * exact event PC fixes the candidate; validate header/UUID and every
+    * immutable instruction below before admitting this current task. */
+   uint32_t displacement=0x900U+(s->r[0]-1U)*128U+40U;
+   uint32_t image=s->pc>=displacement?s->pc-displacement:0;
+   uint32_t mh[7],cmd[2];unsigned uuid_match=0;
+   static const uint8_t plugin_uuid[16]={0x5d,0x29,0x3d,0x0f,0x57,0xc5,0x39,0x17,
+    0xa8,0x3e,0x34,0x78,0x3e,0xfc,0x7e,0x9e};
+   if(image>=4096 && image<=0x2fffffffU-I9100_VA_OBJECT && !(image&4095U) &&
+      !copyin(image,mh,sizeof(mh)) && mh[0]==0xfeedfaceU && mh[1]==12 && mh[3]==8 &&
+      mh[4] && mh[4]<=64 && mh[5]>=24 && mh[5]<=4096-28){
+    uint32_t at=image+28U,end=at+mh[5];
+    for(unsigned n=0;n<mh[4] && at<=end-8;n++){
+     if(copyin(at,cmd,8) || cmd[1]<8 || cmd[1]>end-at)break;
+     if(cmd[0]==27 && cmd[1]==24){
+      uint8_t uuid[16];
+      uuid_match=!copyin(at+8,uuid,16) && !memcmp(uuid,plugin_uuid,16);break;
+     }
+     at+=cmd[1];
+    }
+   }
+   if(uuid_match){
     uint8_t original_code[640],branches[5][4];
     if(!copyin(image+0x900U,original_code,640) &&
        !memcmp(original_code,i9100_va_file_event_code,640) &&
@@ -161,8 +181,9 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
  unsigned phase=s->r[0];
  uint32_t object_address=phase>=4?d[5]+I9100_VA_OBJECT:regs[phase==3?5:4];
  if(object_address!=d[5]+I9100_VA_OBJECT)return;
- uint32_t object[16];if(copyin(object_address,object,sizeof(object)) ||
-    object[0]!=d[5]+I9100_VA_VTABLE || object[3]!=0x4d555458U)return;
+ uint32_t object[16];if(copyin(object_address,object,sizeof(object)))return;
+ unsigned object_valid=object[0]==d[5]+I9100_VA_VTABLE && object[3]==0x4d555458U;
+ if(!object_valid && phase<4)return;
  if(!OSCompareAndSwap(0,1,&i9100_va_events_guard))return;
  unsigned n=i9100_va_lock_events[0];if(n>=64)goto done;
  volatile uint32_t *r=&i9100_va_lock_events[4+n*64];
@@ -170,7 +191,8 @@ static void i9100_va_event_note(proc_t p,unsigned code,const arm_saved_state_t *
  r[4]=(uint32_t)(uintptr_t)current_thread();r[5]=s->sp+328U;
  r[6]=object_address;r[7]=regs[0];
  r[8]=phase>=4?object[2]:regs[phase==3?8:5];r[9]=object[2];
- r[10]=object[11];r[11]=object[12];r[12]=regs[7];r[13]=regs[13];r[14]=0;r[15]=1;
+ r[10]=object[11];r[11]=object[12];r[12]=regs[7];r[13]=regs[13];r[14]=0;
+ r[15]=object_valid?1U:2U; /* phase4/5 raw boundary; not a qualified mutex */
  uint32_t fp=regs[7];
  for(unsigned i=0;i<16;i++){
   uint32_t pair[2];
