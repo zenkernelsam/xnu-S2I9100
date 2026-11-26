@@ -1,0 +1,119 @@
+{
+ "boundaries": [
+  "host-only; no ARM/kernel link/zImage/QEMU/device/deployment",
+  "UUID/network/md/RAMDisk/didRam paths compiled but not executed",
+  "boot-args/device-tree/network/OSUnserialize/getPath/metaCast are explicit boundary facets",
+  "single-thread bounded wait scripting; media arrival/termination uses real BSD start/terminate/provider/alias flow",
+  "native MMIO/devfs/devsw remain R142 fixtures",
+  "PE/native parent composition, sealData execution, real mount, HFS journal, private-var persistence PENDING",
+  "fatal cases abort at panic boundary and do not claim cleanup; normal cases are leakfree zero-stderr"
+ ],
+ "candidate": "HOST_ROOTFIND_SLICE_VALIDATED",
+ "checker": {
+  "asan_ubsan": true,
+  "binary_bytes": 6279736,
+  "binary_sha256": "8da8e136f86e34b2db2ff4119da709f8301dc17d485ab3334c44544c94eb0481",
+  "build_evidence_sha256": "0317c2cb4ff10715d1f0ab1fde25e06b7a9813a78f1a5b0e8cf04c6a8a237f39",
+  "exactly_seven_tus": true,
+  "expected_fatal_panic": 2,
+  "fatal_stderr_exact": true,
+  "input_closure_files": 243,
+  "input_closure_pairs": 136,
+  "input_closure_sha256": "4e01c18cab88377ed8bdfbdc11315347ec273493431ceb2ca7ba41841f937205",
+  "normal_leakfree": 8,
+  "report_sha256": "374822aa938a19ae205c28b75719caeaafbd442549aa8644fa0617a33b4fa162",
+  "result": "ROOTFIND-CHECK-PASS",
+  "scenarios_pass": 10,
+  "scenarios_total": 10,
+  "strict_pass_lines": true,
+  "unique_output_closure": "_relay/rounds/R143/check-output/rootfind-20261126-205042-673824"
+ },
+ "counterexamples": {
+  "all_pass": true,
+  "cases": [
+   "missing-ioservice",
+   "drift-rootfind-slice",
+   "drift-canonical-test",
+   "drift-extraction-rules"
+  ],
+  "results": "_relay/rounds/R143/20261126-205137-counterexample-probes.json",
+  "results_sha256": "8d9f4831b42da392f589790144e07b4edb6c99b8ceefd900fd8a3fea71667679",
+  "write_before_reject": "all four cases rejected before checker outroot creation"
+ },
+ "default": "OFF",
+ "dependency_counts_unique": {
+  "alias": 34,
+  "bsdclient": 14,
+  "bsdfixture": 2,
+  "provider": 31,
+  "rootfind": 16,
+  "runtime": 6,
+  "test": 37
+ },
+ "deployable": false,
+ "frozen_candidates": {
+  "check_i9100_emmc_rootfind.py": "f0b002003b30b752e6666e4cac1cf75a85f43af233ed15fdd0bbdf5565cd6082",
+  "i9100_emmc_rootfind_model.h": "696dd281f00191ffc31f98d3771f5e9fcb04332f0509ce2688949ee7974410f6",
+  "i9100_emmc_rootfind_test.cpp": "83e38c169c8d29988a58c4a8b634492dc0f897d5daa13d4c7aa2adb050110943"
+ },
+ "hardware": false,
+ "patch_applied_to_production": false,
+ "production_patch_state": "unapplied, default OFF, NO_HARDWARE, NOT_DEPLOYABLE",
+ "real_extraction": {
+  "all_extraction_byte_equal": true,
+  "bsdmatch_helpers_sha256": "9d91759b51ed555fd60022f5d12cefb693274d2af3afe6d22add7f955b1c2f4e",
+  "complete_IOFindBSDRoot_compiled": true,
+  "fresh_git_apply_rc": 0,
+  "i9100_statics_and_callbacks_in_slice": true,
+  "ioservice_matching_overloads": 4,
+  "ioservice_matching_sha256": "d298a385a97ae48450108ad5491816f25b163ea65c6f545f178aaafbcfba713a",
+  "patch_sha256": "80d7a8070ba030a194d7384fb607f300ce549729c32ff98436f21e99fb4ff9d5",
+  "patched_IOKitBSDInit_sha256": "95ffe8e8e7dc589bc65045d06367c5d498b7c65350e1a6201382541b84611a1d",
+  "rootfind_boundaries": {
+   "bsd_helper_lines": [
+    146,
+    233
+   ],
+   "rootfind_lines": [
+    329,
+    711
+   ]
+  },
+  "rootfind_slice_sha256": "5cd021903298042bd8ed79c125bac8c53cce81d063154191f8cbf3bf81e792ae",
+  "verbatim_IOKitKeys_header_dependency": true,
+  "verbatim_rootwait_header_dependency": true
+ },
+ "round": "R143",
+ "scenario_matrix": {
+  "generic-hfs-control": "generic Apple_HFS fallback uses real BSD-created node values",
+  "internal-data-first": "reverse arrival order same exact behavior",
+  "internal-invalidate-reselect": "published pair invalidated/terminated during wait; replacement generation selected after real provider/BSD start",
+  "internal-long-wait-no-reset": "7 wait callbacks, timeout.seconds=5, WAITING then sixth-miss NO_ROOT then MEDIA_FOUND, simulated 6*(5s+100ms), no fallback/panic/reset",
+  "internal-system-first": "one real empty wait before data arrival; rootName disk0s9/dev_t from real BSD table",
+  "iomalloc-failure-nomemory": "allocation failure returns kIOReturnNoMemory without wait/state/root output mutation",
+  "matching-alloc-failure-panic": "resourceMatching allocation failure exact panic, no generic fallback",
+  "nonemmc-bsdname-control": "rd=disk0s1 original real createNodes behavior preserved",
+  "panic-withdrawn-before-pin": "post-resource-wait pre-copy_root withdrawal exact panic, fatal class",
+  "repeat-rootfind-balanced": "two calls agree; second mountAttempts IOSleep(5s) simulated; system pin net balanced"
+ },
+ "scope": "host-only verification of verbatim patched IOFindBSDRoot joined to approved BSD/alias/provider slices: real resourceMatching/rootwait/alias pin/BSD table dev_t/iofrootx release",
+ "status": "HOST_ROOTFIND_SLICE_VALIDATED/PE_NATIVE_MOUNT_PENDING",
+ "unverified": [
+  "UUID root",
+  "network root",
+  "md memory root",
+  "RAMDisk execution",
+  "boot-uuid media path",
+  "rootMountTries=30 panic",
+  "real mount/journal/private-var durability"
+ ],
+ "waitforService_semantics": {
+  "consumes_one_matching_reference": true,
+  "no_direct_fixed_system_pointer": true,
+  "partial_pair_never_matches": true,
+  "real_resource_property_participates": true,
+  "resource_match_returns_resource_service_then_copy_root_pin": true,
+  "returns_unretained_service": true,
+  "simulated_time_no_real_sleep": true
+ }
+}
