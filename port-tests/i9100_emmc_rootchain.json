@@ -1,0 +1,91 @@
+{
+ "actual_evidence": {
+  "build_evidence": "_relay/rounds/R146/check-output/rootchain-20261127-004422-100303/build-evidence.json",
+  "build_evidence_sha256": "6d11f1d4a5293534ab017718fd546cbc45292ae1309e464de8a679a99fcfd3bf",
+  "check_report": "_relay/rounds/R146/check-output/rootchain-20261127-004422-100303/check-report.json",
+  "check_report_sha256": "b8ad7e9b13e858d17de4ab408646fdbf5c239e6de772fa464871e1584930bb77",
+  "checker_stdout": "ROOTCHAIN-MODEL 30/30 PASS; ROOTCHAIN-LSAN-NEGATIVE-CONTROL PASS; ROOTCHAIN-CHECK-PASS",
+  "counterexample_results": "_relay/rounds/R146/counterexamples/counterexample-summary.json",
+  "counterexample_results_sha256": "c951acd68fbfa6f07a220dd4bc2b8da20ab63076e0e003370b40895996f558da",
+  "input_closure": "_relay/rounds/R146/input-closure.json",
+  "input_closure_sha256": "62f2a8e0bb4e86b0c0133659e56409a28c4604d2fb4043e13c16b56f0f5e9ce9",
+  "unique_output_closure": "_relay/rounds/R146/check-output/rootchain-20261127-004422-100303"
+ },
+ "boundaries": [
+  "host-only; zero ARM/kernel link/zImage/QEMU/device/deployment",
+  "single-thread bounded registry pump is a scheduling facet, not full IOKit scheduler/concurrency proof",
+  "devfs/devsw/native MMIO remain fixture/facade boundaries, not real kernel services",
+  "kernel-lifetime parent/RAW/native/worker debt intentionally retained and now exactly accounted; LSan 0 means no unreachable leak detected, not complete lifecycle/rollback coverage",
+  "production patch unapplied, default OFF, NO_HARDWARE, NOT_DEPLOYABLE",
+  "real mount/HFS journal/private-var durability/sealData execution still pending",
+  "stale-ticket scenario proves revocation prevents recommit; it is not a full new-generation republish proof",
+  "zero deletion requirement: one generated failed probe-build directory created earlier in this round was accidentally removed with rm -rf during local iteration before the final checker; it was unprotected generated output, no source/input/history bytes were affected, and subsequent failure/probe directories were retained"
+ ],
+ "candidate": "HOST_ROOTCHAIN_MODEL_VALIDATED",
+ "checker": {
+  "asan_ubsan": true,
+  "binary_bytes": 3123472,
+  "binary_sha256": "08b24fa0af2d6aabf13629b05e64293d49fdd476a13fb41e8c32786f7451bc5d",
+  "compile_stderr_note": "raw stdout/stderr preserved for every TU; no -w; exact warning controls remain -Wno-unused-parameter/-Wno-unused-variable and the matching unused pragma; benign pe writable-strings and bsdclient unused-private-field warnings are preserved",
+  "exactly_38_tus": true,
+  "explicit_lsan_once_per_positive_process": true,
+  "host_only_not_kernel_link": true,
+  "input_closure_files": 634,
+  "negative_control": "chain-lsan-negative-control expected-leak-rejected; real unreachable 4096-byte allocation; nonzero exit and LSan=1",
+  "observer_wrappers_replace_original_objects": true,
+  "ordered_link_objects": 38,
+  "positive_lsan_result_zero": 30,
+  "result": "ROOTCHAIN-CHECK-PASS",
+  "scenarios_pass": 30,
+  "scenarios_total": 30
+ },
+ "counterexamples": {
+  "all_pass": true,
+  "cases": [
+   "missing-production-source",
+   "production-source-drift",
+   "sdk-header-drift",
+   "patch-drift",
+   "compiled-extraction-drift",
+   "existing-outroot",
+   "fixture-root-escape"
+  ],
+  "total": 7,
+  "write_before_output": true
+ },
+ "default": "OFF",
+ "deployable": false,
+ "hardware": false,
+ "metadata_note": "i9100_emmc_rootchain.json self-hash intentionally not embedded; final four-file SHA set is in the R146 handover after this file is written.",
+ "observer_ledger": {
+  "failure_ledgers": "before storage: exactly RAW service + RAW worker (2 mechanical slots); devfs-node failure with storage alive: exactly RAW+RAW worker+storage+storage worker (4). No zero watermark is forged.",
+  "media_chain": "system/data media providers, whole chain, exact base/size and RO/RW roles asserted from real native snapshot; RAW nativeContext and real worker held/native fields peeked; close with consumers returns real I9100_EMMC_BUSY and leaves pointer/parent/consumer/map ledger unchanged",
+  "native_consumer_mechanical_truth": "production chain has exactly four native consumer slots: RAW service, RAW worker, storage service, storage worker; all four are distinct real addresses and no foreign/extra slot exists. The R146 task text anticipated three (RAW/Storage/Worker), but the actual production design creates one worker hold for RAW and one for storage; observer evidence records the stronger exact four-slot ledger rather than hiding a real worker debt.",
+  "parent_identity": "global parent owner == retained boot parent_hold.context == native internal parent; boot/native typed holds owned=1, self==hold address, context exact; parent op LIVE, permanent root/hold owned=1, children exactly 3 on success and after balanced rootfind pins"
+ },
+ "production_patch_applied": false,
+ "r145_material_correction": {
+  "final_r145_binary_bytes": 3078248,
+  "final_r145_binary_sha256": "bb0e312cae8a97a9460facde1d60d9834d7c5722046431de0a7057c1b2a3f679",
+  "note": "R145 handover text mentioning 69b74a25... was stale; old handover is not modified. This R146 metadata carries the correction."
+ },
+ "real_extraction": {
+  "all_extraction_byte_equal": true,
+  "extraction_count": 11,
+  "fresh_git_apply_patches": 7,
+  "patched_targets_byte_equal": 7
+ },
+ "round": "R146",
+ "status": "HOST_ROOTCHAIN_MODEL_VALIDATED/PRODUCTION_MOUNT_PENDING",
+ "unverified": [
+  "ARM/machine code generation",
+  "full kernel link",
+  "real hardware eMMC",
+  "real mount/journal/private-var persistence",
+  "sealData execution",
+  "UUID/network/md/RAMDisk root paths",
+  "rootMountTries=30 panic",
+  "full asynchronous IOKit scheduler",
+  "native worker deep close beyond the existing scenario coverage"
+ ]
+}
