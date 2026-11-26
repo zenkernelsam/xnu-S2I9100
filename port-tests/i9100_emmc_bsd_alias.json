@@ -1,0 +1,178 @@
+{
+ "round": "R142",
+ "candidate": "HOST_BSD_SLICE_VALIDATED",
+ "hardware": false,
+ "deployable": false,
+ "patch_applied_to_production": false,
+ "default": "OFF",
+ "status": "HOST_BSD_SLICE_VALIDATED/ROOTWAIT_PE_NATIVE_PENDING",
+ "scope": "host-only credible BSD slice model and forensic delivery checker: verbatim patched IOMediaBSDClient slices + full i9100_emmc_alias.cpp + verbatim provider validateMedia/sealData/init/free slices; no ARM, no full-kernel link, no PE/rootwait closure",
+ "frozen_model_test": {
+  "model_sha256": "d0f3d2ff0aea5595343b2865b2df3c0a834f269529da3354262a4049f22d19d1",
+  "test_sha256": "880f6aa08670e6670c542697a262bd00a42064d7c3cc99a9da4f7be367b5154d",
+  "unchanged_in_R142": true
+ },
+ "checker": {
+  "result": "BSD-ALIAS-CHECK-PASS",
+  "scenarios_pass": 19,
+  "scenarios_total": 19,
+  "strict_pass_lines": true,
+  "stderr_zero_required": true,
+  "asan_ubsan": true,
+  "exactly_six_tus": true,
+  "unique_output_closure": "_relay/rounds/R142/check-output/bsd-alias-20261126-110533-637602",
+  "report_sha256": "2f06e00b9384bd7aa404d14eedeef41ec139c49fa8b4c439bf5e52dad7a134eb",
+  "input_closure_sha256": "0b516e92347ec4e323753c311c7f78dc83e232aa9491de27733a5b0969b89bae",
+  "build_evidence_sha256": "70c693c8533d7a2d5b263b760fea877c0cafe3437bb8789ecfea83b0b02279d1",
+  "binary_sha256": "d7b37095c5cf38de73046fd7093d07a6dc03996e482a76cadd7820a49a0d7c6b",
+  "binary_bytes": 4072656,
+  "checker_sha256": "e54a4f0d2c31cb3dbb01e572d9eb5906a2380694ab3478a62f05fdda51747cee"
+ },
+ "f35_delivery_evidence": {
+  "input_closure_files": 183,
+  "input_closure_pairs": 94,
+  "closure_copy_in_unique_output": true,
+  "closure_copy_byte_equal": true,
+  "complete_actual_depfile_inputs_frozen_before_output": true,
+  "production_header_dependencies_required": 22,
+  "sdk_files": 41,
+  "compiled_extraction_inputs": 7,
+  "source_staging": "all compile-time source/SDK/TU/extracted inputs are byte-exact R142 shadow/stage copies; canonical original and staged SHA pairs are validated before output",
+  "test_include_layout": "frozen test keeps its original ../../_relay/rounds/R141/extracted relative include spelling; the physical copy is inside the R142 shadow tree",
+  "unique_output_contents": [
+   "input-closure.json byte-identical copy",
+   "183 frozen input files under input-tree",
+   "fresh no-.git git apply tree and raw apply stdout/stderr",
+   "7 independently reextracted slice files and byte comparisons",
+   "exactly 6 TU objects and raw .d files",
+   "per-TU raw stdout/stderr including nonempty warnings",
+   "link raw stdout/stderr and exactly 6 object input records",
+   "host-only link binary",
+   "build-evidence.json",
+   "19 per-scenario raw stdout/stderr files",
+   "check-report.json"
+  ],
+  "compile_roles": [
+   "bsdfixture",
+   "runtime",
+   "bsdclient",
+   "provider",
+   "test",
+   "alias"
+  ],
+  "dependency_counts_unique": {
+   "bsdfixture": 2,
+   "runtime": 6,
+   "bsdclient": 14,
+   "provider": 31,
+   "test": 35,
+   "alias": 34
+  },
+  "independent_depfile_readback": "after compiling, the checker rereads every object, raw .d and compile log from disk, reparses every dependency token without extension filtering, normalizes realpaths into the output frozen input tree, and requires exact equality with the execution record",
+  "no_fixed_output_overwrite": true,
+  "helper_metadata_not_trusted": "no separate build helper receipt is accepted as proof; compiler execution records are independently read back by the checker"
+ },
+ "evidence": {
+  "git_apply": {
+   "rc": 0,
+   "patch_sha256": "80d7a8070ba030a194d7384fb607f300ce549729c32ff98436f21e99fb4ff9d5",
+   "patched_IOMediaBSDClient_sha256": "7c3784702088b0e61fcacf20aab46835a84a0c12b7aaf217ba5db69510f920b2",
+   "patched_IOKitBSDInit_sha256": "95ffe8e8e7dc589bc65045d06367c5d498b7c65350e1a6201382541b84611a1d"
+  },
+  "extraction_byte_compare_all_equal": true,
+  "extraction_slice_sha256": {
+   "bsdclient-classdecl.inc": "20940d729caaafcd2115a5ad9dc4e694c778703f9ccf9774519cef6c7151d7cf",
+   "bsdclient-consts.inc": "c535c0a63f6dd0edd5d04f826f8cd4ccfa859d98a14ad7a5ea2d9e3dd4e4bf35",
+   "bsdclient-initfree.inc": "1bfbe2e2c6db4aeda8f9f5c2ad1adbf8772446afd895a4de3f60e9c2d75ed30b",
+   "bsdclient-slice.inc": "63a4ead35645154bc23222ac52e5dda7a6a818df391a32c390a6e984023c94ea",
+   "minorslot-decl.inc": "c8179bdeef96685c9780ebe03d3fc504e287a41950106eaf265463ae5200326a",
+   "provider-initfree.inc": "08b8aeb3a9acf268ea8198feaf0783ea8136a07dda339757d2efd4cef295b26c",
+   "provider-slice.inc": "caa2713808439b8ddc3158923ffba42a97137272711f0a030903c1dcb30246fe"
+  },
+  "compile_flags": [
+   "-O1",
+   "-Wall",
+   "-Wextra",
+   "-fsanitize=address,undefined",
+   "-fno-omit-frame-pointer",
+   "-std=c++14",
+   "-MMD"
+  ],
+  "compile_stderr_bytes": {
+   "bsdfixture": 0,
+   "runtime": 2145,
+   "bsdclient": 2146,
+   "provider": 4304,
+   "test": 4251,
+   "alias": 6628
+  },
+  "counterexamples": {
+   "results": "_relay/rounds/R142/counterexamples/results-20261126-110744-637686/counterexample-results.json",
+   "results_sha256": "d3cb653fea7d3769a6fa26eb1f51ed9d061af846e65a9e8262770ebe33688db5",
+   "all_pass": true,
+   "cli_cases": [
+    "missing-native",
+    "header-drift",
+    "slice-rules-cotamper",
+    "sdk-drift",
+    "symlink-escape",
+    "badoutroot",
+    "wrong-round-outroot",
+    "fixture-root-outside"
+   ],
+   "invalid_input_writecheck": "control-plane instrumentation recorded os.mkdir=0, os.makedirs=0 and subprocess.run=0 for the missing-native input; explicitly non-functional instrumentation",
+   "parser_probes": "closure key escape forms and duplicate JSON keys are rejected; production closure itself is fixed by SHA"
+  }
+ },
+ "abi": {
+  "shared_header": "_relay/rounds/R142/stage/bsd-fixture.h",
+  "single_devfs_event_definition": true,
+  "devfs_api": "host adaptation of production devfs_make_node/devfs_make_link/devfs_remove variadic ABI; host dev_t width difference documented, arithmetic validates production 32bit encoding",
+  "makedev": "verbatim production (major << 24) | minor, not <<16",
+  "encoding_boundary_evidence": "devt-encoding-boundary proves major14 base 0x0e000000, minor 65535/65536 crossing, 24bit minor ceiling, major byte ceiling",
+  "lock_model": "one OSObject system; owned IOLock with double-lock/unlock-not-held errors and ordered lock/unlock/resource/devfs/notifier/release events"
+ },
+ "scenarios": [
+  "devt-encoding-boundary",
+  "pair-commit-order",
+  "partial-pair-no-root",
+  "reverse-order",
+  "double-root-balanced",
+  "stale-ticket",
+  "devfs-node-failure",
+  "second-node-failure",
+  "nonemmc-keeps-bsd-path",
+  "link-failure",
+  "second-link-failure",
+  "anchor-alloc-failure",
+  "minor-alloc-failure",
+  "minor-name-alloc-failure",
+  "terminate-no-open",
+  "terminate-with-open",
+  "stale-generation-replacement",
+  "obsolete-update-rejection",
+  "nonemmc-original-update"
+ ],
+ "f34_coverage": {
+  "drive_results_asserted": true,
+  "node_and_link_failure_matrix": true,
+  "anchor_minor_bucket_minor_name_allocation_failures": true,
+  "data_first_system_last_event_order": true,
+  "copy_root_pin_balance_and_dev_t_equality": true,
+  "terminate_invalidate_remove_unpublish_release_order": true,
+  "obsolete_until_final_close_then_real_MinorTable_remove": true,
+  "stale_generation_ticket_rejection": true,
+  "obsolete_alias_update_rejection": true,
+  "nonemmc_original_update_behavior": true
+ },
+ "boundaries": [
+  "host-only proof; no hardware, no ARM object, no zImage, no deployment",
+  "native MMIO chain remains a fixture carrying real audited GPT geometry; no real Native parent substitute created",
+  "open counts are harness-injected MinorSlot state; final close uses a harness model of the real dkclose terminal branch, not userland dkclose/syscall emulation",
+  "anchor termination notification is driven through a test bridge into the real AnchorTable::anchorWasNotified body; full IOKit notifier delivery remains a boundary",
+  "alias resource publication is proven only as alias/resource state; it is not rootwait, not IOKitBSDInit, not PE boot root selection",
+  "sealData is compiled verbatim but not wired into a boot sealing execution path; sealData execution remains PENDING",
+  "IOKitBSDInit/rootwait/PE/native parent chain/mount/journal/private-var persistence all remain unverified and PENDING"
+ ],
+ "production_patch_state": "unapplied, default OFF, NO_HARDWARE, NOT_DEPLOYABLE"
+}
