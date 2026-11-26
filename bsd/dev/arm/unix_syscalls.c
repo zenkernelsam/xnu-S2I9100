@@ -131,6 +131,52 @@ extern const char *syscallnames[];
 #include "i9100_audio_property_lock.h"
 #include "i9100_icon_assets.h"
 #include "i9100_notes_background.h"
+
+volatile uint32_t i9100_notes_shape_events[2][3][11];
+static volatile uint32_t i9100_notes_shape_event_guard;
+
+static void
+i9100_notes_shape_note(proc_t p, const arm_saved_state_t *state)
+{
+    volatile uint32_t *install = i9100_notes_keyboard_shape_diag;
+    unsigned phase = state->r[0], role = state->r[1];
+    uint32_t object = state->r[2];
+    static const uint32_t resume_pc[2][2] = {{0x30, 0x114}, {0x23a, 0x31e}};
+
+    if (!p || install[1] != 2 || install[2] != (uint32_t)p->p_pid ||
+        install[3] != (uint32_t)(uintptr_t)p->task ||
+        install[4] != (uint32_t)p->p_idversion || p->task != current_task() ||
+        (state->cpsr & 63U) != 48U || role < 1 || role > 2 || phase < 1 || phase > 3 ||
+        state->pc != install[8] + resume_pc[role - 1][phase != 1] ||
+        object < 4096 || object > 0x3fffffc0U || (object & 3U) ||
+        ml_at_interrupt_context() || !ml_get_interrupts_enabled() ||
+        get_preemption_level() != 0)
+        return;
+
+    uint32_t isa, rectangles[8], task = install[3], version = install[4];
+    if (copyin(object, &isa, sizeof(isa)) || isa != 0x397ea6dcU + install[5] ||
+        copyin(object + 24U, rectangles, sizeof(rectangles)) ||
+        !OSCompareAndSwap(0, 1, &i9100_notes_shape_event_guard))
+        return;
+
+    if (install[1] == 2 && install[3] == task && install[4] == version) {
+        volatile uint32_t *entry = i9100_notes_shape_events[role - 1][phase - 1];
+        if (entry[0] != version) {
+            entry[0] = version;
+            entry[1] = 0;
+        }
+        if (!entry[1] || ((rectangles[2] < 0x7f800000U) &&
+                          (entry[5] >= 0x7f800000U || rectangles[2] > entry[5]))) {
+            entry[2] = object;
+            for (unsigned field = 0; field < 8; field++)
+                entry[3 + field] = rectangles[field];
+        }
+        OSMemoryBarrier();
+        entry[1]++;
+    }
+    OSMemoryBarrier();
+    i9100_notes_shape_event_guard = 0;
+}
 #include "i9100_audio_target_select.h"
 #include "i9100_audio_wait_diag.h"
 #include "i9100_va_lock_trace.h"
@@ -823,6 +869,8 @@ void unix_syscall(arm_saved_state_t * state)
 #endif
 #if BOARD_CONFIG_EXYNOS4210_I9100
     if(!arm_argument_error){
+        if (code == SYS_getpid)
+            i9100_notes_shape_note(p, state);
         i9100_va_event_note(p,code,state);
         i9100_va_note(p,code,state);
     }
