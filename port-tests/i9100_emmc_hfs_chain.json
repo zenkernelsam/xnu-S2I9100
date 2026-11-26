@@ -1,0 +1,166 @@
+{
+  "binary_bytes": 3268912,
+  "binary_sha256": "0deb4e0a3b38c30e1a8db41385fd930fa92a3bf0e9e9e7de8774878c4c6871cf",
+  "boundary": {
+    "arm_objects": 0,
+    "deployable": false,
+    "full_hfs_mount": false,
+    "hardware": false,
+    "host_only": true,
+    "journal_replay": false,
+    "kernel_link": false,
+    "persistence": false,
+    "post_hfs_prologue": "model_hfs_disk_mount disk facet only",
+    "production_default": "OFF",
+    "production_patch": "unapplied",
+    "qemu": false,
+    "stale_generation": "invalidate/ticket and minor-identity drift verified; full media regeneration unsupported in one-process host chain"
+  },
+  "build_result": "HFS-CHAIN-CHECK-PASS",
+  "candidates": {
+    "check_i9100_emmc_hfs_chain.py": {
+      "bytes": 49169,
+      "frozen": false,
+      "path": "xnu-S2I9100/port-tests/check_i9100_emmc_hfs_chain.py",
+      "revision": "R151 verification revision",
+      "sha256": "34e1b21ca95cea305eea43091368e25a2edc246fb0edee59b4bf53fb5dee1f6a"
+    },
+    "i9100_emmc_hfs_chain.json": {
+      "bytes": null,
+      "frozen": false,
+      "path": "xnu-S2I9100/port-tests/i9100_emmc_hfs_chain.json",
+      "sha256": "self-referential; see handover"
+    },
+    "i9100_emmc_hfs_chain_model.h": {
+      "bytes": 16850,
+      "frozen": true,
+      "path": "xnu-S2I9100/port-tests/i9100_emmc_hfs_chain_model.h",
+      "sha256": "5ad547b529a3278de949445733ff3c80662fcc46190f957b78f43a7221831906"
+    },
+    "i9100_emmc_hfs_chain_test.cpp": {
+      "bytes": 20010,
+      "frozen": true,
+      "path": "xnu-S2I9100/port-tests/i9100_emmc_hfs_chain_test.cpp",
+      "sha256": "9aa24e64307168b0301004339cb01479a36a3ab7dd27ebc9abec09745e8fbd86"
+    }
+  },
+  "canonical_output": "_relay/rounds/R150/check-output/hfschain-r150-probe2",
+  "compile_count": 39,
+  "compile_round": "R150",
+  "deploy": false,
+  "facts": [
+    "No host, ARM, kernel, or linker compilation was run in R151.",
+    "The 39 R150 objects and hfschain-tests binary are frozen canonical artifacts; verification is read-only.",
+    "The verifier checks exact top-level and recursive artifact file sets, fixed canonical receipt hashes, strict duplicate-key JSON parsing, input manifest equality, 39 compile roles, object/host ELF identity, compile argv/cwd/flags, raw stdout/stderr hashes and byte constraints, raw .d dependency reparsing, ordered link inputs/argv/wraps, generated C composition, HFS patch/source closure, and all 20 scenario stdout/stderr/event bytes.",
+    "Builder mode in this R151 revision is fail-closed: fixed input preflight happens before mkdir/copy/compiler and then refuses new compilation because this round permits zero new compilation.",
+    "Strict zero deletion was preserved; aborted partial fixtures and scratch probes remain under _relay/rounds/R151/."
+  ],
+  "fixed_canonical_receipts": {
+    "actual-vfs-model.c": "82afc6bce014efacc9d9217add6860af018155a5877c68c11360a60802a453ba",
+    "compile-records.json": "230643f7313150c0fb8cc224e04d98dd5ad8dde0fe9b052eabdbd13e7218a4d6",
+    "dependency-closure.json": "f9322d35729fcfe3d7792d4d711d0f3eb3e0e82f91a36caf1bb516edc8feb751",
+    "hfs-chain-report.json": "16fe7812c9b12e766ee8bb53f1a28854c3b063ed61d563b9f24ce668845526c4",
+    "hfs-integration.patch": "b978f7e8c77dc52ff3b86a298eea6b915ca694d5a9f2e03eca781c431cd9df34",
+    "hfschain-tests": "0deb4e0a3b38c30e1a8db41385fd930fa92a3bf0e9e9e7de8774878c4c6871cf",
+    "input-tree-manifest.json": "477a70a32c4cb8786a7490459a3e91d26d1b1859b5f1438d2f2c3ab02b9e45c6",
+    "input-tree-readback-manifest.json": "477a70a32c4cb8786a7490459a3e91d26d1b1859b5f1438d2f2c3ab02b9e45c6",
+    "link-record.json": "5459c2e4722bd357dccb0e477077a367f565656a4f50185a605f98dab7ca4932",
+    "link.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "link.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "live-hfs-source-readback.json": "cb6d5ca6a2f08c0ac14cb8c2de325f7631610a28c622139821d00bce16b250d6",
+    "scenario-results.json": "53ab790ecd4eb4f92a1dcc697f1132ac53eb35e2c76a58e0dfdb06cc7463e366",
+    "scenario-validation.json": "61172c270d10fd7f84bb78483ed9db808e2b3b9d01e9eaa6e6dec8db4c47ba44"
+  },
+  "i16_zero_delete": "No file was deleted in R151. Partial negative-matrix fixtures, verify-block.tmp, hardlink-probe files, and the empty badout-existing directory are preserved as evidence.",
+  "low_level_invariants": "low audio gain requirement unchanged; GPIO coverage UNKNOWN; GPK2 reserved 0x7f; ALS -204; power behavior UNKNOWN",
+  "negative_matrix": {
+    "additional_cases": [
+      "raw-compile-log-corrupt",
+      "bad-dep-header",
+      "wrong-root-dep",
+      "duplicate-json-key",
+      "forged-source-and-manifest",
+      "badout-absolute",
+      "badout-wrong-round",
+      "badout-existing",
+      "badout-validshape-input-mismatch"
+    ],
+    "codex_overlay_cases": [
+      "fake-compile-log-hash",
+      "remove-actual-vfs-source",
+      "fake-link-order",
+      "wrong-generated-hash"
+    ],
+    "complete_copy_case": {
+      "case": "fake-compile-log-hash",
+      "copied": 2096,
+      "files": 2096,
+      "hardlinked": 0,
+      "method": "full-copy"
+    },
+    "exit_code": 0,
+    "other_fixture_method": "hardlink full-map clones with every mutation target independently copied; canonical reverify after matrix passed",
+    "passed": 13,
+    "result": "PASS",
+    "run_record": "_relay/runs/20261126T212655.023801Z/run.json",
+    "summary": "_relay/rounds/R151/negative-verifier-matrix-v2-20261126T212655Z.json",
+    "summary_sha256": "c91e17b5827a60b91e7ec56480794f89290f2925d8d26a4197755247b46c2fac",
+    "total": 13
+  },
+  "producer_identity": {
+    "canonical_builder_checker_sha256": "646913f1ec6f65d95ecf135aa80423eeeab546493080b53579dcb2791b1e424c",
+    "identity_boundary": "R150 builder produced the frozen objects; the current R151 checker only verifies them and never claims producer identity.",
+    "r151_verifier_checker_sha256": "34e1b21ca95cea305eea43091368e25a2edc246fb0edee59b4bf53fb5dee1f6a"
+  },
+  "result": "HFS-CHAIN-VERIFY-PASS",
+  "round": "R151",
+  "scenario_count": 20,
+  "scenarios": [
+    "sd-default-nointernal",
+    "internal-mount-success",
+    "internal-shutdown-success",
+    "maint-root-rw",
+    "maint-var-nonempty",
+    "maint-var-symlink",
+    "maint-wrong-data-node",
+    "maint-rootdev-mismatch",
+    "maint-data-minor-drift",
+    "maint-ticket-invalidate",
+    "maint-journal-missing",
+    "validator-journal-disable",
+    "transfer-paused-release",
+    "seal-busy-data-open",
+    "shutdown-unmount-fail",
+    "shutdown-suspend-fail",
+    "shutdown-native-flush-fail",
+    "chain-internal-root",
+    "chain-negative-matrix",
+    "chain-lsan-negative-control"
+  ],
+  "schema": "i9100-emmc-hfs-chain/v3",
+  "unverified": [
+    "Full hfs_mount body after the argument prologue, journal replay, and complete HFS filesystem semantics",
+    "Real eMMC private-var persistence, application data persistence, and media pair regeneration",
+    "Hardware, QEMU, kernel link, deployment, and production boot integration",
+    "Complete worker deep-close/concurrency model beyond the reviewed host-chain boundary"
+  ],
+  "verification_round": "R151",
+  "zero_write_verify": {
+    "canonical_positive": {
+      "exit_code": 0,
+      "run_record": "_relay/runs/20261126T212213.053793Z/run.json",
+      "stdout_sha256": "e053714398e144ad6ab410d92f6b73ffa05491be1c1c8b3c8c378f7561fcf703"
+    },
+    "exact_full_copy_positive": {
+      "exit_code": 0,
+      "fixture": "_relay/rounds/R151/verify-fixtures/exact-copy",
+      "run_record": "_relay/runs/20261126T212324.874967Z/run.json",
+      "stdout_sha256": "e053714398e144ad6ab410d92f6b73ffa05491be1c1c8b3c8c378f7561fcf703"
+    },
+    "post_negative_canonical": {
+      "exit_code": 0,
+      "run_record": "_relay/runs/20261126T213151.881304Z/run.json",
+      "stdout_sha256": "e053714398e144ad6ab410d92f6b73ffa05491be1c1c8b3c8c378f7561fcf703"
+    }
+  }
+}
