@@ -6,6 +6,7 @@
 volatile uint32_t i9100_notes_background_diag[20]={2};
 static volatile UInt32 i9100_notes_background_guard;
 #include "i9100_notes_keyboard_width.h"
+#include "i9100_notes_keyboard_shape.h"
 static void i9100_notes_background_mov(uint8_t *out,unsigned reg,uint32_t value)
 {
  for(unsigned n=0;n<2;n++){
@@ -134,6 +135,7 @@ static int i9100_notes_background_prepare(proc_t p,unsigned pc,unsigned cpsr)
  if(kr!=KERN_SUCCESS){d[8]=13;goto restore;}
  d[11]=d[15]=1;OSMemoryBarrier();d[1]=2;
  error=i9100_notes_keyboard_width_prepare(p,slide);
+ if(!error)error=i9100_notes_keyboard_shape_prepare(p,slide);
  i9100_notes_background_guard=0;return error;
 restore:
  for(unsigned n=0;n<2;n++)if(touched&(1U<<n)){

@@ -33,6 +33,9 @@ typedef struct{unsigned all_image_info_format,all_image_info_addr,all_image_info
 #define TASK_DYLD_ALL_IMAGE_INFO_32 1
 #define EIO 5
 #define OSMemoryBarrier() __sync_synchronize()
+/* Shape decoder has an independent production transaction/ARM suite. */
+#define I9100_NOTES_KEYBOARD_SHAPE_H
+static int i9100_notes_keyboard_shape_prepare(proc_t p,uint32_t slide){(void)p;(void)slide;return 0;}
 static unsigned header=0x10000,slide=0x76c000;
 static unsigned threads=1,irq,masked,preempt,enabled=1,copycount,protectcount,failcopy,failprotect,badsite,writes,removes;
 static uint8_t sitebytes[8],artbytes[8],generated[168];
