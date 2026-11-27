@@ -1,0 +1,14 @@
+--- a/iokit/conf/files.arm
++++ b/iokit/conf/files.arm
+@@ -11,6 +11,11 @@
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMCPU.cpp       optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMIO.cpp        optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp        optional iokitcpp
++# Audio platform-owner object declaration snapshot only. This line is
++# deliberately not accompanied by a PE boot hook, provider installation or
++# hardware profile; without a trusted evidence provider the owner remains
++# default OFF and performs no allocation/MMIO/transport/provider callback.
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabDisplay.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabPointer.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabHIDTouch.cpp    optional iokitcpp

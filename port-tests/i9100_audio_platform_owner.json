@@ -1,0 +1,59 @@
+{
+  "abi": 2,
+  "applied": false,
+  "arm_compiled": false,
+  "boundary": "host-only model evidence; parent borrow remains a fixture boundary because the production parent-borrow patch is unapplied; no ARM compile, kernel link, QEMU, hardware, CoreAudio load, deployment, sound, partition or device operation; production remains default OFF/unapplied/NO_HARDWARE/NOT_DEPLOYABLE",
+  "builder_round_controls": {
+    "historical_output_inventory_unchanged": true,
+    "missing_context_refused_before_write": true,
+    "path": "_relay/rounds/R157/builder-round-controls-20261127T042423Z-682376.json",
+    "run_record": "_relay/runs/20261127T042423.312444Z/run.json",
+    "run_record_sha256": "d6cb5a8241c32319b93ef436d030835019feb2d3217d8449cdb04c3242c56667",
+    "sha256": "7b5e3704a7f4c46e997bd5026adb9b415b73bc09e15a45ddedcd8b7c27b0c781",
+    "wrong_r154_refused_before_write": true
+  },
+  "canonical_evidence": {
+    "aba_case_asan_options": "quarantine_size_mb=0:thread_local_quarantine_size_kb=0:detect_leaks=1",
+    "binary_sha256": "d7bf24a6fe5caf1798fd26820001278a8d8901996f5752af32efcd1242fd7554",
+    "case_stderr_bytes_total": 0,
+    "compile_tus": 24,
+    "frozen_input_files": 599,
+    "input_manifest_unchanged": true,
+    "normal_case_asan_options": "detect_leaks=1",
+    "path": "_relay/rounds/R157/check-output/audio-owner-20261127T042055Z-682192",
+    "report_sha256": "284d1d64231c33aa2aaafa3c52120c802423f866a56b8c140c4b665543552bcc",
+    "round": "R157",
+    "run_record": "_relay/runs/20261127T042054.552149Z/run.json",
+    "run_record_sha256": "4f2151d8f8baf32b9de83b5c86411f84f51231ea4efbc4be495dc26b1cc8b666",
+    "scenarios": 29
+  },
+  "checker_sha256": "c130b15713f28ace32b36ff347bfb3f2517ab36873aea05138c8ccbf6cdd4954",
+  "hardware_enabled": false,
+  "host_only": true,
+  "integration_patch_git_apply_check": "PASS rc0 (check only; not applied)",
+  "kernel_linked": false,
+  "old_r154_candidate_contrast": {
+    "binary_sha256": "8b4a7c213efcc91b3d206569f6d5c1958bc73966cdffb35abd81a2bcab128d33",
+    "byte_preserving_instrumentation": true,
+    "f54_heap_use_after_free": true,
+    "f54_returncode": 1,
+    "f55_heap_use_after_free": true,
+    "f55_returncode": 1,
+    "instrumented_owner_cpp_sha256": "0d3c11bad931981549e37533519b128cd0f912c53f07d79de50c14a5a13bc5b9",
+    "instrumented_test_sha256": "8afdc37e5c46bdf799f42292f3bd54d6c0df5de376a6d9905a2fb3743b056d20",
+    "original_owner_cpp_sha256": "3766e42d8076f98a59f71989a5bab0d1829ab2fa80bd331a7b1d1fad164438c7",
+    "original_owner_h_sha256": "b64723649e430e553650e0c383dfc19eb037ef3f685e1a332621469e937a0ca1",
+    "original_test_sha256": "0ef57d399b92308d8246c5344c252d0cfd79b8eaa86d39c05efd5a5db4e46866",
+    "path": "_relay/rounds/R157/old-candidate-f54f55-20261127T042246Z-682318",
+    "run_record": "_relay/runs/20261127T042246.513511Z/run.json",
+    "run_record_sha256": "ccaeb0f2554f966bf5407f89cfb4cdfbbf995f394113a01ed6fb8939987d6288",
+    "summary_sha256": "2aa7e9f1c066b9854defd11c8ef8204b7355551b1d39997260f2bc51c7b1b210"
+  },
+  "patch_sha256": "9fc0ea449ad1aa8143c6a2768d55324579843cebc35e70d1b9604be637acd331",
+  "requirements": "R157 unifies owner-handle admission. Before admission only argument pointer/alignment/enabled values are inspected; FREE yields OWNER, BUILDING/CLOSING yield BUSY/null, and only LIVE/FAILED admission holders qualify handle and owner members. Enabled open takes the FREE-to-BUILDING creation reservation before inspecting or writing out members, releases that reservation on dirty/invalid input, and disabled open remains zero-allocation/zero-callback/zero-MMIO/zero-transport. Only the caller that itself wins LIVE/FAILED-to-CLOSING may retire resources; publication/rollback occur only in BUILDING and successful clear only in CLOSING after legitimate holders are empty. ABI2 nonzero/nonreused generation, byte-copy/stale rejection, retained service semantics, owner-owned config/callback identity, output approval zero, failure debt, real board/PCM factories, parent-borrow fixture boundary and cleanup ordering are preserved.",
+  "sources": {
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp": "8aced187bfe9732722881ad9b5d1012ada6078cda019763ef6cea358e601669a",
+    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.h": "1baae6e87103d3fc7c01f93467ff11e514a821e088a93683133f15167696ec53"
+  },
+  "test_sha256": "3e8a1c985741446e9a6f7c8740b85da85790bc1ae3386a7ccd17711a1c0a9c11"
+}
