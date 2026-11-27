@@ -103,7 +103,14 @@ static uint32_t i9100_display_map_read(void *cookie)
 static void i9100_display_map_write(void *cookie,uint32_t value)
 {*(volatile uint32_t *)cookie=value;}
 static void i9100_display_map_sync(void *cookie)
-{(void)cookie;__asm__ volatile("dsb sy" ::: "memory");}
+{
+ /* This private callback's cookie is WIN0MAP (FIMD+0x180). I80 keeps its
+  * last submitted image until TRIGCON at FIMD+0x1a4 receives its trigger;
+  * a barrier and a successful WINMAP readback do not blank or wake it. */
+ __asm__ volatile("dsb sy" ::: "memory");
+ *(volatile uint32_t *)((volatile uint8_t *)cookie+0x24U)=3;
+ __asm__ volatile("dsb sy" ::: "memory");
+}
 unsigned ios7i9100_display_refresh_blocked(void)
 {
  /* Queried under the physical display's shared workloop gate after the
