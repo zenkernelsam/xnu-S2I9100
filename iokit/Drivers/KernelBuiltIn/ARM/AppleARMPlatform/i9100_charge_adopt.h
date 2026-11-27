@@ -75,7 +75,7 @@ static inline unsigned i9100_charge_adopt(struct i9100_power_state *s,
    s->charge_elapsed_base=elapsed<sampled_ns?0U:elapsed-sampled_ns+1U;
    uint64_t limit=(s->recharging?5400ULL:18000ULL)*1000000000ULL;
    uint64_t total=i9100_power_elapsed(s->charge_start,s->charge_elapsed_base,now_ns);
-   if(total>=limit && (!s->recharging || total==~(uint64_t)0)){
+   if(total>=limit && total==~(uint64_t)0){
     s->timeout=1;s->reason=I9100_POWER_TIMEOUT;
     return I9100_CHARGE_ADOPT_EXPIRED;
    }

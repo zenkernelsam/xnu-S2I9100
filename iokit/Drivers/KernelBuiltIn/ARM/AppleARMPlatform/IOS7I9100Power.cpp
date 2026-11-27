@@ -22,6 +22,7 @@ extern "C" {
 #include <mach/processor_info.h>
 #include <kern/clock.h>
 #include <kern/thread_call.h>
+#include <machine/machine_routines.h>
 #include "../../../../../bsd/sys/reboot.h"
 extern int boot(int,int,char *);
 volatile uint32_t i9100_lpm_poweroff_ready,i9100_lpm_poweroff_request;
@@ -44,7 +45,10 @@ volatile int32_t i9100_power_reason=I9100_POWER_IO;
 volatile uint32_t i9100_power_policy[10];
 /* One Power start owns this publication; no new USB, timer or MMIO reader. */
 volatile uint32_t i9100_charge_adopt_diag[16]={2};
-volatile uint32_t i9100_charge_epoch_live[I9100_CHARGE_EPOCH_WORDS];
+/* The host PageMap reader splits at 4KiB boundaries. Keep one 128-byte
+ * epoch within one physical staging request as well as masking its writer. */
+volatile uint32_t i9100_charge_epoch_live[I9100_CHARGE_EPOCH_WORDS] __attribute__((aligned(128)));
+extern const uint32_t i9100_power_epoch_publication_version=3;
 volatile uint32_t i9100_cdc_liveness_diag[I9100_CDC_LOG_DIAG_WORDS]={1,0,I9100_USB_STATS_WORDS};
 volatile uint32_t i9100_low_battery_retreat_diag[18]={1};
 extern processor_t master_processor;
@@ -59,6 +63,12 @@ volatile uint32_t i9100_cpu_load_diag[I9100_POWER_BUDGET_WORDS] = {
 }
 
 static struct i9100_cdc_log_state i9100_cdc_log_state;
+static void i9100_power_epoch_publish(const struct I9100ChargeEpoch *epoch)
+{
+ boolean_t prior=ml_set_interrupts_enabled(FALSE);
+ i9100_charge_epoch_publish(i9100_charge_epoch_live,epoch);
+ ml_set_interrupts_enabled(prior);
+}
 static void i9100_power_cdc_report(void)
 {
  unsigned s[I9100_USB_STATS_WORDS];i9100_usbcdc_stats(s);
@@ -272,7 +282,7 @@ void IOS7I9100Power::sample(void)
  uint64_t rtc_finished=mach_absolute_time();
  rtc_valid=rtc_valid && rtc_finished>=rtc_began && rtc_finished-rtc_began<=500000000ULL;
  i9100_charge_epoch_encode(&epoch,&battery,rtc_finished,polls,rtc_valid,rtc_seconds);
- i9100_charge_epoch_publish(i9100_charge_epoch_live,&epoch);
+ i9100_power_epoch_publish(&epoch);
  if(chargeProbe==1 && chargeTest==1 && !chargeTestDone && polls>=90){
   chargeTestDone=1;
   i9100_charge_probe(&battery,&hw,polls,probeSleep);
@@ -328,7 +338,7 @@ void IOS7I9100Power::stopSupervision(const char *cause,bool notify)
  i9100_power_stop_uncertain=battery.stop_uncertain;i9100_lpm_poweroff_ready=0;
  struct I9100ChargeEpoch epoch;
  i9100_charge_epoch_encode(&epoch,&battery,mach_absolute_time(),polls,0,0);
- i9100_charge_epoch_publish(i9100_charge_epoch_live,&epoch);
+ i9100_power_epoch_publish(&epoch);
  if(notify){setIsCharging(false);setProperty("MeasurementsValid",false);updateStatus();}
  IOLog("I9100 POWER supervision ended (%s); stop_confirmed=%u, charger supervision unavailable\n",
   cause,battery.stop_uncertain?0U:1U);
