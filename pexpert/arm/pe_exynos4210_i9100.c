@@ -24,6 +24,7 @@
 #include "i9100_panic_context.h"
 #include "i9100_previous_boot.h"
 #include "i9100_previous_charge_usb.h"
+#include "i9100_previous_charge_clock.h"
 #include "i9100_boot_source.h"
 #include "../../iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_charge_epoch.h"
 #include <kern/debug.h>
@@ -183,6 +184,14 @@ static void i9100_puthex(unsigned int v);
  * fatal paths only write existing mappings and never allocate. */
 static vm_offset_t i9100_trace_pmu, i9100_trace_cell;
 uint32_t i9100_previous_charge_usb_diag[I9100_PREVIOUS_CHARGE_USB_WORDS]={1};
+uint32_t i9100_previous_charge_clock_diag[I9100_PREVIOUS_CHARGE_CLOCK_WORDS]={1};
+/* Keep the complete bounded publication distinct from the rest of PE init.
+ * It uses only the already mapped page and BSS, never USB/clock/fault recovery. */
+static void __attribute__((noinline)) i9100_capture_charge_clock_boot(void)
+{
+    i9100_previous_charge_clock_capture(i9100_previous_charge_clock_diag,
+        (const volatile uint32_t *)i9100_trace_cell);
+}
 struct I9100PreviousBoot i9100_previous_boot;
 struct I9100BootSource i9100_boot_source;
 volatile unsigned i9100_copypv_last[8];
@@ -936,6 +945,7 @@ void PE_init_SocSupport_stub(void)
     i9100_trace_cell=ml_io_map(0x7ffe0000, 0x1000);
     i9100_previous_charge_usb_capture(i9100_previous_charge_usb_diag,
         (const volatile uint32_t *)i9100_trace_cell);
+    i9100_capture_charge_clock_boot();
     int panic_recovery = 0;
     i9100_panic_recovery_enabled =
         PE_parse_boot_argn("i9100panicrecovery", &panic_recovery,
