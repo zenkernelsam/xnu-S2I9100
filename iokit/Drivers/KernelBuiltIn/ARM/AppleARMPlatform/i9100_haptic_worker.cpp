@@ -133,7 +133,7 @@ static IOReturn control(OSObject *object,void *operation,void *argument,void *,v
  case OPEN:return open_resources(w);
  case PULSE:{
   if(!w->s.ready||w->s.stopping||w->s.closed||w->s.fault)return I9100_VIB_DISABLED;
-  int e=i9100_power_haptic_hold_check(&w->s.power_hold);if(e){record_fault(w,e);return e;}
+  int e=i9100_power_haptic_hold_check(&w->s.power_hold);if(e){record_fault(w,e);int off=stop_motor(w);if(off)w->s.cleanup_error=off;return e;}
   auto *p=(pulse_request *)argument;e=i9100_vibrator_pulse(&w->s.motor,p->ms,p->amplitude);
   if(e&&e!=I9100_VIB_ARGUMENT&&e!=I9100_VIB_BUSY)record_fault(w,e);if(!e)w->s.pulses++;return e;}
  case STOP:{int e=stop_motor(w);if(e)record_fault(w,e);return e;}
