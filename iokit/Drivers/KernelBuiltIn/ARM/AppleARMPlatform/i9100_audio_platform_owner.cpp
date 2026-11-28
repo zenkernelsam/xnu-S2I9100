@@ -163,7 +163,7 @@ int i9100_audio_platform_owner_open(int enabled,IOService *platform,
   __sync_bool_compare_and_swap(&reservation_state,RES_BUILDING,RES_FREE);
   return e;
  }
- if(__sync_fetch_and_add(&next_generation,0)==UINT32_MAX){
+ if(__sync_fetch_and_add(&next_generation,0)==((uint32_t)~0U)){
   __sync_bool_compare_and_swap(&reservation_state,RES_BUILDING,RES_FREE);
   return I9100_AUDIO_OWNER_IO; /* never wrap/reuse a nonzero generation */
  }
