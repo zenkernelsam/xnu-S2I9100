@@ -1,0 +1,273 @@
+{
+ "baseline": {
+  "aux_inputs": 2,
+  "baseline_hid_object_sha256": "bf60075c6dc07e41c95d2909d3bfd3424c18293603dc9dcc5bbc572900acf49c",
+  "ordered_inputs": 886,
+  "owner_index": 886,
+  "r168_evidence": "_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/audio-bridge-pe-arm-evidence.json",
+  "r168_kernel_sha256": "b36b9c2353d59cc7c7ad809c0a7ea51601d4bbe220e6a7bdcac3025d77b82037",
+  "target_ordered_inputs": 887,
+  "unique_hid_slot": 698
+ },
+ "builder_run_record": "_relay/runs/20261128T161241.593756Z/run.json",
+ "checker": "port-tests/check_i9100_sensor_platform_owner_arm.py",
+ "checker_bytes": 32516,
+ "checker_sha256": "081cc978fc300f8a08b581254cdf80bbb7b772a8ea2aa74cf4d019127fa4a8a7",
+ "comparison_boundary": "comparison kernel only; not current mainline; not zImage; NOT_DEPLOYABLE",
+ "comparison_link": {
+  "aux_input_count": 2,
+  "final_filelist_sha256": "237a07a8aa68eb48ee1ccd784dd71e4aafd6a94ba22c6d89f691036504306c87",
+  "kernel_bytes": 8685340,
+  "kernel_sha256": "686f5901ce4b56cc120c3a01cc2dbdf52ecea969e3ae1971a663cfd7e815de3f",
+  "link_rc": 0,
+  "link_stderr_sha256": "195f073f66113b33787eb04497fc63af0febcdeb9455f68f0762cf9533ad1192",
+  "missing_baseline_providers": [],
+  "ordered_input_count": 887,
+  "u_retention": "inherit seven audio bridge retentions and explicitly retain four sensor owner public APIs because no production caller exists yet"
+ },
+ "compile_units": {
+  "companion": {
+   "api_defined": {
+    "__Z31i9100_sensor_hid_service_createiP9IOServiceP16i9100_sensor_hidjPP24i9100_sensor_hid_service": true,
+    "__Z31i9100_sensor_hid_service_statusP24i9100_sensor_hid_servicePj": true,
+    "__Z32i9100_sensor_hid_service_destroyPP24i9100_sensor_hid_service": true
+   },
+   "command_sha256": "4bdb69b089aa4815e029acd711547cb7ad1adbbf57fee627abf9827d0add51dc",
+   "compile_cwd": "/root/i9100d/xnu-S2I9100/BUILD/obj/RELEASE_ARM_EXYNOS4210_I9100/iokit/RELEASE",
+   "compile_rc": 0,
+   "compile_stderr_bytes": 1739,
+   "compile_stderr_sha256": "6be3c15299bac2661ad6370bb4c533ebdd539e119edc889ad446e04e1b6a1660",
+   "compile_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "dep_after_count": 241,
+   "dep_before_count": 241,
+   "dependency_keyset_equal": true,
+   "dependency_sha_equal": true,
+   "host_hook_symbols": [],
+   "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R174/sensor-owner-arm-work-20261128T161241Z-812524/objects/IOS7LeoHIDTouch.cpp.cpo",
+   "object_bytes": 297252,
+   "object_sha256": "1b5ef758af60347403c1cf640e0a61a959535be7f7b0443898052544ca66b57c",
+   "prescan_rc": 0,
+   "relocation_count": 1914,
+   "required_undefined_references": {
+    "__Z29i9100_sensor_hid_endpoint_mapP25i9100_sensor_hid_endpointPvmPmPP18IOMemoryDescriptor": true,
+    "__Z30i9100_sensor_hid_endpoint_portP25i9100_sensor_hid_endpointPvP8ipc_portm": true,
+    "__Z31i9100_sensor_hid_endpoint_claimP25i9100_sensor_hid_endpointPv": true,
+    "__Z31i9100_sensor_hid_endpoint_startP25i9100_sensor_hid_endpoint": true,
+    "__Z32i9100_sensor_hid_endpoint_createiP16i9100_sensor_hidjyPP25i9100_sensor_hid_endpoint": true,
+    "__Z32i9100_sensor_hid_endpoint_methodP25i9100_sensor_hid_endpointPvjP25IOExternalMethodArguments": true,
+    "__Z33i9100_sensor_hid_endpoint_destroyPP25i9100_sensor_hid_endpoint": true,
+    "__Z33i9100_sensor_hid_endpoint_unclaimP25i9100_sensor_hid_endpointPv": true,
+    "_i9100_sensor_hid_hold_get": true,
+    "_i9100_sensor_hid_hold_put": true,
+    "_i9100_sensor_hid_stop": true
+   },
+   "symbol_count": 549,
+   "template_object": "iokit/IOS7LeoHIDTouch.cpo"
+  },
+  "owner": {
+   "api_defined": {
+    "_i9100_sensor_platform_owner_close": true,
+    "_i9100_sensor_platform_owner_open": true,
+    "_i9100_sensor_platform_owner_recover_and_close": true,
+    "_i9100_sensor_platform_owner_status": true
+   },
+   "command_sha256": "9bded6491cf0a9d05ccbf6e069f8f541be02edf5fa0aa942dafef7c26b3b3e21",
+   "compile_cwd": "/root/i9100d/xnu-S2I9100/BUILD/obj/RELEASE_ARM_EXYNOS4210_I9100/iokit/RELEASE",
+   "compile_rc": 0,
+   "compile_stderr_bytes": 2106,
+   "compile_stderr_sha256": "1a72904dda738c15b0e70e01705effc49239c04b20ef2d57fcc474031b9734de",
+   "compile_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "dep_after_count": 205,
+   "dep_before_count": 205,
+   "dependency_keyset_equal": true,
+   "dependency_sha_equal": true,
+   "host_hook_symbols": [],
+   "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R174/sensor-owner-arm-work-20261128T161241Z-812524/objects/i9100_sensor_platform_owner.cpp.cpo",
+   "object_bytes": 126932,
+   "object_sha256": "1370d71976b5a929616fb360c4b9bcc7dfd7590ad8a862adb37a6dc44d2685d1",
+   "prescan_rc": 0,
+   "relocation_count": 128,
+   "required_undefined_references": {
+    "__Z31i9100_sensor_hid_service_createiP9IOServiceP16i9100_sensor_hidjPP24i9100_sensor_hid_service": true,
+    "__Z32i9100_sensor_hid_service_destroyPP24i9100_sensor_hid_service": true,
+    "_i9100_peripheral_parent_borrow": true,
+    "_i9100_peripheral_parent_release": true,
+    "_i9100_sensor_hid_create": true,
+    "_i9100_sensor_hid_destroy": true,
+    "_i9100_sensor_hid_recover_and_stop": true,
+    "_i9100_sensor_worker_create": true,
+    "_i9100_sensor_worker_destroy": true,
+    "_i9100_sensor_worker_recover_and_stop": true
+   },
+   "symbol_count": 33,
+   "template_object": "iokit/IOS7I9100SDMMC.cpo"
+  }
+ },
+ "evidence_report": "_relay/rounds/R174/sensor-owner-arm-work-20261128T161241Z-812524/sensor-owner-arm-evidence.json",
+ "evidence_report_sha256": "798a761a2a103977d2f083d35677ccd5b5f7a683a7f5e327caca3babc0e32caa",
+ "generated_utc": "2026-11-28T17:34:56Z",
+ "host_rebuild": false,
+ "loader_object_plan": {
+  "document": "_relay/rounds/R174/loader-object-plan.md",
+  "live_apply": false,
+  "loader_modified": false,
+  "required_sensor_objects": [
+   "i9100_i2c_samsung.o",
+   "i9100_sensors.o",
+   "i9100_peripheral_native.cpo",
+   "i9100_sensor_worker.cpo",
+   "i9100_sensor_hid_wire.o",
+   "i9100_sensor_hid_queue.o",
+   "i9100_sensor_hid.cpo",
+   "i9100_sensor_hid_endpoint.cpo",
+   "IOS7LeoHIDTouch.cpo",
+   "i9100_sensor_platform_owner.cpo"
+  ],
+  "required_stage_prerequisites": [
+   "i9100_gpio2_shared_adapters.patch",
+   "i9100_gpio2_single_owner.patch",
+   "i9100_gpio2_parent_borrow.patch",
+   "i9100_gpio2_parent_bootstrap.patch",
+   "i9100_gpio2_parent_bootstrap_integration.patch",
+   "i9100_peripheral_buses_build.patch",
+   "i9100_sensor_hid_service_integration.patch",
+   "i9100_sensor_platform_owner_integration.patch"
+  ]
+ },
+ "not_validated": [
+  "current mainline kernel",
+  "zImage or loader package",
+  "QEMU or hardware execution",
+  "production provider/caller",
+  "physical clocks/power/axes/IRQ",
+  "CoreMotion discovery",
+  "audio/sound",
+  "native host matching beyond frozen ABI closure"
+ ],
+ "pure_verify_result": {
+  "canonical_original_rc": 0,
+  "negative_controls": [
+   {
+    "expected_rc": 0,
+    "name": "canonical-original",
+    "pass": true,
+    "verify_rc": 0
+   },
+   {
+    "expected_rc": 1,
+    "name": "missing-owner-tu",
+    "pass": true,
+    "verify_rc": 1
+   },
+   {
+    "expected_rc": 1,
+    "name": "owner-rawdep-entry-missing",
+    "pass": true,
+    "verify_rc": 1
+   },
+   {
+    "expected_rc": 1,
+    "name": "wrong-companion-identity",
+    "pass": true,
+    "verify_rc": 1
+   },
+   {
+    "expected_rc": 1,
+    "name": "wrong-preserved-input-order",
+    "pass": true,
+    "verify_rc": 1
+   },
+   {
+    "expected_rc": 1,
+    "name": "missing-owner-retention-flag",
+    "pass": true,
+    "verify_rc": 1
+   },
+   {
+    "expected_rc": 1,
+    "name": "owner-object-missing-api",
+    "pass": true,
+    "verify_rc": 1
+   }
+  ],
+  "negative_controls_ok": true,
+  "object_mode": {
+   "companion_object_sha256": "1b5ef758af60347403c1cf640e0a61a959535be7f7b0443898052544ca66b57c",
+   "companion_rc": 0,
+   "owner_object_sha256": "1370d71976b5a929616fb360c4b9bcc7dfd7590ad8a862adb37a6dc44d2685d1",
+   "owner_rc": 0
+  },
+  "object_mode_run_record": "_relay/runs/20261128T161518.540870Z/run.json",
+  "report_rc": 0
+ },
+ "r175_pure_verify": {
+  "canonical_new_rc": 0,
+  "canonical_old_rc": 0,
+  "control_root_neutralization": "explicit old verifier copy only; targeted identity/time checks unchanged",
+  "controls": {
+   "f75_companion_sha_wrong_match_true": {
+    "new_rc": 1,
+    "old_rc": 0
+   },
+   "f76_capture_complete_after_compile": {
+    "new_rc": 1,
+    "old_rc": 0
+   },
+   "f76_capture_field_missing": {
+    "new_rc": 1,
+    "old_rc": 0
+   },
+   "unknown_object_kind_rc": 1
+  },
+  "producer_rebuild": false,
+  "result": "PASS",
+  "run_record": "_relay/runs/20261128T165926.338477Z/run.json"
+ },
+ "r176_pure_guard": {
+  "arm_rebuild": false,
+  "checks": {
+   "builder_no_verify": true,
+   "canonical-report": true,
+   "companion-object": true,
+   "owner-object": true,
+   "refusal_before_compile": true,
+   "refusal_before_output_inventory": true,
+   "unknown-kind": true
+  },
+  "compile_callback_called": false,
+  "f77": "pure_verify_only builder entry refused before mkdir/write/source-copy/compile",
+  "kernel_link": false,
+  "output_inventory_unchanged": true,
+  "producer_round": "R174",
+  "proof": "_relay/rounds/R176/pure-guard-20261128T173437Z/proof.json",
+  "proof_sha256": "cb3afb37bf03e8ecd9ecc1dbe1b142311413d9735cb1019e6f58f31e03f1a2ba",
+  "rcs": {
+   "builder_no_verify": 2,
+   "canonical-report": 0,
+   "companion-object": 0,
+   "owner-object": 0,
+   "unknown-kind": 1
+  },
+  "result": "PASS",
+  "run_record": "_relay/runs/20261128T173436.960484Z/run.json",
+  "verifier_round": "R176"
+ },
+ "result": "PASS",
+ "round": "R176",
+ "schema": "i9100_sensor_platform_owner_arm/v1",
+ "source_identity": {
+  "companion_expected": "8acef2c15f19fde62390abda21b89b8877ec169e034ee6e9e10b4627faf6c507",
+  "companion_match": true,
+  "companion_sha256": "8acef2c15f19fde62390abda21b89b8877ec169e034ee6e9e10b4627faf6c507",
+  "inc_expected": "f675653c777c8e4677a7700e32416bdcfc056770a2d84edd653281536b75402b",
+  "inc_match": true,
+  "inc_sha256": "f675653c777c8e4677a7700e32416bdcfc056770a2d84edd653281536b75402b",
+  "owner_cpp_expected": "d1d379fd2d11916022752e5f4000b1445b87fdc5e79923e6ad8543f33fc0b289",
+  "owner_cpp_match": true,
+  "owner_cpp_sha256": "d1d379fd2d11916022752e5f4000b1445b87fdc5e79923e6ad8543f33fc0b289",
+  "owner_h_expected": "68ed116b133d8891efd15364db68e41e7d29e9611d5cbe26d0c088d014821a81",
+  "owner_h_match": true,
+  "owner_h_sha256": "68ed116b133d8891efd15364db68e41e7d29e9611d5cbe26d0c088d014821a81"
+ },
+ "zero_delete": true
+}
