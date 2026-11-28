@@ -1,0 +1,546 @@
+{
+ "baseline": {
+  "aux_inputs": 2,
+  "bridge_index": 885,
+  "owner_index": 884,
+  "r148_final_inputs": 884,
+  "r159_owner_object_sha256": "9c0b37de854413fbf1c2819d6a166ca5eed5018a67ac4a0af3ed7a6703d8f044",
+  "target_ordered_inputs": 886
+ },
+ "builder_run_record": "_relay/runs/20261128T092138.370564Z/run.json",
+ "checker": "port-tests/check_i9100_audio_bridge_pe_arm.py",
+ "comparison_boundary": "comparison kernel only; not current mainline; not zImage; NOT_DEPLOYABLE",
+ "comparison_link": {
+  "baseline_pe_object_sha256": "042b108f440fd853c947b5d87de92dc04930f8ca1f4c4e2b3d8dfe4e9aff35ad",
+  "baseline_pe_slot": 817,
+  "final_filelist_sha256": "39eed2b471a0e1b00cd4e76c4410b6800e55b92054f178489040266aab45d28a",
+  "kernel_bytes": 8675532,
+  "kernel_sha256": "b36b9c2353d59cc7c7ad809c0a7ea51601d4bbe220e6a7bdcac3025d77b82037",
+  "ordered_input_count": 886,
+  "u_retention": "explicit -Wl,-u for seven public bridge APIs from first command because no production caller exists yet"
+ },
+ "compile_units": {
+  "bridge": {
+   "compile_rc": 0,
+   "dependency_closure_equal": true,
+   "dependency_count_after": 213,
+   "dependency_count_before": 213,
+   "depfile_sha256": "72cc09dc2d1eb866111217898d2382ac6c17008ccdd1b25c2e91ad8fffb27e10",
+   "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/objects/i9100_audio_provider_bridge.cpp.cpo",
+   "object_bytes": 125304,
+   "object_sha256": "37ef0139c388f778a2d6532a217f20369518ab6d1bf2aa436e897b20e5dae0f1",
+   "object_validation": {
+    "api_defined": {
+     "_i9100_audio_provider_bridge_boot": true,
+     "_i9100_audio_provider_bridge_close": true,
+     "_i9100_audio_provider_bridge_register": true,
+     "_i9100_audio_provider_bridge_service_retain": true,
+     "_i9100_audio_provider_bridge_start": true,
+     "_i9100_audio_provider_bridge_status": true,
+     "_i9100_audio_provider_bridge_unregister": true
+    },
+    "cputype_arm12": true,
+    "filetype": 1,
+    "host_hook_symbols": [],
+    "kind": "bridge",
+    "macho32": true,
+    "np_ext_definitions": 10,
+    "relocation_count": 103,
+    "required_undefined_references": {
+     "_PE_parse_boot_argn": true,
+     "_i9100_audio_platform_owner_close": true,
+     "_i9100_audio_platform_owner_open": true
+    },
+    "symbol_count": 27,
+    "symbols_sha256": "dded198fae1bd34a2ebe1d708cf43649b7baa8248f3699de6d77bf8087e21bb8",
+    "valid": true
+   },
+   "prescan_depfile_sha256": "28bfc9f1a21e47fc3dc9e98baefac9ee43570c8f68814fa033481a8da80f8efd",
+   "stderr_bytes": 1542,
+   "template_object": "iokit/IOS7I9100SDMMC.cpo"
+  },
+  "pe": {
+   "compile_rc": 0,
+   "dependency_closure_equal": true,
+   "dependency_count_after": 220,
+   "dependency_count_before": 220,
+   "depfile_sha256": "4bcfb814dac7434b259a3073a1d0aa482d6017cb94da09c773b0164ad9bd06d2",
+   "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/objects/AppleARMPE.cpp.cpo",
+   "object_bytes": 163576,
+   "object_sha256": "4ba7be8cd7eea662794b0a39cf1261a6a30507865dcca4be385ee4cf262b4dec",
+   "object_validation": {
+    "api_defined": {
+     "__ZN10AppleARMPE12getModelNameEPci": true,
+     "__ZN10AppleARMPE14getMachineNameEPci": true,
+     "__ZN10AppleARMPE4initEP12OSDictionary": true,
+     "__ZN10AppleARMPE5startEP9IOService": true
+    },
+    "cputype_arm12": true,
+    "filetype": 1,
+    "host_hook_symbols": [],
+    "kind": "pe",
+    "macho32": true,
+    "np_ext_definitions": 4,
+    "relocation_count": 469,
+    "required_undefined_references": {
+     "_i9100_audio_provider_bridge_boot": true,
+     "_i9100_peripheral_parent_bootstrap": true
+    },
+    "symbol_count": 413,
+    "symbols_sha256": "01dd6ba3f6328a528b892c8a0396f36a1e9c12e8f8d9aa4f15e47058d2a44ec7",
+    "valid": true
+   },
+   "prescan_depfile_sha256": "b611cd6c3fe6e85c93f7bdf88215812a634ccb1919e40f36e39b3221826c30d0",
+   "stderr_bytes": 2771,
+   "template_object": "iokit/AppleARMPE.cpo"
+  }
+ },
+ "control_inputs": {
+  "baseline-aux-snapshot.json": {
+   "bytes": 1028,
+   "copy": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/source-stage/controls/baseline-aux-snapshot.json",
+   "copy_sha256": "81cd5e1f681460a514bc62723830276a7514dd5da85e4cdb40754f8f3b88be93",
+   "original": "/root/i9100d/_relay/rounds/R148/arm-work-20261127-022925-298756/frozen-aux/snapshot.json",
+   "sha256": "81cd5e1f681460a514bc62723830276a7514dd5da85e4cdb40754f8f3b88be93"
+  },
+  "baseline-final-snapshot.json": {
+   "bytes": 439906,
+   "copy": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/source-stage/controls/baseline-final-snapshot.json",
+   "copy_sha256": "3e6a55dd7c6798e85ad17293c6969508fef217ee49aed19422e73abd5419cf24",
+   "original": "/root/i9100d/_relay/rounds/R148/arm-work-20261127-022925-298756/frozen-final/snapshot.json",
+   "sha256": "3e6a55dd7c6798e85ad17293c6969508fef217ee49aed19422e73abd5419cf24"
+  },
+  "compile-commands.json": {
+   "bytes": 199480,
+   "copy": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/source-stage/controls/compile-commands.json",
+   "copy_sha256": "0c3194a81d7b95ee3e5b2fcedc614c638c0cc2f7b81d1b69561bd76619de773c",
+   "original": "/root/i9100d/xnu-S2I9100/out/automation/control-20261123-030423/compile-commands.json",
+   "sha256": "0c3194a81d7b95ee3e5b2fcedc614c638c0cc2f7b81d1b69561bd76619de773c"
+  },
+  "link-flags.txt": {
+   "bytes": 1080,
+   "copy": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/source-stage/controls/link-flags.txt",
+   "copy_sha256": "63b6bd4a0cd67c330e17627e9fbb38e42fa5a9f22b9672909a20029cfd22264f",
+   "original": "/root/i9100d/xnu-S2I9100/out/automation/control-20261116-123700/link-flags.txt",
+   "sha256": "63b6bd4a0cd67c330e17627e9fbb38e42fa5a9f22b9672909a20029cfd22264f"
+  },
+  "r159-owner-evidence.json": {
+   "bytes": 1193989,
+   "copy": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/source-stage/controls/r159-owner-evidence.json",
+   "copy_sha256": "7892856c8e3c24a1d82c1c29fdb39709d5ee02a2efadf7ab9f30f4bfcee78484",
+   "original": "/root/i9100d/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/owner-arm-evidence.json",
+   "sha256": "7892856c8e3c24a1d82c1c29fdb39709d5ee02a2efadf7ab9f30f4bfcee78484"
+  }
+ },
+ "deployment": "NOT_DEPLOYABLE comparison kernel only",
+ "evidence_report": "_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/audio-bridge-pe-arm-evidence.json",
+ "evidence_report_sha256": "3bda68f034768128a62bc0cface1b84f0660340b574832645636e5b97f481f38",
+ "f67_f68_f69": {
+  "f67_exact_required_maps": true,
+  "f67_real_missing_owner_api_rejected": true,
+  "f68_exactly_two_compile_units": true,
+  "f68_source_identity_dependency_copy_bytes": true,
+  "f69_baseline_order_and_link_template_bound": true
+ },
+ "f67_f68_f70_f71": {
+  "f67_stab_fake_rejected": true,
+  "f67_undefined_fake_rejected": true,
+  "f68_wrong_source_header_rawd_rejected": true,
+  "f70_root_guard_restored": true,
+  "f71_malformed_bounds_rejected": true
+ },
+ "generated_utc": "2026-11-28T11:16:18Z",
+ "loader_object_plan": "_relay/rounds/R168/loader-object-plan.md",
+ "nlist_decoder_correction": {
+  "bytes_recompiled": false,
+  "cause": "32-bit LC_SEGMENT nsects is at +48; R168 verifier mistakenly read +40/maxprot",
+  "function_section_rule": "required non-STAB N_SECT function symbols must reference an existing parsed section; object value 0 and N_PEXT remain legal",
+  "load_command_rules": "ncmds/sizeofcmds region exact; every cmd size bounded; LC_SEGMENT >=56 and full nsects*68 section table inside cmd; relocation/symtab/string bounds validated",
+  "r168_object_bytes_unchanged": true,
+  "r168_reported_relocations": {
+   "bridge": 103,
+   "pe": 469
+  },
+  "r170_corrected_relocations": {
+   "bridge": 104,
+   "pe": 557
+  },
+  "r171_final_relocations": {
+   "bridge": 104,
+   "pe": 557
+  },
+  "stab_rule": "N_STAB masked by 0xe0; required function definitions must be non-STAB N_SECT with nonzero sect; N_PEXT/local definitions allowed"
+ },
+ "not_validated": [
+  "production AppleARMPE/files.arm live apply",
+  "loader prepare-automation object synchronization",
+  "current mainline kernel package",
+  "zImage",
+  "QEMU",
+  "hardware",
+  "trusted physical provider",
+  ".pdev/IOKit matching",
+  "CoreAudio/HAL",
+  "acoustic/electrical output"
+ ],
+ "producer_consumer": {
+  "producer_evidence_report": "_relay/rounds/R168/bridge-pe-arm-work-20261128T092138Z-728105/audio-bridge-pe-arm-evidence.json",
+  "producer_evidence_sha256": "3bda68f034768128a62bc0cface1b84f0660340b574832645636e5b97f481f38",
+  "producer_new_compiles": 0,
+  "producer_round": "R168",
+  "r168_canonical_report_unchanged": true,
+  "verifier_new_arm_compiles": 0,
+  "verifier_new_host_compiles": 0,
+  "verifier_new_kernel_links": 0,
+  "verifier_round": "R171"
+ },
+ "pure_verify_result": "PASS",
+ "pure_verify_run_record": "_relay/runs/20261128T092225.839756Z/run.json",
+ "r169_pure_verify": {
+  "canonical_result": "PASS",
+  "canonical_run_record": "_relay/runs/20261128T100040.191859Z/run.json",
+  "controls_result": "PASS",
+  "controls_run_record": "_relay/runs/20261128T100052.494759Z/run.json",
+  "controls_summary": "_relay/rounds/R169/verifier-controls-final2/controls-summary.json",
+  "controls_summary_sha256": "66ff773b5244756eda777a4e0d1a9f94447fb8be0fc29217b6b405f97a4ae22e",
+  "negative_case_count": 12,
+  "negative_cases": {
+   "actual-argv-only-changed": {
+    "false_checks": [
+     "bridge_actual_compile_argv_exact"
+    ],
+    "rc": 1
+   },
+   "baseline-hash-changed": {
+    "false_checks": [
+     "baseline_order_sha_exact",
+     "ordered_hashes"
+    ],
+    "rc": 1
+   },
+   "both-unapproved-compile-flag": {
+    "false_checks": [
+     "bridge_compile_argv_exact_frozen_template"
+    ],
+    "rc": 1
+   },
+   "control-copy-sha-mismatch": {
+    "false_checks": [
+     "frozen_control_hashes"
+    ],
+    "rc": 1
+   },
+   "f67-missing-real-kernel-owner-api": {
+    "false_checks": [
+     "kernel_owner_provider_pe_defined",
+     "kernel_sha"
+    ],
+    "rc": 1
+   },
+   "f68-extra-tu": {
+    "false_checks": [
+     "compile_units_exact_bridge_pe"
+    ],
+    "rc": 1
+   },
+   "f68-missing-both-compile-units": {
+    "false_checks": [
+     "compile_units_exact_bridge_pe",
+     "ordered_slot_object_sha_binding"
+    ],
+    "rc": 1
+   },
+   "f68-missing-one-tu": {
+    "false_checks": [
+     "compile_units_exact_bridge_pe",
+     "ordered_slot_object_sha_binding"
+    ],
+    "rc": 1
+   },
+   "f69-swapped-preserved-baseline-order": {
+    "false_checks": [
+     "baseline_order_sha_exact"
+    ],
+    "rc": 1
+   },
+   "f69-unapproved-link-flag": {
+    "false_checks": [
+     "link_command_exact_frozen_template"
+    ],
+    "rc": 1
+   },
+   "rawdep-one-entry-removed": {
+    "false_checks": [
+     "bridge_before_snapshot_rawdep_keys"
+    ],
+    "rc": 1
+   },
+   "reported-command-only-changed": {
+    "false_checks": [
+     "bridge_actual_compile_argv_exact",
+     "bridge_compile_argv_exact_frozen_template"
+    ],
+    "rc": 1
+   }
+  },
+  "positive_cases": [
+   "canonical-copy"
+  ]
+ },
+ "r170_verify": {
+  "canonical_result": "PASS",
+  "canonical_run_record": "_relay/runs/20261128T105342.356317Z/run.json",
+  "case_results": {
+   "actual-argv-only-changed": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_actual_compile_argv_exact"
+    ],
+    "rc": 1
+   },
+   "baseline-hash-changed": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "baseline_order_sha_exact",
+     "ordered_hashes"
+    ],
+    "rc": 1
+   },
+   "both-unapproved-compile-flag": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_compile_argv_exact_frozen_template"
+    ],
+    "rc": 1
+   },
+   "canonical-original": {
+    "false_checks": [],
+    "rc": 0
+   },
+   "control-copy-sha-mismatch": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "frozen_control_hashes"
+    ],
+    "rc": 1
+   },
+   "f67-missing-real-kernel-owner-api": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "kernel_owner_provider_pe_defined",
+     "kernel_sha"
+    ],
+    "rc": 1
+   },
+   "f67-stab-fake-definition": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "kernel_owner_provider_pe_defined",
+     "kernel_sha"
+    ],
+    "rc": 1
+   },
+   "f67-undefined-fake-definition": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "kernel_owner_provider_pe_defined",
+     "kernel_sha"
+    ],
+    "rc": 1
+   },
+   "f68-extra-tu": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "compile_units_exact_bridge_pe",
+     "extra_actual_source_frozen_identity"
+    ],
+    "rc": 1
+   },
+   "f68-missing-both-compile-units": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "compile_units_exact_bridge_pe",
+     "ordered_slot_object_sha_binding"
+    ],
+    "rc": 1
+   },
+   "f68-missing-one-tu": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "compile_units_exact_bridge_pe",
+     "ordered_slot_object_sha_binding"
+    ],
+    "rc": 1
+   },
+   "f68-source-not-in-rawd": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_actual_source_in_rawdeps",
+     "bridge_before_snapshot_rawdep_keys"
+    ],
+    "rc": 1
+   },
+   "f68-wrong-frozen-cpp-source": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_actual_source_frozen_identity",
+     "bridge_actual_source_in_rawdeps",
+     "bridge_compile_argv_exact_frozen_template",
+     "bridge_prescan_argv_exact_frozen_template",
+     "bridge_source_sha"
+    ],
+    "rc": 1
+   },
+   "f68-wrong-frozen-header-sha": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_after_snapshot_dependency_copy_bytes",
+     "bridge_before_snapshot_dependency_copy_bytes",
+     "bridge_frozen_header_identity"
+    ],
+    "rc": 1
+   },
+   "f69-swapped-preserved-baseline-order": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "baseline_order_sha_exact"
+    ],
+    "rc": 1
+   },
+   "f69-unapproved-link-flag": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "link_command_exact_frozen_template"
+    ],
+    "rc": 1
+   },
+   "f71-malformed-symtab-bounds": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "kernel_macho_arm_executable",
+     "kernel_sha"
+    ],
+    "rc": 1
+   },
+   "rawdep-one-entry-removed": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_before_snapshot_rawdep_keys"
+    ],
+    "rc": 1
+   },
+   "reported-command-only-changed": {
+    "false_checks": [
+     "artifact_root_matches_report",
+     "bridge_actual_compile_argv_exact",
+     "bridge_compile_argv_exact_frozen_template"
+    ],
+    "rc": 1
+   },
+   "root-mismatch-copy": {
+    "false_checks": [
+     "artifact_root_matches_report"
+    ],
+    "rc": 1
+   }
+  },
+  "controls_result": "PASS",
+  "controls_summary": "_relay/rounds/R170/verifier-controls-final2/controls-summary.json",
+  "controls_summary_sha256": "5d5e7aad0f38c426197ff4d668413a0e8a5debf3e8ca28ea3f6c135144b2aa11",
+  "new_arm_compiles": 0,
+  "new_host_compiles": 0,
+  "new_kernel_links": 0
+ },
+ "r171_structural_verify": {
+  "canonical_result": "PASS",
+  "canonical_run_record": "_relay/runs/20261128T111307.976955Z/run.json",
+  "existing_controls_result": "PASS",
+  "existing_controls_run_record": "_relay/runs/20261128T111327.324696Z/run.json",
+  "existing_controls_summary": "_relay/rounds/R171/existing-verifier-controls/controls-summary.json",
+  "existing_controls_summary_sha256": "b187e85aca78082c5ef55cf3c71d727119d6b793e0ca1f0ca3692d3ed7ba69ab",
+  "new_arm_compiles": 0,
+  "new_host_compiles": 0,
+  "new_kernel_links": 0,
+  "structure_controls_run_record": "_relay/runs/20261128T111316.577085Z/run.json",
+  "structure_summary": "_relay/rounds/R171/structure-controls/structure-summary.json",
+  "structure_summary_sha256": "10322789ea13dee4ce3a501271287485301791ff6cfae5f5986771c1643389d5"
+ },
+ "r171_structure_controls": {
+  "bridge-invalid-symbol-section-index": {
+   "parse_errors": [],
+   "parse_valid": true,
+   "relocation_count": 104,
+   "valid": false
+  },
+  "bridge-positive": {
+   "parse_errors": null,
+   "parse_valid": true,
+   "relocation_count": 104,
+   "valid": true
+  },
+  "bridge-relocation-outside-file": {
+   "parse_errors": [
+    "relocation-table-outside-file"
+   ],
+   "parse_valid": false,
+   "relocation_count": 104,
+   "valid": false
+  },
+  "bridge-section-count-outside-cmd": {
+   "parse_errors": [
+    "section-table-outside-segment-command"
+   ],
+   "parse_valid": false,
+   "relocation_count": 0,
+   "valid": false
+  },
+  "bridge-symtab-outside-file": {
+   "parse_errors": [
+    "symtab-outside-file"
+   ],
+   "parse_valid": false,
+   "relocation_count": 104,
+   "valid": false
+  },
+  "bridge-zero-sections": {
+   "parse_errors": [],
+   "parse_valid": true,
+   "relocation_count": 0,
+   "valid": false
+  },
+  "pe-positive": {
+   "parse_errors": null,
+   "parse_valid": true,
+   "relocation_count": 557,
+   "valid": true
+  }
+ },
+ "result": "R171_STRUCTURAL_PURE_VERIFIER_PASS_REUSING_R168_ARM_EVIDENCE",
+ "round": "R171",
+ "schema": "i9100_audio_bridge_pe_arm/v1",
+ "shared_power_bus_boundary": {
+  "frozen_current_copy": "_relay/rounds/R169/shared-source/power_bus-current-frozen.c",
+  "frozen_original_copy": "_relay/rounds/R169/shared-source/power_bus-original-git.c",
+  "included_in_either_arm_tu": false,
+  "live_after_sha256": "b7b3325e69140965f8ede52839cdf884ca21eba2cf4aa00d8b9e70896d89f3e5",
+  "live_before_sha256": "b7b3325e69140965f8ede52839cdf884ca21eba2cf4aa00d8b9e70896d89f3e5",
+  "live_path": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_power_bus.c",
+  "original_git_sha256": "f6545d361dd8907ca21fc556397d73315e1856d06f681a454955e6cda6391045",
+  "r168_historical_drift_preserved": true,
+  "write_owner": "UNATTRIBUTED_SHARED_DIRTY; not written by R169 worker"
+ },
+ "source_identity": {
+  "bridge_cpp_expected": "b9752694d86d9cee61d93c7763e10597fc7a09df3bd26236dce63d387dfca4c6",
+  "bridge_cpp_match": true,
+  "bridge_cpp_sha256": "b9752694d86d9cee61d93c7763e10597fc7a09df3bd26236dce63d387dfca4c6",
+  "bridge_h_expected": "a413dd27a0372efc4f51c9e009c535ac6b2eab4b5f3e777934a639f59bce2e80",
+  "bridge_h_match": true,
+  "bridge_h_sha256": "a413dd27a0372efc4f51c9e009c535ac6b2eab4b5f3e777934a639f59bce2e80",
+  "owner_object_expected": "9c0b37de854413fbf1c2819d6a166ca5eed5018a67ac4a0af3ed7a6703d8f044",
+  "owner_object_match": true,
+  "owner_object_sha256": "9c0b37de854413fbf1c2819d6a166ca5eed5018a67ac4a0af3ed7a6703d8f044",
+  "pe_match": true,
+  "pe_source_expected": "a85f46a0916a2d522f4dc8c3b5fe96e95ba477ac1349b2843c31383df7b544a8",
+  "pe_source_sha256": "a85f46a0916a2d522f4dc8c3b5fe96e95ba477ac1349b2843c31383df7b544a8"
+ }
+}
