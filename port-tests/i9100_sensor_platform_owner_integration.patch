@@ -1,0 +1,20 @@
+--- a/iokit/conf/files.arm
++++ b/iokit/conf/files.arm
+@@ -11,6 +11,17 @@
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMCPU.cpp       optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMIO.cpp        optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp        optional iokitcpp
++# Sensor platform-owner object declaration snapshot only. This line is not a
++# PE boot hook, provider installation, CoreMotion registration, IRQ hook or
++# physical sensor qualification. The owner remains default OFF until an
++# explicit caller supplies a trusted evidence descriptor. Required objects
++# are supplied by the reviewed stage prerequisites: i9100_gpio_broker.c,
++# i9100_clock_gates.c, i9100_irq_registry.c, i9100_peripheral_board.c,
++# i9100_i2c_samsung.c, i9100_sensors.c, i9100_peripheral_native.cpp,
++# i9100_sensor_worker.cpp, i9100_sensor_hid_wire.c, i9100_sensor_hid_queue.c,
++# i9100_sensor_hid.cpp and i9100_sensor_hid_endpoint.cpp. The exact original
++# IOHIDEventService extension prerequisite is the sensor service patch.
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensor_platform_owner.cpp optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabDisplay.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabPointer.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabHIDTouch.cpp    optional iokitcpp
