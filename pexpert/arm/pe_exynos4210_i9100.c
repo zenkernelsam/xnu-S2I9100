@@ -14,6 +14,7 @@
 #include <IOKit/IOPlatformExpert.h>
 #include "i9100_timer.h"
 #include "i9100_pmu_reset.h"
+#include "i9100_wdt_reset.h"
 #include "i9100_framebuffer_copy.h"
 #include "i9100_scaled_frame.h"
 #include "i9100_irq_pc_sample.h"
@@ -276,6 +277,11 @@ void __attribute__((noreturn)) ios7i9100_recovery_test_panic(void)
     ios7i9100_panic_recovery_wait();
 }
 static int i9100_os_reboot_download;
+static int i9100_wdt_reboot_test;
+static vm_offset_t i9100_reboot_wdt, i9100_reboot_cmu;
+/* version, opt-in, mapped, attempted, arm-result, first/last count, polls.
+ * A runtime arm/fallback is also sealed in the existing PMU boot trace. */
+volatile uint32_t i9100_wdt_reboot_diag[8]={1};
 static int i9100_lpm_loader_supported;
 static vm_offset_t i9100_lpm_gpio;
 extern volatile uint32_t i9100_power_connected;
@@ -314,6 +320,31 @@ static int i9100_halt_restart(unsigned int action)
     }
     if (action != kPERestartCPU) return -1;
     (void)ml_set_interrupts_enabled(FALSE);
+    if (i9100_wdt_reboot_test && i9100_os_reboot_download) {
+        unsigned result;
+        i9100_wdt_reboot_diag[3]=1;
+        *(volatile uint32_t *)(i9100_trace_pmu+0x818)=0x77660000U | I9100_WDT_PENDING_STAGE;
+        *(volatile uint32_t *)(i9100_trace_pmu+0x81c)=0x574454ffU;
+        __asm__ volatile("dsb sy" ::: "memory");
+        result=i9100_wdt_download_arm(i9100_trace_pmu,
+            i9100_reboot_cmu,i9100_reboot_wdt,&i9100_wdt_reboot_diag[5]);
+        i9100_wdt_reboot_diag[4]=result;
+        *(volatile uint32_t *)(i9100_trace_pmu+0x818)=0x77660000U |
+            (result ? I9100_WDT_FAILED_STAGE : I9100_WDT_ARMED_STAGE);
+        *(volatile uint32_t *)(i9100_trace_pmu+0x81c)=0x57445400U | result;
+        __asm__ volatile("dsb sy" ::: "memory");
+        if (!result) {
+            /* Real hardware should reset while this independent, bounded
+             * counter monitor runs. Never claim the software fallback as
+             * evidence that the watchdog reset route worked. */
+            result=0x80U | i9100_wdt_wait_reset(i9100_reboot_wdt);
+            i9100_wdt_reboot_diag[4]=result;
+            *(volatile uint32_t *)(i9100_reboot_wdt+0)=I9100_WDT_CONTROL & ~0x25U;
+            *(volatile uint32_t *)(i9100_trace_pmu+0x818)=0x77660000U | I9100_WDT_NO_RESET_STAGE;
+            *(volatile uint32_t *)(i9100_trace_pmu+0x81c)=0x57445400U | result;
+            __asm__ volatile("dsb sy" ::: "memory");
+        }
+    }
     i9100_pmu_reset_registers(i9100_trace_pmu, i9100_os_reboot_download);
     for (;;) __asm__ volatile("wfi");
 }
@@ -901,6 +932,15 @@ void PE_init_SocSupport_stub(void)
     i9100_os_reboot_download =
         PE_parse_boot_argn("i9100rebootdownload", &reboot_download,
             sizeof(reboot_download)) && reboot_download == 1;
+    int wdt_test=0;
+    i9100_wdt_reboot_test=i9100_os_reboot_download &&
+        PE_parse_boot_argn("i9100wdtreboottest",&wdt_test,sizeof(wdt_test)) && wdt_test==1;
+    if (i9100_wdt_reboot_test) {
+        i9100_reboot_cmu=ml_io_map(0x10030000,0x10000);
+        i9100_reboot_wdt=ml_io_map(0x10060000,0x1000);
+    }
+    i9100_wdt_reboot_diag[1]=i9100_wdt_reboot_test;
+    i9100_wdt_reboot_diag[2]=i9100_reboot_cmu && i9100_reboot_wdt;
     PE_halt_restart = i9100_halt_restart;
     if (DTLookupEntry(0,"/chosen",&chosen)==kSuccess) {
         struct I9100PreviousBoot *previous=0;
