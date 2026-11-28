@@ -1,0 +1,311 @@
+{
+ "api_contract": {
+  "default_disabled": true,
+  "failure_debt": "owner close failure and provider release failure retain registration/provider lifetime and prohibit a second provider until explicit retry succeeds",
+  "identity": "captured descriptor/callback/cookie/profile copies with typed generation/self ownership; bytecopy/stale/same-address reuse rejected",
+  "output_approval": "only exact 0 accepted",
+  "register_domain": "shared operation domain, reentrant lifecycle operations BUSY",
+  "service": "retained service remains safe to release after close; new retain only while LIVE"
+ },
+ "arm_compiled": false,
+ "candidates": {
+  "bridge_cpp": {
+   "bytes": 14593,
+   "path": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_provider_bridge.cpp",
+   "sha256": "b9752694d86d9cee61d93c7763e10597fc7a09df3bd26236dce63d387dfca4c6"
+  },
+  "bridge_header": {
+   "bytes": 6030,
+   "path": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_provider_bridge.h",
+   "sha256": "a413dd27a0372efc4f51c9e009c535ac6b2eab4b5f3e777934a639f59bce2e80"
+  },
+  "checker": {
+   "bytes": 22087,
+   "path": "xnu-S2I9100/port-tests/check_i9100_audio_provider_bridge.py",
+   "sha256": "e853ee52c43ab3cca755706b539491652813721d3868425bb0cbc8040f8f7e56"
+  },
+  "integration_patch": {
+   "bytes": 5811,
+   "path": "xnu-S2I9100/port-tests/i9100_audio_provider_bridge_integration.patch",
+   "sha256": "e9a26ef799d8140ba7161b929d9f790d2baad5e6cc4ff6654d4cc94fc5602b9a"
+  },
+  "test": {
+   "bytes": 44014,
+   "path": "xnu-S2I9100/port-tests/i9100_audio_provider_bridge_test.cpp",
+   "sha256": "2a5a1783f8b7de0e9ef2f37370a4b914e6afe2fa178d51aa5699370546c082bd"
+  }
+ },
+ "f66_correction": {
+  "generation": "next_generation maximum check and increment are in the same creation domain, making wrap-to-zero impossible rather than relying on provider_release rollback",
+  "host_test_hook": "I9100_AUDIO_PROVIDER_BRIDGE_HOST_TEST is compiled only into host evidence; a separate no-macro production bridge object was compiled and nm showed no test hook symbols",
+  "new_cases": [
+   "register-reentrant-busy",
+   "register-operation-held",
+   "register-unregister-race",
+   "generation-limit",
+   "provider-release-debt"
+  ],
+  "production_guard": {
+   "guard_present": true,
+   "macro": "I9100_AUDIO_PROVIDER_BRIDGE_HOST_TEST",
+   "production_compile_sha256": "6577b039674e678347c4728b16f8f2f4d18bc6ba799a32b971ad6fbbf8e023df",
+   "production_default_closed": true,
+   "production_hook_symbols": [],
+   "production_nm": {
+    "argv": [
+     "nm",
+     "-a",
+     "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R166/provider-bridge-work-20261128T074910Z-726431/i9100_audio_provider_bridge.production.o"
+    ],
+    "cwd": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R166/provider-bridge-work-20261128T074910Z-726431",
+    "returncode": 0,
+    "stderr_bytes": 0,
+    "stderr_path": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R166/provider-bridge-work-20261128T074910Z-726431/nm-production-bridge-no-test.stderr",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_bytes": 5469,
+    "stdout_path": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R166/provider-bridge-work-20261128T074910Z-726431/nm-production-bridge-no-test.stdout",
+    "stdout_sha256": "b5cfe9732a080efd8ebcc26d3946bf7997e8f40fb00690e93fec8a0e08c99383"
+   },
+   "production_object_not_linked": true
+  },
+  "r165_counterevidence": "_relay/rounds/R165/codex-review/20261128T073223.251605Z/proof.json remains the read-only failing witness; R166 cases are the fixed-source evidence",
+  "source_fix": "enabled register now enters the same exclusive operation domain as start/close/unregister before reading handle fields, checking/allocating generation, CAS FREE\u2192REGISTERING, allocating registration storage, invoking provider_retain, publishing or rolling back; operation_exit is exactly once on every path"
+ },
+ "generated_utc": "2026-11-28T07:50:25Z",
+ "hardware_enabled": false,
+ "host_evidence": {
+  "binary_bytes": 3313816,
+  "binary_sha256": "f20a28514fd2f0e2ca8b898195075051cb04a89ad41a4768e0ac29da6290b49b",
+  "case_count": 19,
+  "compile_entries": 32,
+  "compile_rc0": 32,
+  "compile_stderr_bytes_total": 0,
+  "frozen_input_count": 377,
+  "frozen_inputs_after_match": true,
+  "link_rc": 0,
+  "linked_translation_units": 31,
+  "passed_cases": 19,
+  "path": "D:/Desktop/Git/ios-samsung-i9100/_relay/rounds/R166/provider-bridge-work-20261128T074910Z-726431",
+  "production_guard_compile_not_linked": true,
+  "report_sha256": "413a5d3672df09307ed58791f2908fbffaa51768b210f46491770521c9cc5ba7",
+  "run_record": "D:/Desktop/Git/ios-samsung-i9100/_relay/runs/20261128T074910.317395Z/run.json",
+  "run_record_sha256": "964d4d67b6dfab2cd8397042d8077ab028b190cc5e5a0f9c100ebd3e718f3e38",
+  "scenarios": [
+   {
+    "name": "disabled-zero-actions",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 49,
+    "stdout_sha256": "7020564c0bb0a6742029a9677f459e7033d7b3a2de389b14f99000ca9139dade"
+   },
+   {
+    "name": "missing-provider-boot",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 49,
+    "stdout_sha256": "6ca118c481aadf37784eaca2ba9877139a77c44c377873e9a24343cd61c7cc02"
+   },
+   {
+    "name": "malformed-descriptor",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 48,
+    "stdout_sha256": "2f323119c93fdca08b54972e649f753465fef282f36fe88e6841b01da4315ec5"
+   },
+   {
+    "name": "output-request-reject",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 49,
+    "stdout_sha256": "d626c63b312e96953ae1f4256f8192ff8275f5ffddf9994f439bcb5dab03bc75"
+   },
+   {
+    "name": "register-start-close-unregister",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 59,
+    "stdout_sha256": "78230bb94cc6c1bcee61b09783948d0b123105502884e444cc2190e7e2999a5e"
+   },
+   {
+    "name": "boot-hook-valid",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 43,
+    "stdout_sha256": "b0d77eac39a9541611b2f561627d0c0cfa732b7a071a303cb39fddea135b0f80"
+   },
+   {
+    "name": "reentrant-start",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 43,
+    "stdout_sha256": "0a2df7fa2a1a8e5a5b11ec1800756321fc668b0495955ea78640cbd35f0921ec"
+   },
+   {
+    "name": "threads",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 35,
+    "stdout_sha256": "757145786184355a2cd718bf135deba72e2004c333c86e4e8b3896a98ba774e1"
+   },
+   {
+    "name": "stale-copy-handle",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 45,
+    "stdout_sha256": "1943c536006b952d3cb2abad5e9ee7101cfd6d648ef158f2ae969753b94a24e7"
+   },
+   {
+    "name": "provider-revocation-profile",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 55,
+    "stdout_sha256": "8bbf354ccda4a0abb5c9a57447bd062f8be942de97ad6bbe1120f7e2530df880"
+   },
+   {
+    "name": "unsafe-evidence-reject",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 50,
+    "stdout_sha256": "0d9220562842ac1080d59998b074398f027df990e8b5b67ad88a5b46d930a251"
+   },
+   {
+    "name": "board-close-debt",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 44,
+    "stdout_sha256": "51dde2a8a182d5e0d742275083da6d8c377524e2a39b0edd7b17089e35427482"
+   },
+   {
+    "name": "evidence-release-debt",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 49,
+    "stdout_sha256": "3e9eb12a1d538db149caeadc9d82da265898cb070f141e55a05963cf9ff0b721"
+   },
+   {
+    "name": "user-close-debt",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 43,
+    "stdout_sha256": "bfdea9680e23e9e36c9c3ce789ddcc41471f5911512335bb3c6e4e6f6673e257"
+   },
+   {
+    "name": "register-reentrant-busy",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 51,
+    "stdout_sha256": "a770857618f5ae4cd4a1de7d2f16f06de153d8e38a71eb4257cd1ea458b93275"
+   },
+   {
+    "name": "register-operation-held",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 51,
+    "stdout_sha256": "7c1e1a4f0de4107c76a967edb510533142a4ec2d5acb3d55d2629bff106cf8a3"
+   },
+   {
+    "name": "register-unregister-race",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 52,
+    "stdout_sha256": "5e8c60baef2e7b20cfc2bd0045b2d3a39955a16729bbfc878314cd7b11740a60"
+   },
+   {
+    "name": "generation-limit",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 44,
+    "stdout_sha256": "836bc42e75f1464022aab67025c5e1348872d18ed63d0a864ebc0011c509596b"
+   },
+   {
+    "name": "provider-release-debt",
+    "pass_stdout_exact": true,
+    "rc": 0,
+    "stderr_bytes": 0,
+    "stdout_bytes": 49,
+    "stdout_sha256": "cde2727e0fa69b81033a1e8d5074c597fb45869134808725e944b19031c3f2e6"
+   }
+  ]
+ },
+ "host_only": true,
+ "kernel_linked": false,
+ "production_status": {
+  "boot_default": "OFF",
+  "live_patch_applied": false,
+  "no_physical_claim": "no rails/clocks/xstal/I2C/BCLK/IRQ/DMA/codec/CoreAudio/HAL/acoustic validation",
+  "production_caller": "staged AppleARMPE patch only; full staged PE host caller remains UNVERIFIED",
+  "trusted_physical_provider": "absent"
+ },
+ "remaining_unknowns": [
+  "no ARM compile or comparison kernel link in R166",
+  "no boot,QEMU,hardware,HAL/CoreAudio,acoustic or electrical validation",
+  "trusted physical evidence provider remains absent",
+  "full staged AppleARMPE host caller execution remains unverified"
+ ],
+ "result": "PASS_HOST_STAGE_ONLY_F66_CORRECTED",
+ "round": "R166",
+ "scope": "minimum source correction of R165 audio provider bridge registration lifecycle domain; host-only, no ARM/kernel/hardware/sound",
+ "sound_output": false,
+ "stage_integration_patch_pending_arm": {
+  "actual_staged_pe_execution": "UNVERIFIED: this round executes the real boot hook in the audio composition binary, but does not compile the full staged AppleARMPE host TU; minimum next file is a dedicated PE host mirror/unified IOService surface.",
+  "all_check_apply_rc0": true,
+  "candidate": {
+   "bytes": 5811,
+   "path": "xnu-S2I9100/port-tests/i9100_audio_provider_bridge_integration.patch",
+   "sha256": "e9a26ef799d8140ba7161b929d9f790d2baad5e6cc4ff6654d4cc94fc5602b9a"
+  },
+  "check_apply_records": 14,
+  "files_arm_duplicated": [],
+  "files_arm_missing": [],
+  "files_arm_required_count": 30,
+  "live_apply": false,
+  "patch_order": [
+   "r115-paired",
+   "r119-single",
+   "r121-borrow",
+   "r124-bootstrap",
+   "r124-pe",
+   "owner-object",
+   "r165-bridge"
+  ],
+  "pe_order_ok": true,
+  "pe_positions": {
+   "audio_bridge_boot": 4032,
+   "parent_bootstrap": 3391,
+   "register_power": 4389,
+   "register_sd": 4356
+  },
+  "staged_files_arm_sha256": "1763a22c23020face5b157e4609f8b0931e6ff499a0b722547f7b06f315aefa1",
+  "staged_pe_sha256": "a85f46a0916a2d522f4dc8c3b5fe96e95ba477ac1349b2843c31383df7b544a8"
+ },
+ "staged_parent": {
+  "authoritative_source": "_relay/rounds/R124/staged/i9100_peripheral_native.cpp",
+  "byte_diff": "byte-identical copy; zero source patch/diff in R166",
+  "sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47"
+ },
+ "symbol_provenance": {
+  "clean": true,
+  "method": "nm -a object-level definitions",
+  "test_defined_parent_symbols": [],
+  "wrapper_missing_required": []
+ },
+ "zero_delete": true
+}

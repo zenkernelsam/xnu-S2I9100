@@ -1,0 +1,86 @@
+--- a/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp
+@@ -39,7 +39,8 @@
+ extern void ios7i9100_register_sd(IOService *platform);
+ extern void ios7i9100_register_power(IOService *platform);
+ extern void ios7i9100_register_mali(IOService *platform);
+ #include "i9100_peripheral_parent_boot.h"
++#include "i9100_audio_provider_bridge.h"
+ #endif
+ #if BOARD_CONFIG_ARMPBA8
+ extern void ios7lab_register_display(IOService *platform);
+@@ -109,6 +110,19 @@
+         int bootrc = i9100_peripheral_parent_bootstrap(0);
+         if (bootrc) IOLog("i9100: parent bootstrap rc=%d\n", bootrc);
+     }
++    /* Explicit audio provider bridge decision. i9100audio is default OFF:
++     * missing/0 performs no allocation/provider callback/MMIO/transport,
++     * malformed values are diagnostics rather than a fallback, and
++     * NO_PROVIDER is never logged as audio started. The parent bootstrap
++     * decision above is a prerequisite; this hook never creates a second
++     * native parent, never installs a provider by itself and never means
++     * CoreAudio/HAL or physical audio output is ready. */
++    {
++        int audio_rc = i9100_audio_provider_bridge_boot(this);
++        if (audio_rc == I9100_AUDIO_BRIDGE_DISABLED) IOLog("i9100: audio bridge disabled\n");
++        else if (audio_rc == I9100_AUDIO_BRIDGE_NO_PROVIDER) IOLog("i9100: audio bridge no provider\n");
++        else if (audio_rc) IOLog("i9100: audio bridge rc=%d\n", audio_rc);
++    }
+     ios7i9100_register_sd(this);
+     ios7i9100_register_power(this);
+ #else
+--- a/iokit/conf/files.arm
++++ b/iokit/conf/files.arm
+@@ -11,11 +11,48 @@
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMCPU.cpp       optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMIO.cpp        optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp        optional iokitcpp
+-# Audio platform-owner object declaration snapshot only. This line is
+-# deliberately not accompanied by a PE boot hook, provider installation or
+-# hardware profile; without a trusted evidence provider the owner remains
+-# default OFF and performs no allocation/MMIO/transport/provider callback.
++# GT-I9100 single-authority native parent prerequisites, derived from the
++# actual owner/board/native call graph. These entries are part of the
++# stage-only integration ordering R115 paired -> R119 single-owner ->
++# R121 safe-borrow -> R124 bootstrap/PE; applying this patch alone does
++# not apply those source patches or enable any boot argument.
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_native.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_gpio2_shared.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_gpio_broker.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_clock_gates.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_board.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_irq_registry.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_irq_router.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_irq_cascade.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_i2c_samsung.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_uart_bluetooth.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sdio.c standard
++# Audio platform-owner object declaration. Without a trusted evidence
++# provider the owner remains default OFF and performs no allocation,
++# MMIO, transport or provider callback.
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp optional iokitcpp
++# Audio provider-registration bridge and the actual owner/board/PCM/worker
++# objects it can call after explicit registration/start. Default OFF;
++# output approval remains zero and physical evidence is external to this
++# object list.
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_provider_bridge.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS6I9100AudioPCM.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_board_native.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_worker.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_native.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_gated.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pl330_ring_native.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pl330_ring_mmio.cpp optional iokitcpp
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_power.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audss.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mc1n2.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_dma_guard.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pl330.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_i2s.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pcm_stream.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pcm_ring.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_pl330_ring.c standard
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_user_session.c standard
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabDisplay.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabPointer.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabHIDTouch.cpp    optional iokitcpp
