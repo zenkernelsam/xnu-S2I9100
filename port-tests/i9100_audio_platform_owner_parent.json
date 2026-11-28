@@ -19,7 +19,7 @@
   "close_failures": "board close failure and user-device/worker close failure retain owner/parent/owned-transport debt, reject a second owner, and one explicit retry releases after fault clear",
   "lifecycle": "bootstrap missing/0 are allocation/MMIO/transport no-ops; constructor failure is latched without debt; real RETIRING dispose rejects borrow before new debt; bootstrapped root destroy remains BUSY because permanent pin precedes publication",
   "live_close": "permanent root + owner safe-borrow + board internal hold observed as native children=3; close returns exactly to permanent root children=1",
-  "threads": "concurrent status/service retain plus two racing closes preserve typed generation/admission and produce exactly one close winner",
+  "threads": "concurrent status/service retain plus two racing closes preserve typed generation/admission; at most one close wins, transient double-BUSY is safe and a later explicit close clears the live owner",
   "transport": "I2C profile index1 is the real owned I2C6 lease, kind I9100_NATIVE_I2C6, clock gate refs observed; GPZ mask 0x7f is claimed and programmed input before codec cold init"
  },
  "evidence": {
@@ -60,6 +60,16 @@
    "i9100_peripheral_parent_borrow"
   ],
   "wrapper_missing_required": []
+ },
+ "r163_metadata_correction": {
+  "audit": "_relay/rounds/R163/production-entry-audit.json",
+  "commits": [
+   "fc1a754235a445f6af1c9004ce85ae871b32d3fe",
+   "5526671d216ca1c946acd508a04451bb4c7e7f39"
+  ],
+  "correction": "parent business is real byte-identical staged TU, not mocked opaque parent; model boundary is IOKit/MMIO/time/boot parser/codec/provider electrical behavior",
+  "production_status": "production patch unapplied/defaultOFF; no production caller/provider/HAL/acoustic proof",
+  "round": "R163"
  },
  "remaining_unknowns": [
   "no ARM compile or comparison kernel link in R162",

@@ -3,7 +3,7 @@
  "applied": false,
  "arm_compiled": true,
  "arm_verification_status": "R162 F65 read-only argv binding verified; R159 ARM compile/link remains offline comparison evidence only",
- "boundary": "R159 proves exact owner.cpp ARM compilation and a frozen comparison link only. Runtime/lifecycle validation remains host-only; parent borrow is still a fixture boundary because production bootstrap is unapplied. No QEMU, hardware, CoreAudio load, deployment, sound, partition or device operation. The comparison kernel is not current mainline/not zImage/NOT_DEPLOYABLE; production remains default OFF/unapplied/output approval zero.",
+ "boundary": "R162 host composition compiles/runs the real byte-identical R124 staged native parent TU; only IOKit/MMIO/time/boot parser/codec/electrical/provider behavior remains host model. Production patch remains unapplied/defaultOFF; no HAL/hardware proof.",
  "builder_round_controls": {
   "historical_output_inventory_unchanged": true,
   "missing_context_refused_before_write": true,
@@ -222,6 +222,16 @@
   ],
   "test": "port-tests/i9100_audio_platform_owner_parent_test.cpp",
   "test_sha256": "5d449cbfe7362dc66e62164b1a52bebcb7820f19222d8159fead240f8e5b2a8d"
+ },
+ "r163_metadata_correction": {
+  "audit": "_relay/rounds/R163/production-entry-audit.json",
+  "commits": [
+   "fc1a754235a445f6af1c9004ce85ae871b32d3fe",
+   "5526671d216ca1c946acd508a04451bb4c7e7f39"
+  ],
+  "production_status": "no production caller/provider registration/HAL/acoustic validation",
+  "round": "R163",
+  "threads_semantics": "at most one close winner; transient double-BUSY is safe and cleared by later explicit close"
  },
  "requirements": "R157 unifies owner-handle admission. Before admission only argument pointer/alignment/enabled values are inspected; FREE yields OWNER, BUILDING/CLOSING yield BUSY/null, and only LIVE/FAILED admission holders qualify handle and owner members. Enabled open takes the FREE-to-BUILDING creation reservation before inspecting or writing out members, releases that reservation on dirty/invalid input, and disabled open remains zero-allocation/zero-callback/zero-MMIO/zero-transport. Only the caller that itself wins LIVE/FAILED-to-CLOSING may retire resources; publication/rollback occur only in BUILDING and successful clear only in CLOSING after legitimate holders are empty. ABI2 nonzero/nonreused generation, byte-copy/stale rejection, retained service semantics, owner-owned config/callback identity, output approval zero, failure debt, real board/PCM factories, parent-borrow fixture boundary and cleanup ordering are preserved.",
  "sources": {

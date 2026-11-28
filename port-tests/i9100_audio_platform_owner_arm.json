@@ -336,8 +336,20 @@
   "round": "R162",
   "validator_round_source": "current R162 task.json plus I9100_RELAY_ROUND; no R160/R161 tool assumption"
  },
+ "r163_metadata_correction": {
+  "audit": "_relay/rounds/R163/production-entry-audit.json",
+  "commits": [
+   "fc1a754235a445f6af1c9004ce85ae871b32d3fe",
+   "5526671d216ca1c946acd508a04451bb4c7e7f39"
+  ],
+  "correction": "R159 remains ARM producer; R162 is validator plus separate real-parent host composition; comparison kernel is not deployable/production evidence",
+  "new_compile": 0,
+  "new_link": 0,
+  "read_only": true,
+  "round": "R163"
+ },
  "result": "PASS",
  "round": "R159",
- "verification_status": "R162 F65 actual-run-argv binding verified read-only; R159 producer evidence remains offline compile/link comparison only",
+ "verification_status": "R162 F65 actual-run-argv binding verified read-only; R159 ARM compile/link remains offline comparison evidence only; R163 audit found no production caller or registration",
  "zero_delete": true
 }
