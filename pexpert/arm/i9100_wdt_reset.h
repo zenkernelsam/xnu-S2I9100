@@ -29,7 +29,9 @@ enum {
     I9100_WDT_NO_RESET_STAGE = 0x0d73U
 };
 
-/* Caller has completed BSD shutdown and masked interrupts. Nonzero means
+/* Caller completed its reset prerequisites and masks interrupts. OS callers
+ * arrive after BSD shutdown; the serial test retains its existing ACK grace.
+ * Nonzero means
  * qualification failed: disable this new timer before the ordinary reset
  * fallback. The separate retained PMU stage distinguishes that fallback. */
 static unsigned i9100_wdt_download_arm(uintptr_t pmu, uintptr_t cmu,

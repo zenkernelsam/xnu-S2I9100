@@ -286,10 +286,12 @@ static int i9100_lpm_loader_supported;
 static vm_offset_t i9100_lpm_gpio;
 extern volatile uint32_t i9100_power_connected;
 extern volatile uint32_t i9100_charge_epoch_live[I9100_CHARGE_EPOCH_WORDS];
+int ios7i9100_wdt_download_test(void);
 static int i9100_halt_restart(unsigned int action)
 {
-    /* Called by halt_all_cpus after the ordinary BSD shutdown/sync path.
-     * The old unregistered PE callback left reboot(0) spinning forever. */
+    /* OS callers arrive after BSD shutdown/sync. The explicit serial test
+     * wrapper reaches only restart after the existing USB ACK grace; it
+     * does not introduce syscall/filesystem work in the USB IRQ context. */
     if(!i9100_trace_pmu)return -1;
     if(action==kPEHaltCPU && i9100_lpm_loader_supported){
         (void)ml_set_interrupts_enabled(FALSE);
@@ -347,6 +349,16 @@ static int i9100_halt_restart(unsigned int action)
     }
     i9100_pmu_reset_registers(i9100_trace_pmu, i9100_os_reboot_download);
     for (;;) __asm__ volatile("wfi");
+}
+int ios7i9100_wdt_download_test(void)
+{
+    /* Serial reboot-download normally resets directly, bypassing the PE
+     * OS callback. Use the same qualified opt-in terminal reset body only
+     * for that download action; default and normal serial resets retain
+     * their established PMU path. An enabled test does not return. */
+    if (!i9100_wdt_reboot_test || !i9100_os_reboot_download || !i9100_trace_pmu) return 0;
+    (void)i9100_halt_restart(kPERestartCPU);
+    return 0;
 }
 static void i9100_trace(unsigned int stage, unsigned int reason,
     unsigned int pc, unsigned int lr, unsigned int far, unsigned int fsr)

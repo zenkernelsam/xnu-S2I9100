@@ -512,6 +512,27 @@ static void i9100_usb_begin_reconnect(void)
 	i9100_usb_disconnect_at = UCTL_NOW() + (uint64_t)I9100_MCT_HZ / 8U;
 }
 
+#ifndef I9100_USB_SIM
+extern int ios7i9100_wdt_download_test(void);
+#define UCTL_WDT_TEST_TRY() ios7i9100_wdt_download_test()
+#else
+#define UCTL_WDT_TEST_TRY() (0)
+#endif
+static __attribute__((noinline)) void uctl_reset_final(int action)
+{
+    /* Reached only after the existing complete ACK and reset grace.
+     * The opt-in qualification must intercept this real serial endpoint,
+     * which intentionally bypasses the normal OS PE reboot callback. */
+    if (action == 2) (void)UCTL_WDT_TEST_TRY();
+    (void)ml_set_interrupts_enabled(FALSE);
+    UCTL_BARRIER();
+    UPMU_WRITE(0x808, 0x12345678);
+    UPMU_WRITE(0x80c, action == 2 ? 0x12345671 : 0x12345670);
+    UCTL_BARRIER();
+    UPMU_WRITE(0x400, 1);
+    UCTL_BARRIER();
+    UCTL_HALT();
+}
 static void uctl_reset_poll(void)
 {
 	int action = uctl_reset_action;
@@ -603,14 +624,7 @@ static void uctl_reset_poll(void)
 	/* S-Boot check_reboot reads INFORM3, verifies 0x12345670 in its high
 	 * bits and consumes the low nibble: 1 requests download, 0 normal.
 	 * INFORM2 alone only supplied the reboot marker. Never clear kernel RAM. */
-	(void)ml_set_interrupts_enabled(FALSE);
-	UCTL_BARRIER();
-	UPMU_WRITE(0x808, 0x12345678);
-	UPMU_WRITE(0x80c, action == 2 ? 0x12345671 : 0x12345670);
-	UCTL_BARRIER();
-	UPMU_WRITE(0x400, 1);
-	UCTL_BARRIER();
-	UCTL_HALT();
+	uctl_reset_final(action);
 }
 
 static const unsigned char usb_dev_desc[] = {
