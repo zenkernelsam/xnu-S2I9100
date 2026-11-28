@@ -1,0 +1,343 @@
+{
+ "arm_compile": {
+  "command_sha256": "e043367cf10ef68ecb14eabcb8539801c9ebb4ff8b1d177502e128db000329c9",
+  "compile_cwd": "/root/i9100d/xnu-S2I9100/BUILD/obj/RELEASE_ARM_EXYNOS4210_I9100/iokit/RELEASE",
+  "compile_rc": 0,
+  "compile_stderr_bytes": 1537,
+  "compile_stderr_sha256": "5a54bc1d8872d70019fab218a3ed74a7c745d4c6ed2cb4f05d1e87f51b48758b",
+  "compile_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "dep_after_count": 213,
+  "dep_before_count": 213,
+  "dependency_keyset_equal": true,
+  "dependency_sha_equal": true,
+  "host_sdk_or_facade": false,
+  "model_hook_macro_defined": false,
+  "object_bytes": 122320,
+  "object_sha256": "9c0b37de854413fbf1c2819d6a166ca5eed5018a67ac4a0af3ed7a6703d8f044",
+  "performed": true,
+  "prescan_rc": 0,
+  "rawlogs": {
+   "compile_stderr": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/logs/cross-owner.stderr",
+   "compile_stdout": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/logs/cross-owner.stdout",
+   "prescan_stderr": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/logs/prescan-owner.stderr",
+   "prescan_stdout": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/logs/prescan-owner.stdout"
+  },
+  "real_armv7_thumb_o1": true,
+  "template_object": "iokit/IOS7I9100SDMMC.cpo"
+ },
+ "boundaries": [
+  "exactly one owner.cpp ARM translation unit was compiled; the old 11 R148 ARM units were not recompiled",
+  "the 885-input kernel is a frozen R148 comparison artifact only: not current mainline, not zImage, NOT_DEPLOYABLE, no boot/use permission",
+  "no host full rebuild/check_all/QEMU/hardware/USB/flash/audio output/CoreAudio proof",
+  "runtime lifecycle evidence remains host-only; production parent/bootstrap/provider/HAL and acoustics remain unproven",
+  "production integration remains default OFF/unapplied/output approval zero"
+ ],
+ "checker": "port-tests/check_i9100_audio_platform_owner_arm.py",
+ "checker_bytes": 36027,
+ "checker_sha256": "834ca8cf4892a5b2c76d2010d2e08fa35f0a0f40e7f224be18993c049840a8e4",
+ "comparison_link": {
+  "argv_diff_from_baseline": "none",
+  "aux_byte_matches": 2,
+  "aux_inputs": 2,
+  "baseline": "_relay/rounds/R148/arm-work-20261127-022925-298756",
+  "baseline_884_byte_matches": 884,
+  "baseline_providers": {
+   "_i9100_audio_board_close": {
+    "index": 807,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0807-i9100_audio_board_native.cpp.cpo",
+    "sha256": "117c26e416a49de1d6f981433a7a40d754498559b3802fc5faf862dfeace8cc4"
+   },
+   "_i9100_audio_board_open": {
+    "index": 807,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0807-i9100_audio_board_native.cpp.cpo",
+    "sha256": "117c26e416a49de1d6f981433a7a40d754498559b3802fc5faf862dfeace8cc4"
+   },
+   "_i9100_audio_user_device_create": {
+    "index": 819,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0819-IOS6I9100AudioPCM.cpp.cpo",
+    "sha256": "f67a50b21ad8ab6944d5bac24b4a24e3f3ae47a150b9eb6eff58483a7ef0cb6c"
+   },
+   "_i9100_audio_user_device_destroy": {
+    "index": 819,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0819-IOS6I9100AudioPCM.cpp.cpo",
+    "sha256": "f67a50b21ad8ab6944d5bac24b4a24e3f3ae47a150b9eb6eff58483a7ef0cb6c"
+   },
+   "_i9100_peripheral_native_irqs": {
+    "index": 803,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0803-i9100_peripheral_native.cpp.cpo",
+    "sha256": "26ac1bb7a6c3eec9a5a45666ebc545601a4a766d445617eedc4366dd9d8b6d58"
+   },
+   "_i9100_peripheral_parent_borrow": {
+    "index": 803,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0803-i9100_peripheral_native.cpp.cpo",
+    "sha256": "26ac1bb7a6c3eec9a5a45666ebc545601a4a766d445617eedc4366dd9d8b6d58"
+   },
+   "_i9100_peripheral_parent_release": {
+    "index": 803,
+    "input": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/frozen-final/0803-i9100_peripheral_native.cpp.cpo",
+    "sha256": "26ac1bb7a6c3eec9a5a45666ebc545601a4a766d445617eedc4366dd9d8b6d58"
+   }
+  },
+  "final_filelist_sha256": "98c2f769774445cc20779e46862bcb4da53e746eeb5695c034b7af8518b167bf",
+  "kernel_bytes": 8665080,
+  "kernel_macho_arm_executable": true,
+  "kernel_sha256": "c8fb39bf0224dfb87a7e130667cd306bdc0713ae599eedb54ab0df99599b715a",
+  "kernel_symbol_count": 113137,
+  "link_rc": 0,
+  "ordered_inputs": 885,
+  "owner_added_at_index": 884,
+  "owner_api_symbols_present": {
+   "_i9100_audio_platform_owner_close": true,
+   "_i9100_audio_platform_owner_open": true,
+   "_i9100_audio_platform_owner_service_retain": true,
+   "_i9100_audio_platform_owner_status": true
+  },
+  "performed": true,
+  "provider_symbols_present": {
+   "_i9100_audio_board_close": true,
+   "_i9100_audio_board_open": true,
+   "_i9100_audio_user_device_create": true,
+   "_i9100_audio_user_device_destroy": true,
+   "_i9100_peripheral_native_irqs": true,
+   "_i9100_peripheral_parent_borrow": true,
+   "_i9100_peripheral_parent_release": true
+  },
+  "u_retention": "not-needed"
+ },
+ "controls": {
+  "bad_owner_object": {
+   "expected_refusal": true,
+   "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/bad-owner-object.o",
+   "object_sha256": "c5d36278b5580f445c6df0f3ab7ef2b8090b755889a2c399da7203c28065edec",
+   "rc": 1,
+   "stdout_file": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/bad-object.stdout",
+   "stdout_sha256": "2f61e6b168c83e9a7c82761edf745a0745500a46120b3b1a49a6f929e7d9b73e"
+  },
+  "canonical_positive_verify": {
+   "expected_pass": true,
+   "rc": 0,
+   "stdout_file": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/positive-control.stdout",
+   "stdout_sha256": "fc06376348b95fe20ff9848e12d2ac427eec0482d20711780cc18b980c800978"
+  },
+  "dishonest_producer_object_path": {
+   "expected_refusal": true,
+   "forged_report": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/forged-producer-evidence.json",
+   "forged_report_sha256": "a6e9e9fb0772ab08ea86e80cb5833dab6cb1996694ce9b882b996d3f7250b5fe",
+   "rc": 1,
+   "stdout_file": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/forged-producer.stdout",
+   "stdout_sha256": "26e3ae17986838097b4d473b40365cdbe9691816b48ea2de606ec290c58db123"
+  },
+  "path": "_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/control-summary.json",
+  "result": "PASS",
+  "sha256": "abd353dfb2b67727c8c5fd971fcd6ad9761dc8831229462d289167b5b1910bec",
+  "wrong_round": {
+   "expected_refusal": true,
+   "rc": 2,
+   "stdout_file": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/wrong-round.stdout",
+   "stdout_sha256": "8864eedb5505b01624994c2ecabe5697847bc2a44340cc8376eb6672eb13e342"
+  }
+ },
+ "dependency_closure": {
+  "all_copies_in_round": true,
+  "copy_count": 213,
+  "postcompile_compare": "213/213 keys and SHA equal",
+  "precompile_capture_before_compile": true
+ },
+ "evidence": {
+  "bytes": 1193989,
+  "path": "_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134/owner-arm-evidence.json",
+  "run_record": "_relay/runs/20261127T065540.458502Z/run.json",
+  "sha256": "7892856c8e3c24a1d82c1c29fdb39709d5ee02a2efadf7ab9f30f4bfcee78484"
+ },
+ "generated_utc": "2026-11-27T16:03:27Z",
+ "host_one_tu": {
+  "all_key_cases_rc0_stderr0_exact_stdout": true,
+  "compile_rc": 0,
+  "full29_producer": "R157 canonical evidence remains the full 29-case producer",
+  "key_cases": [
+   "aba-generation-reject",
+   "stale-copy-reject",
+   "open-dirty-out-reservation-release",
+   "valid-live-close"
+  ],
+  "link_rc": 0,
+  "path": "_relay/rounds/R159/host-one-tu-20261127T064539Z-684865-pppppppppppp/host-one-tu-evidence.json",
+  "rela_text_entries_equal": true,
+  "run_record": "_relay/runs/20261127T064538.976440Z/run.json",
+  "sha256": "fc464ebd8101d14159b832518af2fe493c53688a357b3cd4eb52a65462d0fb98",
+  "text_sha_equal": true
+ },
+ "object_validation": {
+  "api_defined": {
+   "_i9100_audio_platform_owner_close": true,
+   "_i9100_audio_platform_owner_open": true,
+   "_i9100_audio_platform_owner_service_retain": true,
+   "_i9100_audio_platform_owner_status": true
+  },
+  "cputype_arm12": true,
+  "filetype": 1,
+  "macho32": true,
+  "model_hook_symbols": [],
+  "performed": true,
+  "required_references": {
+   "_i9100_audio_board_close": true,
+   "_i9100_audio_board_open": true,
+   "_i9100_audio_user_device_create": true,
+   "_i9100_audio_user_device_destroy": true,
+   "_i9100_peripheral_native_irqs": true,
+   "_i9100_peripheral_parent_borrow": true,
+   "_i9100_peripheral_parent_release": true
+  },
+  "symbol_count": 24,
+  "symbols_sha256": "4b92cd526df154c97f313891c2c069535dc739ee6b6b98b7904ec49daf13488d",
+  "valid": true
+ },
+ "owner_source": {
+  "baseline_commit": "84c3cb11eb3fba622e3a848c3082c24316b2de93",
+  "baseline_owner_cpp_sha256": "8aced187bfe9732722881ad9b5d1012ada6078cda019763ef6cea358e601669a",
+  "candidate_differs_from_baseline": true,
+  "diff_copy": "_relay/rounds/R159/owner-cpp-r159.diff",
+  "owner_cpp": "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp",
+  "owner_cpp_sha256": "d890570901a4dd614275619f0d3eea72bf1e6b400d10527a6a25ded5e7fc1267",
+  "owner_h_sha256": "1baae6e87103d3fc7c01f93467ff11e514a821e088a93683133f15167696ec53",
+  "semantic_delta": "UINT32_MAX comparison replaced by ((uint32_t)~0U) only"
+ },
+ "pure_verify": {
+  "canonical_positive_rc": 0,
+  "implemented": true,
+  "recomputes": [
+   "object Mach-O/API/reference symbols",
+   "kernel Mach-O/API/provider symbols",
+   "rawlog SHA/rc/argv hash",
+   "source/dependency copies before-after",
+   "R148 frozen 884 and aux bytes/order",
+   "current 885 filelist bytes/order"
+  ],
+  "zero_generate_compile_write": true
+ },
+ "r160_readonly_verification": {
+  "boundary": "R160 verifies existing R159 artifacts read-only; no hardware, boot, QEMU, sound, production parent integration, or deployable kernel claim",
+  "check_all_runs": 0,
+  "checker_bytes": 33820,
+  "checker_sha256": "0e3e1aa5822faea2eda6e03836a6f7dce3ccabeffe008c2e5b6463adc862b3f4",
+  "closure_controls": {
+   "bytes": 2625,
+   "canonical_positive": "PASS",
+   "negative_cases": [
+    "one_dependency_map",
+    "missing_o1_compile_flag",
+    "missing_capture_time"
+   ],
+   "path": "_relay/rounds/R160/closure-controls-20261127T081231Z-685704/control-summary.json",
+   "raw_dependency_counts_recomputed": {
+    "compile": 213,
+    "prescan": 213
+   },
+   "result": "PASS",
+   "sha256": "2243107a68f219ac10f113dc4559b8dc3e75dabb33fe356492d1c0078782dda8",
+   "verify_checks": 53
+  },
+  "new_arm_compiles": 0,
+  "new_host_compiles": 0,
+  "new_kernel_links": 0,
+  "parent_audit": {
+   "json": "_relay/rounds/R160/audio-parent-composition-audit.json",
+   "json_sha256": "910019e928a9ac435cf70c2d27c2e319563e200e057d4eb07a62f20391b3e5b0",
+   "markdown": "_relay/rounds/R160/audio-parent-composition-audit.md",
+   "markdown_sha256": "6d3b7a6a8374c5cf7999751f8951b225b52e730245e3fe9d2164b0003f9c0063",
+   "recommendation": "host composition test only; no production audio bootstrap patch yet"
+  },
+  "producer_round": "R159",
+  "read_only_existing_evidence": true,
+  "round": "R160",
+  "verifier_round": "R160"
+ },
+ "r162_readonly_verification": {
+  "canonical_verify": {
+   "baseline_884_and_aux_recomputed": true,
+   "checks": 62,
+   "compile_actual_run_argv_exact": true,
+   "kernel_symbol_count": 113137,
+   "link_actual_run_argv_exact": true,
+   "path_alias_originals_preserved_in_details": true,
+   "prescan_actual_run_argv_exact": true,
+   "raw_compile_dependencies": 213,
+   "raw_prescan_dependencies": 213,
+   "rc": 0,
+   "source_object_depfile_operands_bound": true
+  },
+  "controls": {
+   "cases": [
+    {
+     "false_checks": [],
+     "name": "canonical",
+     "rc": 0
+    },
+    {
+     "false_checks": [
+      "artifact_root_matches_report"
+     ],
+     "name": "unaltered-copy-artifact-root-control",
+     "rc": 1
+    },
+    {
+     "false_checks": [
+      "artifact_root_matches_report",
+      "compile_actual_run_argv_exact_recomputed_command",
+      "compile_actual_run_argv_project_alias_consistent"
+     ],
+     "name": "wrong-compile-run-argv",
+     "rc": 1
+    },
+    {
+     "false_checks": [
+      "artifact_root_matches_report",
+      "prescan_actual_run_argv_exact_recomputed_command",
+      "prescan_actual_run_argv_project_alias_consistent"
+     ],
+     "name": "wrong-prescan-run-argv",
+     "rc": 1
+    },
+    {
+     "false_checks": [
+      "artifact_root_matches_report",
+      "link_actual_run_argv_exact_recomputed_command",
+      "link_actual_run_argv_project_alias_consistent",
+      "link_filelist_operand_recomputed"
+     ],
+     "name": "wrong-link-run-argv",
+     "rc": 1
+    },
+    {
+     "false_checks": [
+      "artifact_root_matches_report",
+      "precompile_capture_order",
+      "precompile_time_fields_parseable"
+     ],
+     "name": "missing-capture-time",
+     "rc": 1
+    }
+   ],
+   "f65_target_checks_rejected": true,
+   "historical_sha_unchanged": true,
+   "path": "_relay/rounds/R162/f65-controls-20261127T155223Z-714784",
+   "result": "PASS",
+   "run_record": "_relay/runs/20261127T155223.559445Z/run.json",
+   "run_record_sha256": "a4e7be02eb66b9d768a12fc8d77ff3990e42c10ee4a1561db89691b7066169be",
+   "sha256": "ee8412b328580cc4db27cfcb6bfcaee831881808506ca907c5bf4dc0410e7cc9",
+   "unaltered_copy_only_artifact_root_rejected": true
+  },
+  "fix": "actual compile/prescan/link subprocess argv is byte-exactly bound to the frozen/recomputed command and project-alias consistency is checked without erasing raw argv values",
+  "new_arm_compiles": 0,
+  "new_host_compiles_for_f65": 0,
+  "new_kernel_links": 0,
+  "producer_round": "R159",
+  "read_only_existing_evidence": true,
+  "round": "R162",
+  "validator_round_source": "current R162 task.json plus I9100_RELAY_ROUND; no R160/R161 tool assumption"
+ },
+ "result": "PASS",
+ "round": "R159",
+ "verification_status": "R162 F65 actual-run-argv binding verified read-only; R159 producer evidence remains offline compile/link comparison only",
+ "zero_delete": true
+}

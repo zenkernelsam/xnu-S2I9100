@@ -1,0 +1,193 @@
+{
+ "arm_compiled": false,
+ "checker": {
+  "bytes": 13838,
+  "path": "port-tests/check_i9100_audio_platform_owner_parent.py",
+  "sha256": "500f0753c6e59f41132195770dadb0f3a6563c54bb30c84b0430b938aecc4e21"
+ },
+ "compile": {
+  "asan_options": "detect_leaks=1",
+  "asan_ubsan": true,
+  "compile_rc0": 30,
+  "compile_stderr_bytes_total": 0,
+  "link_rc": 0,
+  "object_and_depfile_sha256_recorded": true,
+  "ordered_link_inputs": 30,
+  "translation_units": 30
+ },
+ "debt_observations": {
+  "close_failures": "board close failure and user-device/worker close failure retain owner/parent/owned-transport debt, reject a second owner, and one explicit retry releases after fault clear",
+  "lifecycle": "bootstrap missing/0 are allocation/MMIO/transport no-ops; constructor failure is latched without debt; real RETIRING dispose rejects borrow before new debt; bootstrapped root destroy remains BUSY because permanent pin precedes publication",
+  "live_close": "permanent root + owner safe-borrow + board internal hold observed as native children=3; close returns exactly to permanent root children=1",
+  "threads": "concurrent status/service retain plus two racing closes preserve typed generation/admission and produce exactly one close winner",
+  "transport": "I2C profile index1 is the real owned I2C6 lease, kind I9100_NATIVE_I2C6, clock gate refs observed; GPZ mask 0x7f is claimed and programmed input before codec cold init"
+ },
+ "evidence": {
+  "binary_bytes": 3200016,
+  "binary_sha256": "76156e0e25657c12e14b467043b35a74d32357c17ad2c9378022d1ff2fe461f1",
+  "path": "_relay/rounds/R162/parent-audio-work-20261127T160231Z-715834",
+  "report_sha256": "1bafad9049af1287ae7f0b5047f130fdfceb06e65006192b067548bf9c940cfc",
+  "run_record": "_relay/runs/20261127T160231.162609Z/run.json",
+  "run_record_sha256": "33dd566dd9124cdbdaec2f593b0e2b0c9d5f7fdf3f91251c8695eef7065f26d7"
+ },
+ "facade_boundaries": [
+  "IOKit objects, workloop, memory descriptors, time, boot-arg parser, PMU/PDMA/I2S/GIC memory and MC1N2 device behavior are declared host fixtures, not hardware proof",
+  "the Samsung I2C controller is modeled at byte/register level so the real owned I2C6 lease and production polling controller execute; no physical bus/codec claim",
+  "AUDSS/I2S page protection and detailed IRQ dispatch timing are not re-proven in this composition; earlier host suites remain separate evidence",
+  "output permission remains approved_low_output=0; no output activation or sound is performed"
+ ],
+ "frozen_inputs": {
+  "after_execution_match": true,
+  "count": 367,
+  "sdk_platform_test_frozen_before_execution": true
+ },
+ "generated_utc": "2026-11-27T16:03:27Z",
+ "hardware_enabled": false,
+ "host_only": true,
+ "kernel_linked": false,
+ "parent_facade_duplicate_scan": {
+  "clean": true,
+  "forbidden_definitions_present": [],
+  "note": "test may call real parent factories/observers but must not define duplicate parent/native transport symbols"
+ },
+ "parent_symbol_provenance": {
+  "clean": true,
+  "method": "nm -a object-level definitions",
+  "test_defined_parent_symbols": [],
+  "test_undefined_parent_references": [
+   "i9100_peripheral_native_create",
+   "i9100_peripheral_parent_bootstrap",
+   "i9100_peripheral_parent_borrow"
+  ],
+  "wrapper_missing_required": []
+ },
+ "remaining_unknowns": [
+  "no ARM compile or comparison kernel link in R162",
+  "no boot, QEMU, hardware, HAL/CoreAudio, acoustic or electrical validation",
+  "production parent/provider/registration remains unintegrated"
+ ],
+ "result": "PASS",
+ "round": "R162",
+ "scenarios": [
+  {
+   "name": "bootstrap-missing",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 42,
+   "stdout_sha256": "ca21f903cc859c77948807c52f1c6880b1e868cf4f217aeb83384aaf884b5f98"
+  },
+  {
+   "name": "bootstrap-zero",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 39,
+   "stdout_sha256": "5bb28b162a2ece969f75b54959410068a0a10b8c4c07d682ac50fa6261574459"
+  },
+  {
+   "name": "live-close",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 35,
+   "stdout_sha256": "d773c44ff5ec8a3aae3b9e38e642dfdc927e9046e70306d2319b25376820f3d4"
+  },
+  {
+   "name": "transport-gpz",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 38,
+   "stdout_sha256": "f40b3f7b83cd55c773e6d189cec14b254802135d4f21b0fc615a57de9369defb"
+  },
+  {
+   "name": "second-owner-parent-reject",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 51,
+   "stdout_sha256": "e5e64f70ab1ae23af6204212e6f03e77c3a1cfb76453b7d9414e8bdf32c2570d"
+  },
+  {
+   "name": "close-failure-retry",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 44,
+   "stdout_sha256": "0a5cf879ba912af863e5dc46e04b63d26453e7d3517eab4104bf88c66ac4d0d4"
+  },
+  {
+   "name": "user-close-failure-retry",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 49,
+   "stdout_sha256": "4f71abb21e27df5f74051f43c9be370f3890c4168f7893c2a92bbba170c82490"
+  },
+  {
+   "name": "revocation-cleanup",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 43,
+   "stdout_sha256": "b73644fb31b917d34007dd9c59958abc75cc07141bf2551a3b287a6882128bb0"
+  },
+  {
+   "name": "root-destroy-busy",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 42,
+   "stdout_sha256": "9cbc6ea9af9d87f5c61b17c0085eb5bc2039f22c15b72ca7d1bcc5bc73043632"
+  },
+  {
+   "name": "constructor-failure",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 44,
+   "stdout_sha256": "6e69d552a41766950dd2a02944af6f15e72d886bc2855a96921ee9d34438ad51"
+  },
+  {
+   "name": "retiring-borrow-reject",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 47,
+   "stdout_sha256": "dad50b4a7c2498b81b18247f8fdab0157200e6448f69c554b401ac6fe4414e11"
+  },
+  {
+   "name": "threads",
+   "pass_stdout_exact": true,
+   "rc": 0,
+   "stderr_bytes": 0,
+   "stdout_bytes": 32,
+   "stdout_sha256": "74feb921af833e7ddd02c86fef4237939b18e35307be0d1890db98889d88f816"
+  }
+ ],
+ "scope": "real R124-canonical staged native parent plus real audio owner/board/PCM/user-device chain in one host composition",
+ "sound_output": false,
+ "staged_parent": {
+  "authoritative_source": "_relay/rounds/R124/staged/i9100_peripheral_native.cpp",
+  "byte_diff": "byte-identical copy; zero source patch/diff in R162",
+  "copy_sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47",
+  "observer_boundary": "generated extern-C observers read file-static authority cells in the same TU; no parent business logic is modified or duplicated",
+  "observer_wrapper_bytes": 2292,
+  "observer_wrapper_sha256": "454b4a3410c2a82e0f7d78c293d38330ad49af3aeb7c4080d7cd6368c69a1ab0",
+  "production_integration": "default OFF / unapplied / no production registration evidence",
+  "sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47",
+  "unapplied_delta_set": [
+   "GPIO2 shared gate",
+   "atomic single-owner reservation",
+   "safe parent borrow/release",
+   "kernel-lifetime bootstrap"
+  ]
+ },
+ "test": {
+  "bytes": 31091,
+  "path": "port-tests/i9100_audio_platform_owner_parent_test.cpp",
+  "sha256": "5d449cbfe7362dc66e62164b1a52bebcb7820f19222d8159fead240f8e5b2a8d"
+ },
+ "zero_delete": true
+}

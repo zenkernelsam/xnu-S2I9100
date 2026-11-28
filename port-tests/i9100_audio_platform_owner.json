@@ -1,59 +1,232 @@
 {
-  "abi": 2,
-  "applied": false,
-  "arm_compiled": false,
-  "boundary": "host-only model evidence; parent borrow remains a fixture boundary because the production parent-borrow patch is unapplied; no ARM compile, kernel link, QEMU, hardware, CoreAudio load, deployment, sound, partition or device operation; production remains default OFF/unapplied/NO_HARDWARE/NOT_DEPLOYABLE",
-  "builder_round_controls": {
-    "historical_output_inventory_unchanged": true,
-    "missing_context_refused_before_write": true,
-    "path": "_relay/rounds/R157/builder-round-controls-20261127T042423Z-682376.json",
-    "run_record": "_relay/runs/20261127T042423.312444Z/run.json",
-    "run_record_sha256": "d6cb5a8241c32319b93ef436d030835019feb2d3217d8449cdb04c3242c56667",
-    "sha256": "7b5e3704a7f4c46e997bd5026adb9b415b73bc09e15a45ddedcd8b7c27b0c781",
-    "wrong_r154_refused_before_write": true
+ "abi": 2,
+ "applied": false,
+ "arm_compiled": true,
+ "arm_verification_status": "R162 F65 read-only argv binding verified; R159 ARM compile/link remains offline comparison evidence only",
+ "boundary": "R159 proves exact owner.cpp ARM compilation and a frozen comparison link only. Runtime/lifecycle validation remains host-only; parent borrow is still a fixture boundary because production bootstrap is unapplied. No QEMU, hardware, CoreAudio load, deployment, sound, partition or device operation. The comparison kernel is not current mainline/not zImage/NOT_DEPLOYABLE; production remains default OFF/unapplied/output approval zero.",
+ "builder_round_controls": {
+  "historical_output_inventory_unchanged": true,
+  "missing_context_refused_before_write": true,
+  "path": "_relay/rounds/R157/builder-round-controls-20261127T042423Z-682376.json",
+  "run_record": "_relay/runs/20261127T042423.312444Z/run.json",
+  "run_record_sha256": "d6cb5a8241c32319b93ef436d030835019feb2d3217d8449cdb04c3242c56667",
+  "sha256": "7b5e3704a7f4c46e997bd5026adb9b415b73bc09e15a45ddedcd8b7c27b0c781",
+  "wrong_r154_refused_before_write": true
+ },
+ "canonical_evidence": {
+  "aba_case_asan_options": "quarantine_size_mb=0:thread_local_quarantine_size_kb=0:detect_leaks=1",
+  "binary_sha256": "d7bf24a6fe5caf1798fd26820001278a8d8901996f5752af32efcd1242fd7554",
+  "case_stderr_bytes_total": 0,
+  "compile_tus": 24,
+  "frozen_input_files": 599,
+  "input_manifest_unchanged": true,
+  "normal_case_asan_options": "detect_leaks=1",
+  "path": "_relay/rounds/R157/check-output/audio-owner-20261127T042055Z-682192",
+  "report_sha256": "284d1d64231c33aa2aaafa3c52120c802423f866a56b8c140c4b665543552bcc",
+  "round": "R157",
+  "run_record": "_relay/runs/20261127T042054.552149Z/run.json",
+  "run_record_sha256": "4f2151d8f8baf32b9de83b5c86411f84f51231ea4efbc4be495dc26b1cc8b666",
+  "scenarios": 29
+ },
+ "checker_sha256": "c130b15713f28ace32b36ff347bfb3f2517ab36873aea05138c8ccbf6cdd4954",
+ "hardware_enabled": false,
+ "host_only": false,
+ "host_runtime_scope": "runtime/lifecycle validation remains host-only; ARM evidence in R159 is compile/link/symbol evidence only",
+ "integration_patch_git_apply_check": "PASS rc0 (check only; not applied)",
+ "kernel_link_scope": "frozen R148 comparison kernel only; not current mainline, not zImage, NOT_DEPLOYABLE, no boot or hardware proof",
+ "kernel_linked": true,
+ "old_r154_candidate_contrast": {
+  "binary_sha256": "8b4a7c213efcc91b3d206569f6d5c1958bc73966cdffb35abd81a2bcab128d33",
+  "byte_preserving_instrumentation": true,
+  "f54_heap_use_after_free": true,
+  "f54_returncode": 1,
+  "f55_heap_use_after_free": true,
+  "f55_returncode": 1,
+  "instrumented_owner_cpp_sha256": "0d3c11bad931981549e37533519b128cd0f912c53f07d79de50c14a5a13bc5b9",
+  "instrumented_test_sha256": "8afdc37e5c46bdf799f42292f3bd54d6c0df5de376a6d9905a2fb3743b056d20",
+  "original_owner_cpp_sha256": "3766e42d8076f98a59f71989a5bab0d1829ab2fa80bd331a7b1d1fad164438c7",
+  "original_owner_h_sha256": "b64723649e430e553650e0c383dfc19eb037ef3f685e1a332621469e937a0ca1",
+  "original_test_sha256": "0ef57d399b92308d8246c5344c252d0cfd79b8eaa86d39c05efd5a5db4e46866",
+  "path": "_relay/rounds/R157/old-candidate-f54f55-20261127T042246Z-682318",
+  "run_record": "_relay/runs/20261127T042246.513511Z/run.json",
+  "run_record_sha256": "ccaeb0f2554f966bf5407f89cfb4cdfbbf995f394113a01ed6fb8939987d6288",
+  "summary_sha256": "2aa7e9f1c066b9854defd11c8ef8204b7355551b1d39997260f2bc51c7b1b210"
+ },
+ "patch_sha256": "9fc0ea449ad1aa8143c6a2768d55324579843cebc35e70d1b9604be637acd331",
+ "r159_arm_comparison": {
+  "aux_inputs": 2,
+  "baseline_884_matches": 884,
+  "checker_sha256": "2c7fe280b9744d33aab8fc6b793c110edee61c62a647f8b3f0449a4491328fca",
+  "comparison_kernel_bytes": 8665080,
+  "comparison_kernel_sha256": "c8fb39bf0224dfb87a7e130667cd306bdc0713ae599eedb54ab0df99599b715a",
+  "compile_rc": 0,
+  "controls_path": "_relay/rounds/R159/owner-arm-controls-20261127T065606Z-685171/control-summary.json",
+  "controls_result": "PASS",
+  "controls_sha256": "abd353dfb2b67727c8c5fd971fcd6ad9761dc8831229462d289167b5b1910bec",
+  "dependency_count": 213,
+  "dependency_sha_equal": true,
+  "evidence_sha256": "7892856c8e3c24a1d82c1c29fdb39709d5ee02a2efadf7ab9f30f4bfcee78484",
+  "object_bytes": 122320,
+  "object_sha256": "9c0b37de854413fbf1c2819d6a166ca5eed5018a67ac4a0af3ed7a6703d8f044",
+  "ordered_inputs": 885,
+  "owner_api_symbols_present": true,
+  "path": "_relay/rounds/R159/owner-arm-work-20261127T065540Z-685134",
+  "provider_symbols_present": true,
+  "run_record": "_relay/runs/20261127T065540.458502Z/run.json",
+  "u_retention": "not-needed"
+ },
+ "r159_generation_limit_update": {
+  "baseline_commit": "84c3cb11eb3fba622e3a848c3082c24316b2de93",
+  "baseline_owner_cpp_sha256": "8aced187bfe9732722881ad9b5d1012ada6078cda019763ef6cea358e601669a",
+  "candidate_owner_cpp_sha256": "d890570901a4dd614275619f0d3eea72bf1e6b400d10527a6a25ded5e7fc1267",
+  "diff_copy": "_relay/rounds/R159/owner-cpp-r159.diff",
+  "original_copy": "_relay/rounds/R159/owner-cpp-before-84c3cb11.cpp",
+  "reason": "UINT32_MAX was not defined by the real production ARM compile closure; use an exact uint32_t all-ones expression without adding a macro dependency",
+  "semantic_delta": "only UINT32_MAX in the generation-exhaustion comparison was replaced by ((uint32_t)~0U); nonzero/nonreused generation and output approval zero semantics preserved"
+ },
+ "r159_host_one_tu": {
+  "binary_bytes": 2993448,
+  "binary_sha256": "22a07281db3eb3d319a62a9b4a03ddc3af109b87127888d4991f40592c3d615a",
+  "cases": [
+   {
+    "rc": 0,
+    "scenario": "aba-generation-reject",
+    "stderr_bytes": 0,
+    "stdout_matches_r157_exact": true,
+    "stdout_sha256": "68daea3271711229138611b853b3cfa9244736b96f315d1aa394595a1381d9e6"
+   },
+   {
+    "rc": 0,
+    "scenario": "stale-copy-reject",
+    "stderr_bytes": 0,
+    "stdout_matches_r157_exact": true,
+    "stdout_sha256": "611af6ac27c0291d25246e17c4e0301fa4ea845e19221238d0f2f80702cbe8b2"
+   },
+   {
+    "rc": 0,
+    "scenario": "open-dirty-out-reservation-release",
+    "stderr_bytes": 0,
+    "stdout_matches_r157_exact": true,
+    "stdout_sha256": "8471ab69b6716f836fd160e591b2494020582d68b123441460d4499059bff98a"
+   },
+   {
+    "rc": 0,
+    "scenario": "valid-live-close",
+    "stderr_bytes": 0,
+    "stdout_matches_r157_exact": true,
+    "stdout_sha256": "0806b6d9949f30d42c4ecec1085a0ad020bc263573486805cca2337854feac37"
+   }
+  ],
+  "compile_rc": 0,
+  "depfile_sha256": "603ef479731d2e03fd1cc2b0c25da4aff1dfa87593766650b7f57e689d4bc54a",
+  "evidence_sha256": "fc464ebd8101d14159b832518af2fe493c53688a357b3cd4eb52a65462d0fb98",
+  "full_29_case_producer": "_relay/rounds/R157/check-output/audio-owner-20261127T042055Z-682192",
+  "link_rc": 0,
+  "object_bytes": 82576,
+  "object_sha256": "b80e1bb273dea6b076e6b5ed845b6583024c4eb2c3f9f145ec6ecd666c5d284c",
+  "ordered_inputs": 24,
+  "path": "_relay/rounds/R159/host-one-tu-20261127T064539Z-684865-pppppppppppp",
+  "path_length_control": "R159 output path length was aligned to the R157 producer so sanitizer source-location layout did not alter relocation addends; debug path bytes may still differ",
+  "producer_scope": "exactly one owner.cpp host translation unit recompiled; the other 23 R157 objects were byte-copied and relinked; R157 remains the producer of the full 29-case host evidence",
+  "rela_text_count": 511,
+  "rela_text_entries_equal": true,
+  "reused_objects": 23,
+  "reused_objects_byte_match": true,
+  "run_record": "_relay/runs/20261127T064538.976440Z/run.json",
+  "text_sha256": "a806d967f4b1b307301f619f43790929fb8fe0fed21eeb9621f6047753952be0",
+  "text_sha_equal": true
+ },
+ "r160_readonly_verification": {
+  "boundary": "R160 verifies existing R159 artifacts read-only; no hardware, boot, QEMU, sound, production parent integration, or deployable kernel claim",
+  "check_all_runs": 0,
+  "checker_bytes": 33820,
+  "checker_sha256": "0e3e1aa5822faea2eda6e03836a6f7dce3ccabeffe008c2e5b6463adc862b3f4",
+  "closure_controls": {
+   "bytes": 2625,
+   "canonical_positive": "PASS",
+   "negative_cases": [
+    "one_dependency_map",
+    "missing_o1_compile_flag",
+    "missing_capture_time"
+   ],
+   "path": "_relay/rounds/R160/closure-controls-20261127T081231Z-685704/control-summary.json",
+   "raw_dependency_counts_recomputed": {
+    "compile": 213,
+    "prescan": 213
+   },
+   "result": "PASS",
+   "sha256": "2243107a68f219ac10f113dc4559b8dc3e75dabb33fe356492d1c0078782dda8",
+   "verify_checks": 53
   },
-  "canonical_evidence": {
-    "aba_case_asan_options": "quarantine_size_mb=0:thread_local_quarantine_size_kb=0:detect_leaks=1",
-    "binary_sha256": "d7bf24a6fe5caf1798fd26820001278a8d8901996f5752af32efcd1242fd7554",
-    "case_stderr_bytes_total": 0,
-    "compile_tus": 24,
-    "frozen_input_files": 599,
-    "input_manifest_unchanged": true,
-    "normal_case_asan_options": "detect_leaks=1",
-    "path": "_relay/rounds/R157/check-output/audio-owner-20261127T042055Z-682192",
-    "report_sha256": "284d1d64231c33aa2aaafa3c52120c802423f866a56b8c140c4b665543552bcc",
-    "round": "R157",
-    "run_record": "_relay/runs/20261127T042054.552149Z/run.json",
-    "run_record_sha256": "4f2151d8f8baf32b9de83b5c86411f84f51231ea4efbc4be495dc26b1cc8b666",
-    "scenarios": 29
+  "new_arm_compiles": 0,
+  "new_host_compiles": 0,
+  "new_kernel_links": 0,
+  "parent_audit": {
+   "json": "_relay/rounds/R160/audio-parent-composition-audit.json",
+   "json_sha256": "910019e928a9ac435cf70c2d27c2e319563e200e057d4eb07a62f20391b3e5b0",
+   "markdown": "_relay/rounds/R160/audio-parent-composition-audit.md",
+   "markdown_sha256": "6d3b7a6a8374c5cf7999751f8951b225b52e730245e3fe9d2164b0003f9c0063",
+   "recommendation": "host composition test only; no production audio bootstrap patch yet"
   },
-  "checker_sha256": "c130b15713f28ace32b36ff347bfb3f2517ab36873aea05138c8ccbf6cdd4954",
-  "hardware_enabled": false,
-  "host_only": true,
-  "integration_patch_git_apply_check": "PASS rc0 (check only; not applied)",
-  "kernel_linked": false,
-  "old_r154_candidate_contrast": {
-    "binary_sha256": "8b4a7c213efcc91b3d206569f6d5c1958bc73966cdffb35abd81a2bcab128d33",
-    "byte_preserving_instrumentation": true,
-    "f54_heap_use_after_free": true,
-    "f54_returncode": 1,
-    "f55_heap_use_after_free": true,
-    "f55_returncode": 1,
-    "instrumented_owner_cpp_sha256": "0d3c11bad931981549e37533519b128cd0f912c53f07d79de50c14a5a13bc5b9",
-    "instrumented_test_sha256": "8afdc37e5c46bdf799f42292f3bd54d6c0df5de376a6d9905a2fb3743b056d20",
-    "original_owner_cpp_sha256": "3766e42d8076f98a59f71989a5bab0d1829ab2fa80bd331a7b1d1fad164438c7",
-    "original_owner_h_sha256": "b64723649e430e553650e0c383dfc19eb037ef3f685e1a332621469e937a0ca1",
-    "original_test_sha256": "0ef57d399b92308d8246c5344c252d0cfd79b8eaa86d39c05efd5a5db4e46866",
-    "path": "_relay/rounds/R157/old-candidate-f54f55-20261127T042246Z-682318",
-    "run_record": "_relay/runs/20261127T042246.513511Z/run.json",
-    "run_record_sha256": "ccaeb0f2554f966bf5407f89cfb4cdfbbf995f394113a01ed6fb8939987d6288",
-    "summary_sha256": "2aa7e9f1c066b9854defd11c8ef8204b7355551b1d39997260f2bc51c7b1b210"
+  "producer_round": "R159",
+  "read_only_existing_evidence": true,
+  "round": "R160",
+  "verifier_round": "R160"
+ },
+ "r162_parent_composition": {
+  "boundary": "host-only composition evidence; it does not make the R159 ARM comparison kernel deployable and does not prove hardware/boot/HAL/audio output",
+  "checker": "port-tests/check_i9100_audio_platform_owner_parent.py",
+  "checker_sha256": "500f0753c6e59f41132195770dadb0f3a6563c54bb30c84b0430b938aecc4e21",
+  "compile": {
+   "asan_options": "detect_leaks=1",
+   "asan_ubsan": true,
+   "compile_rc0": 30,
+   "compile_stderr_bytes_total": 0,
+   "link_rc": 0,
+   "object_and_depfile_sha256_recorded": true,
+   "ordered_link_inputs": 30,
+   "translation_units": 30
   },
-  "patch_sha256": "9fc0ea449ad1aa8143c6a2768d55324579843cebc35e70d1b9604be637acd331",
-  "requirements": "R157 unifies owner-handle admission. Before admission only argument pointer/alignment/enabled values are inspected; FREE yields OWNER, BUILDING/CLOSING yield BUSY/null, and only LIVE/FAILED admission holders qualify handle and owner members. Enabled open takes the FREE-to-BUILDING creation reservation before inspecting or writing out members, releases that reservation on dirty/invalid input, and disabled open remains zero-allocation/zero-callback/zero-MMIO/zero-transport. Only the caller that itself wins LIVE/FAILED-to-CLOSING may retire resources; publication/rollback occur only in BUILDING and successful clear only in CLOSING after legitimate holders are empty. ABI2 nonzero/nonreused generation, byte-copy/stale rejection, retained service semantics, owner-owned config/callback identity, output approval zero, failure debt, real board/PCM factories, parent-borrow fixture boundary and cleanup ordering are preserved.",
-  "sources": {
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp": "8aced187bfe9732722881ad9b5d1012ada6078cda019763ef6cea358e601669a",
-    "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.h": "1baae6e87103d3fc7c01f93467ff11e514a821e088a93683133f15167696ec53"
+  "evidence": {
+   "binary_bytes": 3200016,
+   "binary_sha256": "76156e0e25657c12e14b467043b35a74d32357c17ad2c9378022d1ff2fe461f1",
+   "path": "_relay/rounds/R162/parent-audio-work-20261127T160231Z-715834",
+   "report_sha256": "1bafad9049af1287ae7f0b5047f130fdfceb06e65006192b067548bf9c940cfc",
+   "run_record": "_relay/runs/20261127T160231.162609Z/run.json",
+   "run_record_sha256": "33dd566dd9124cdbdaec2f593b0e2b0c9d5f7fdf3f91251c8695eef7065f26d7"
   },
-  "test_sha256": "3e8a1c985741446e9a6f7c8740b85da85790bc1ae3386a7ccd17711a1c0a9c11"
+  "f65_validator": "port-tests/check_i9100_audio_platform_owner_arm.py updated in R162; see i9100_audio_platform_owner_arm.json r162_readonly_verification",
+  "frozen_inputs": {
+   "after_execution_match": true,
+   "count": 367,
+   "sdk_platform_test_frozen_before_execution": true
+  },
+  "metadata": "port-tests/i9100_audio_platform_owner_parent.json",
+  "native_parent": "real byte-identical R124 staged parent TU with observer-only generated wrapper; no duplicate fixture parent/borrow/hold/transport implementation",
+  "result": "PASS",
+  "round": "R162",
+  "scenario_count": 12,
+  "scenarios": [
+   "bootstrap-missing",
+   "bootstrap-zero",
+   "live-close",
+   "transport-gpz",
+   "second-owner-parent-reject",
+   "close-failure-retry",
+   "user-close-failure-retry",
+   "revocation-cleanup",
+   "root-destroy-busy",
+   "constructor-failure",
+   "retiring-borrow-reject",
+   "threads"
+  ],
+  "test": "port-tests/i9100_audio_platform_owner_parent_test.cpp",
+  "test_sha256": "5d449cbfe7362dc66e62164b1a52bebcb7820f19222d8159fead240f8e5b2a8d"
+ },
+ "requirements": "R157 unifies owner-handle admission. Before admission only argument pointer/alignment/enabled values are inspected; FREE yields OWNER, BUILDING/CLOSING yield BUSY/null, and only LIVE/FAILED admission holders qualify handle and owner members. Enabled open takes the FREE-to-BUILDING creation reservation before inspecting or writing out members, releases that reservation on dirty/invalid input, and disabled open remains zero-allocation/zero-callback/zero-MMIO/zero-transport. Only the caller that itself wins LIVE/FAILED-to-CLOSING may retire resources; publication/rollback occur only in BUILDING and successful clear only in CLOSING after legitimate holders are empty. ABI2 nonzero/nonreused generation, byte-copy/stale rejection, retained service semantics, owner-owned config/callback identity, output approval zero, failure debt, real board/PCM factories, parent-borrow fixture boundary and cleanup ordering are preserved.",
+ "sources": {
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.cpp": "d890570901a4dd614275619f0d3eea72bf1e6b400d10527a6a25ded5e7fc1267",
+  "iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_audio_platform_owner.h": "1baae6e87103d3fc7c01f93467ff11e514a821e088a93683133f15167696ec53"
+ },
+ "test_sha256": "3e8a1c985741446e9a6f7c8740b85da85790bc1ae3386a7ccd17711a1c0a9c11"
 }
