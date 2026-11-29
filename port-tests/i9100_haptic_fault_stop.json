@@ -1,0 +1,709 @@
+{
+ "arm_compile": {
+  "api_defined": {
+   "_i9100_haptic_worker_create": true,
+   "_i9100_haptic_worker_destroy": true,
+   "_i9100_haptic_worker_pulse": true,
+   "_i9100_haptic_worker_status": true,
+   "_i9100_haptic_worker_stop": true
+  },
+  "command_sha256": "ad637e1c5a3cae6fdab9015d5395a81016b63465508ba2e585291c740eaff2c0",
+  "compile_rc": 0,
+  "dependency_after_count": 214,
+  "dependency_before_count": 214,
+  "dependency_keyset_equal": true,
+  "dependency_sha_equal": true,
+  "host_hook_symbols": [],
+  "object": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R177/haptic-fault-stop-work-20261128T195857Z-816552/objects/i9100_haptic_worker.cpp.cpo",
+  "object_bytes": 128852,
+  "object_sha256": "b3cb4007b47af2976f2e3d1189bed7006ca49440d00609121bbda87fef693661",
+  "prescan_rc": 0,
+  "relocation_count": 360,
+  "symbol_count": 147,
+  "template_object": "iokit/IOS7I9100SDMMC.cpo",
+  "translation_units_compiled": 1
+ },
+ "builder_run_record": "_relay/runs/20261128T195857.213642Z/run.json",
+ "checker": "port-tests/check_i9100_haptic_fault_stop.py",
+ "checker_bytes": 49712,
+ "checker_sha256": "4d30eabc928270ce047246f28d16dceabe9f19465852dda2510762ece83281c2",
+ "comparison_link": {
+  "aux_input_count": 2,
+  "baseline": "R174 ordered887/aux2 frozen comparison inputs",
+  "baseline_evidence": "_relay/rounds/R174/sensor-owner-arm-work-20261128T161241Z-812524/sensor-owner-arm-evidence.json",
+  "baseline_kernel_sha256": "686f5901ce4b56cc120c3a01cc2dbdf52ecea969e3ae1971a663cfd7e815de3f",
+  "comparison_boundary": "comparison kernel only; not current mainline; not zImage; NOT_DEPLOYABLE",
+  "final_filelist_sha256": "bd82d9b615b51ffbc4612cb0f87d82c2b1d625888b70036ac8ade59c03bea5c7",
+  "kernel": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/rounds/R177/haptic-fault-stop-work-20261128T195857Z-816552/mach_kernel-haptic-f78.sys",
+  "kernel_bytes": 8686448,
+  "kernel_sha256": "1a4879b86a1c9774c4cb1d2f44205db7f7b8178abbbbd79d5ca36ef0dc036b89",
+  "link_rc": 0,
+  "link_stderr_sha256": "195f073f66113b33787eb04497fc63af0febcdeb9455f68f0762cf9533ad1192",
+  "missing_baseline_providers": [],
+  "ordered_input_count": 887,
+  "preserved_baseline_inputs": 886,
+  "replaced_baseline_object_sha256": "3a6a2bbc1c1958aa30b83d85d323b01779ec605e682ba994474341eb54c8c2d0",
+  "u_retention": "inherit eleven R174 bridge/sensor retentions and explicitly retain five haptic worker public APIs because no production caller exists yet",
+  "unique_haptic_slot": 810
+ },
+ "evidence_report": "_relay/rounds/R177/haptic-fault-stop-work-20261128T195857Z-816552/haptic-fault-stop-evidence.json",
+ "evidence_report_bytes": 1416153,
+ "evidence_report_sha256": "8bf7aa22ca04202d674074862f522e4f46698bf4dfc9b228c6fb52e7ef809ba8",
+ "explicit_verify": {
+  "no_binary_execution": true,
+  "no_compile": true,
+  "no_link": true,
+  "object_rc": 0,
+  "object_sha256": "b3cb4007b47af2976f2e3d1189bed7006ca49440d00609121bbda87fef693661",
+  "report_rc": 0,
+  "report_sha256": "8bf7aa22ca04202d674074862f522e4f46698bf4dfc9b228c6fb52e7ef809ba8",
+  "result": "PASS",
+  "result_path": "_relay/rounds/R179/explicit-verify-20261129T090148/result.json",
+  "result_sha256": "e9b9191f270da41fee34e225c5637b42f8960ed9f73f109998d475e90620f2c0",
+  "run_record": "_relay/runs/20261129T010147.840991Z/run.json"
+ },
+ "f79_old_new_controls": {
+  "controls": [
+   {
+    "control_copy": "/root/i9100d/_relay/rounds/R178/pure-controls-20261129T061343/f79-empty-compile-commands.json",
+    "control_sha256": "c85fe129af515dc3ac59ab4256cc725e7dbb6bcfaee78fa6761a96f6aa26c3bd",
+    "name": "f79-empty-compile-commands",
+    "new_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_compile_link_exact_18_ordered_records",
+     "host_link_2_records_exact_binding"
+    ],
+    "new_log_sha256": "8fa7449652fdc7ad49d2ebcb365c47907b5ffadd1f22afbd19d1887fc5e06d57",
+    "new_rc": 1,
+    "old_false_checks": [],
+    "old_log_sha256": "dfea76f8ef4ef11baa703f29da113076bf7b74a38ca64a7156195ff1697217c1",
+    "old_rc": 0,
+    "pass": true
+   },
+   {
+    "control_copy": "/root/i9100d/_relay/rounds/R178/pure-controls-20261129T061343/f79-new-repulse-stdout-missing.json",
+    "control_sha256": "a22a437cd9ff4cf842873220c8bd5c4325176ff2734e90680a862fb112ac8581",
+    "name": "f79-new-repulse-stdout-missing",
+    "new_false_checks": [
+     "host_run_5_records_exact_binding"
+    ],
+    "new_log_sha256": "28da425646977c96a2a66127781a55ce3343d97aaefb9d28d4141c714a390e5d",
+    "new_rc": 1,
+    "old_false_checks": [],
+    "old_log_sha256": "8315c4774c23ab5aef15ac965eb95382a0b243590b3fcc0eeb90c271c35f4c87",
+    "old_rc": 0,
+    "pass": true
+   },
+   {
+    "control_copy": "/root/i9100d/_relay/rounds/R178/pure-controls-20261129T061343/f79-old-worker-source-points-new.json",
+    "control_sha256": "a837d67af2eb391be75d4630668cd9476b1c8ed02408f3a8c2b8f10d914f20eb",
+    "name": "f79-old-worker-source-points-new",
+    "new_false_checks": [
+     "host_old_worker_fixed_dispatch_source"
+    ],
+    "new_log_sha256": "f3c0d35ca806cd6f48baa37312da0e4fe98c1b92bbe808464b208b7be836defd",
+    "new_rc": 1,
+    "old_false_checks": [],
+    "old_log_sha256": "8315c4774c23ab5aef15ac965eb95382a0b243590b3fcc0eeb90c271c35f4c87",
+    "old_rc": 0,
+    "pass": true
+   }
+  ],
+  "meaning": "For each original F79 parse-boundary counterexample, old verifier rc0 with no false checks; repaired verifier rc1 with target false check.",
+  "result": "PASS",
+  "result_path": "_relay\\rounds\\R178\\f79-oldnew-20261129T061526\\result.json",
+  "result_sha256": "7900ce44365b08398c4e22af182123de610af211a2bec357cf9b880250b4f048",
+  "run_record": "_relay/runs/20261128T221526.363124Z/run.json"
+ },
+ "f79_regression_controls": {
+  "controls": [
+   {
+    "name": "f79-original-empty-compile-records",
+    "new_r179_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_compile_link_exact_18_ordered_records",
+     "host_link_2_records_exact_binding"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "pre_r178_old_false_checks": [],
+    "pre_r178_old_rc": 0,
+    "r178_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_compile_link_exact_18_ordered_records",
+     "host_link_2_records_exact_binding"
+    ],
+    "r178_rc": 1,
+    "target": "host_compile_link_exact_18_ordered_records"
+   },
+   {
+    "name": "f79-original-no-real-stdout",
+    "new_r179_false_checks": [
+     "host_run_5_records_exact_binding"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "pre_r178_old_false_checks": [],
+    "pre_r178_old_rc": 0,
+    "r178_false_checks": [
+     "host_run_5_records_exact_binding"
+    ],
+    "r178_rc": 1,
+    "target": "host_run_5_records_exact_binding"
+   },
+   {
+    "name": "f79-original-wrong-old-worker-copy",
+    "new_r179_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_link_2_records_exact_binding",
+     "host_old_worker_fixed_dispatch_source",
+     "host_worker_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "pre_r178_old_false_checks": [],
+    "pre_r178_old_rc": 0,
+    "r178_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_link_2_records_exact_binding",
+     "host_old_worker_fixed_dispatch_source"
+    ],
+    "r178_rc": 1,
+    "target": "host_old_worker_fixed_dispatch_source"
+   }
+  ],
+  "meaning": "The three original F79 counterexamples still pass the pre-R178 verifier and are rejected by both the R178 and R179 repaired verifiers.",
+  "result": "PASS",
+  "result_path": "_relay/rounds/R179/pure-controls-20261129T085758/result.json",
+  "result_sha256": "f1d595b066010aeecea453ec1f3220155438fac5090158fe262817576be1f998",
+  "run_record": "_relay/runs/20261129T005758.066154Z/run.json"
+ },
+ "f80_origin_path_controls": {
+  "controls": [
+   {
+    "name": "f80-original-uncompiled-public-source",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_frozen_role_paths_exact",
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_source_role_paths_exact",
+     "host_public_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-source-role-wrong-same-bytes",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_source_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-frozen-role-wrong-self-consistent",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-test-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_test_frozen_role_path_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_test_frozen_role_path_exact"
+    ]
+   },
+   {
+    "name": "f80-old-worker-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_worker_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_worker_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-new-worker-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_worker_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_worker_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-integration-copy-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact",
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_integration_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-integration-original-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_integration_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-missing-public-source-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_frozen_source_copy_bytes_exact",
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_public_source_role_paths_exact"
+   },
+   {
+    "name": "f80-missing-public-frozen-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_frozen_source_copy_bytes_exact",
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_public_frozen_role_paths_exact"
+   },
+   {
+    "name": "f80-missing-integration-copy-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_integration_role_paths_exact"
+   }
+  ],
+  "meaning": "R178 F80 uncompiled/wrong-role public-source control and narrower same-byte wrong-path, wrong-frozen, test/worker/integration role, and missing-role controls. Old R178 verifier rc0 where applicable; R179 verifier rc1 with target false while artifact_root_matches_report remains true.",
+  "result": "PASS",
+  "result_path": "_relay/rounds/R179/pure-controls-20261129T085758/result.json",
+  "result_sha256": "f1d595b066010aeecea453ec1f3220155438fac5090158fe262817576be1f998",
+  "run_record": "_relay/runs/20261129T005758.066154Z/run.json",
+  "uncompiled_file_sha256": "229f75760b04aa6832a2d712a98d96dd1b2fda1a37a6ff78bdad2d901d36d735"
+ },
+ "generated_utc": "2026-11-29T01:02:13.836713Z",
+ "hardware_tested": false,
+ "host_dynamic": {
+  "fixture_boundary": "actual worker/Power shared API/PWM/vibrator/native legacy single-instance fixture with MMIO/PMIC wire/IOKit/host clock stand-ins; shared-power power_bus integration is a round-local fixture-only semantic copy because live charging-mainline power_bus advanced and the old patch no longer applies; no whitelist-outside live file was modified",
+  "new_f78_initial_rail_on": {
+   "f78_line": "F78-STATE tag=f78-initial-rail-on pulse_rc=-1304 after_rc=-521 status_rc=0 fault=1 active=0 pwm_running=0 pwm_fault=0 error=-1304 cleanup_error=0 config=0x83 rail=0xe8 pwm_control=0xc01 deadline_ns=0 timer_events=0 pulses=1",
+   "rc": 0,
+   "selected_state": {
+    "active": 0,
+    "after_rc": -521,
+    "cleanup_error": 0,
+    "config": "0x83",
+    "deadline_ns": 0,
+    "error": -1304,
+    "fault": 1,
+    "pulse_rc": -1304,
+    "pulses": 1,
+    "pwm_control": "0xc01",
+    "pwm_fault": 0,
+    "pwm_running": 0,
+    "rail": "0xe8",
+    "status_rc": 0,
+    "tag": "f78-initial-rail-on",
+    "timer_events": 0
+   },
+   "stderr_bytes": 0,
+   "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "stdout_bytes": 279,
+   "stdout_sha256": "d9ad6ad419963de7548722ac7a58e5e55dd395112a2e73f71aa224dfdbe5b976"
+  },
+  "new_f78_revoked_repulse": {
+   "f78_line": "F78-STATE tag=f78-revoked-repulse pulse_rc=-1304 after_rc=-521 status_rc=0 fault=1 active=0 pwm_running=0 pwm_fault=0 error=-1304 cleanup_error=0 config=0x83 rail=0x28 pwm_control=0xc01 deadline_ns=0 timer_events=0 pulses=1",
+   "rc": 0,
+   "selected_state": {
+    "active": 0,
+    "after_rc": -521,
+    "cleanup_error": 0,
+    "config": "0x83",
+    "deadline_ns": 0,
+    "error": -1304,
+    "fault": 1,
+    "pulse_rc": -1304,
+    "pulses": 1,
+    "pwm_control": "0xc01",
+    "pwm_fault": 0,
+    "pwm_running": 0,
+    "rail": "0x28",
+    "status_rc": 0,
+    "tag": "f78-revoked-repulse",
+    "timer_events": 0
+   },
+   "stderr_bytes": 0,
+   "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "stdout_bytes": 279,
+   "stdout_sha256": "395b00231ca5807f35daf0e06a44a8056b1b3fabe751bf664ca85d74a4d2e035"
+  },
+  "new_f78_stop_drop": {
+   "f78_line": "F78-STATE tag=f78-revoked-stop-drop pulse_rc=-1304 after_rc=-521 status_rc=0 fault=1 active=1 pwm_running=1 pwm_fault=1 error=-1304 cleanup_error=-523 config=0x83 rail=0x28 pwm_control=0xd01 deadline_ns=653442758068231 timer_events=0 pulses=1",
+   "rc": 0,
+   "selected_state": {
+    "active": 1,
+    "after_rc": -521,
+    "cleanup_error": -523,
+    "config": "0x83",
+    "deadline_ns": 653442758068231,
+    "error": -1304,
+    "fault": 1,
+    "pulse_rc": -1304,
+    "pulses": 1,
+    "pwm_control": "0xd01",
+    "pwm_fault": 1,
+    "pwm_running": 1,
+    "rail": "0x28",
+    "status_rc": 0,
+    "tag": "f78-revoked-stop-drop",
+    "timer_events": 0
+   },
+   "stderr_bytes": 0,
+   "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "stdout_bytes": 375,
+   "stdout_sha256": "855360a5e3b5f766b17f21d0379268c2d999cb43e11968ae3b697ce3fa61044e"
+  },
+  "new_full_suite": {
+   "f78_line": "F78-STATE tag=f78-initial-rail-on pulse_rc=-1304 after_rc=-521 status_rc=0 fault=1 active=0 pwm_running=0 pwm_fault=0 error=-1304 cleanup_error=0 config=0x83 rail=0xe8 pwm_control=0xc01 deadline_ns=0 timer_events=0 pulses=1",
+   "rc": 0,
+   "selected_state": {
+    "active": 0,
+    "after_rc": -521,
+    "cleanup_error": 0,
+    "config": "0x83",
+    "deadline_ns": 0,
+    "error": -1304,
+    "fault": 1,
+    "pulse_rc": -1304,
+    "pulses": 1,
+    "pwm_control": "0xc01",
+    "pwm_fault": 0,
+    "pwm_running": 0,
+    "rail": "0xe8",
+    "status_rc": 0,
+    "tag": "f78-initial-rail-on",
+    "timer_events": 0
+   },
+   "stderr_bytes": 0,
+   "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "stdout_bytes": 1290,
+   "stdout_sha256": "329bb17b1f2b049a952f2b276b9e7c3f3fe8b5771db084b9684bccb50537ba99"
+  },
+  "old_counterexample_meaning": "old b468 worker retained active pulse/PWM/config/rail after provider revocation plus a valid pulse request; this is host fixture proof, not a physical motor claim",
+  "old_f78_counterexample": {
+   "f78_line": "F78-STATE tag=f78-revoked-repulse pulse_rc=-1304 after_rc=-521 status_rc=0 fault=1 active=1 pwm_running=1 pwm_fault=0 error=-1304 cleanup_error=0 config=0xc3 rail=0xe8 pwm_control=0xd01 deadline_ns=653442700664762 timer_events=0 pulses=1",
+   "rc": 1,
+   "selected_state": {
+    "active": 1,
+    "after_rc": -521,
+    "cleanup_error": 0,
+    "config": "0xc3",
+    "deadline_ns": 653442700664762,
+    "error": -1304,
+    "fault": 1,
+    "pulse_rc": -1304,
+    "pulses": 1,
+    "pwm_control": "0xd01",
+    "pwm_fault": 0,
+    "pwm_running": 1,
+    "rail": "0xe8",
+    "status_rc": 0,
+    "tag": "f78-revoked-repulse",
+    "timer_events": 0
+   },
+   "stderr_bytes": 0,
+   "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "stdout_bytes": 293,
+   "stdout_sha256": "d816a294b9b6ff1f506ec2a13f731acf81721ce1e0ee0b3bb2fb7421e72cba58"
+  },
+  "old_worker_source": "_relay/rounds/R177/prepared-scope-before/xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_haptic_worker.cpp",
+  "same_new_test_source_both_binaries": true
+ },
+ "host_origin_path_binding": {
+  "checks": [
+   "host_public_source_role_paths_exact",
+   "host_public_frozen_role_paths_exact",
+   "host_test_frozen_role_path_exact",
+   "host_worker_frozen_role_paths_exact",
+   "host_integration_role_paths_exact"
+  ],
+  "integration": "original role PLATFORM/i9100_power_bus.c; copy role canonical host-stage/i9100_power_bus.c",
+  "public_sources": "for each of the 13 public sources: source role PLATFORM/name; frozen role canonical host-stage/name",
+  "test_source": "frozen role canonical host-stage/i9100_haptic_worker_test.cpp",
+  "worker_sources": "old frozen role host-stage/old-worker/i9100_haptic_worker.cpp; new frozen role host-stage/new-worker/i9100_haptic_worker.cpp"
+ },
+ "host_verification_binding": {
+  "compile_link_records": "exactly 18 ordered records: 13 public-source objects, one shared test object, old/new worker objects, and old/new links; labels, argv, cwd, source role, object/binary bytes and log bytes are recomputed",
+  "limit": "The original R177 host producer did not emit raw .d files. This verifier binds recorded tuples and protected live/helper sources but does not fabricate a complete host dependency closure.",
+  "path_normalization": "Only exact /root/i9100d and /mnt/d/Desktop/Git/ios-samsung-i9100 prefix forms are normalized before comparison. Relative paths, symlink aliases, dot-dot aliases, and other arbitrary paths are not accepted as equivalent roles.",
+  "runs": "exactly five runs; binary, scenario argv, cwd, exit, stdout/stderr bytes are bound and every f78 field is reparsed from actual stdout rather than trusted from the report",
+  "sources": "13 public host sources are byte-bound and role-path-bound: after only the established /root/i9100d versus /mnt/d/Desktop/Git/ios-samsung-i9100 prefix normalization, source must exactly match PLATFORM/name and frozen must exactly match canonical host-stage/name. Test, old/new worker, and PowerBus integration frozen/original/copy roles are likewise fixed; same bytes or self-reported SHA at another path is not sufficient."
+ },
+ "metadata_role": "R179 pure verifier repair metadata for the frozen R177 producer evidence; not a producer rebuild and not a production acceptance document",
+ "not_validated": [
+  "complete original host raw dependency closure (R177 producer emitted no raw .d)",
+  "production haptic platform owner/caller",
+  "R124 single-authority bootstrap/borrow integration",
+  "physical motor/PWM waveform or hard-hang stop guarantee",
+  "real MAX8997/PMIC wire/clock/IOKit behavior",
+  "QEMU or hardware execution",
+  "current mainline kernel/zImage/loader package",
+  "any RF/audio/GPIO/device output"
+ ],
+ "producer_round": "R177",
+ "pure_verify": {
+  "builder_refusal": {
+   "compile_helpers_called": 0,
+   "haptic_workdirs_created": 0,
+   "inventory_unchanged_before_logging": true,
+   "pass__": true,
+   "rc": 2,
+   "stderr_bytes": 0,
+   "stdout": "HAPTIC-F78-CHECK-REFUSED R179 is pure verify only; builder refused before mkdir/copy/compile"
+  },
+  "canonical_report": "_relay/rounds/R177/haptic-fault-stop-work-20261128T195857Z-816552/haptic-fault-stop-evidence.json",
+  "canonical_report_sha256": "8bf7aa22ca04202d674074862f522e4f46698bf4dfc9b228c6fb52e7ef809ba8",
+  "controls_result": "_relay/rounds/R179/pure-controls-20261129T085758/result.json",
+  "controls_result_sha256": "f1d595b066010aeecea453ec1f3220155438fac5090158fe262817576be1f998",
+  "controls_run_record": "_relay/runs/20261129T005758.066154Z/run.json",
+  "negative_controls": [
+   {
+    "name": "f80-original-uncompiled-public-source",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_frozen_role_paths_exact",
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_source_role_paths_exact",
+     "host_public_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-source-role-wrong-same-bytes",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_source_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-frozen-role-wrong-self-consistent",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_public_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-test-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_test_frozen_role_path_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_test_frozen_role_path_exact"
+    ]
+   },
+   {
+    "name": "f80-old-worker-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_worker_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_worker_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-new-worker-frozen-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_worker_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_worker_frozen_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-integration-copy-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact",
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_integration_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-integration-original-role-wrong",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "old_r178_artifact_root_true": true,
+    "old_r178_false_checks": [],
+    "old_r178_rc": 0,
+    "pass": true,
+    "targets": [
+     "host_integration_role_paths_exact"
+    ]
+   },
+   {
+    "name": "f80-missing-public-source-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_frozen_source_copy_bytes_exact",
+     "host_public_source_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_public_source_role_paths_exact"
+   },
+   {
+    "name": "f80-missing-public-frozen-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_compile_16_records_exact_binding",
+     "host_frozen_source_copy_bytes_exact",
+     "host_public_frozen_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_public_frozen_role_paths_exact"
+   },
+   {
+    "name": "f80-missing-integration-copy-role",
+    "new_r179_artifact_root_true": true,
+    "new_r179_false_checks": [
+     "host_integration_role_paths_exact"
+    ],
+    "new_r179_rc": 1,
+    "pass": true,
+    "target": "host_integration_role_paths_exact"
+   }
+  ],
+  "negative_controls_ok": true,
+  "report_rc": 0,
+  "root_neutralization_boundary": "No artifact-root neutralization was used: mutated payloads were injected only when the canonical report bytes were parsed, so artifact_root_matches_report remained a real true check; copied mutation reports are preserved as evidence, not as the verified path."
+ },
+ "result": "PASS",
+ "round": "R179",
+ "schema": "i9100_haptic_fault_stop/v1",
+ "source_identity": {
+  "current_worker_bytes": 12458,
+  "current_worker_sha256": "f01f1ff9329483ffb3d45566a5ecc8a8677b6f667b1a4dd54a963130db81fc48",
+  "dispatch_old_worker_expected": "b468b7ed768c76b1c344bf88dcadaafb5ac55becdd087f2552aa48a7d691753a",
+  "dispatch_old_worker_match": true,
+  "dispatch_old_worker_sha256": "b468b7ed768c76b1c344bf88dcadaafb5ac55becdd087f2552aa48a7d691753a",
+  "test_bytes": 11379,
+  "test_sha256": "be5f5012d90a40d91fabab78a1db36e8f7c9f242f390350aa9f9608d40b2159e",
+  "worker_change": "PULSE admission hold-check failure preserves the original error/record_fault and then attempts one precise stop_motor through the retained worker/old Power client; no STOP was added to record_fault and no background retry was added."
+ },
+ "verifier_round": "R179",
+ "zero_delete": true
+}
