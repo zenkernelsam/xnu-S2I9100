@@ -11,6 +11,7 @@
 #include "i9100_mali_v2.h"
 #include "i9100_mali_pm.h"
 #include "i9100_mali_quad.h"
+#include "i9100_mali_f32int.h"
 #include "i9100_mali_user_v2.h"
 #include "i9100_mali_display_bridge.h"
 #include "IOS7LeoDisplayBackend.h"
@@ -459,8 +460,10 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
                                  req->quads[0].blend_mode!=I9100_MALI_BLEND_SRC_COPY?1U:0U,rsw);
   struct i9100_mali_quad_desc qd;
   bzero(&qd,sizeof(qd));
-  qd.dst_x=(float)req->quads[0].dst_rect.x;qd.dst_y=(float)req->quads[0].dst_rect.y;
-  qd.dst_w=(float)req->quads[0].dst_rect.w;qd.dst_h=(float)req->quads[0].dst_rect.h;
+  {union{float f;uint32_t u;}cx,cy,cw,ch;
+   cx.u=u32_to_f32_bits(req->quads[0].dst_rect.x);cy.u=u32_to_f32_bits(req->quads[0].dst_rect.y);
+   cw.u=u32_to_f32_bits(req->quads[0].dst_rect.w);ch.u=u32_to_f32_bits(req->quads[0].dst_rect.h);
+   qd.dst_x=cx.f;qd.dst_y=cy.f;qd.dst_w=cw.f;qd.dst_h=ch.f;}
   qd.u0=0.0f;qd.v0=0.0f;qd.u1=1.0f;qd.v1=1.0f;qd.rsw_va=0x0100b100U;
   struct i9100_mali_quad_batch_addrs addrs={0x0100a000U,0x0100a100U,0x0100a200U,0x0100a400U,
                                             0x0100a600U,0x0100a800U,0x0100aa00U,0x0100ab00U};

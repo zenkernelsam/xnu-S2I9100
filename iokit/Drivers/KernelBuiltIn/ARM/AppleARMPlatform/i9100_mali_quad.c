@@ -6,8 +6,31 @@
  */
 
 #include "i9100_mali_quad.h"
+#include "i9100_mali_f32int.h"
 
 /* ============================ Bit Helpers ============================ */
+
+/* read IEEE-754 bits of a float field (no arithmetic, no libcall) */
+static inline uint32_t f32bits(float v)
+{
+    union {
+        float f;
+        uint32_t u;
+    } conv;
+    conv.f = v;
+    return conv.u;
+}
+
+static inline void bits_to_f32store(float *dst, uint32_t bits)
+{
+    union {
+        float f;
+        uint32_t u;
+    } conv;
+    conv.u = bits;
+    *dst = conv.f;
+}
+
 
 static uint32_t float_to_bits(float v)
 {
@@ -259,10 +282,10 @@ int i9100_mali_emit_quad_batch(uint32_t fb_w,
             !float_is_finite(qd->u0) || !float_is_finite(qd->v0) ||
             !float_is_finite(qd->u1) || !float_is_finite(qd->v1))
             return I9100_MALI_QUAD_ERR_INVAL;
-        if (qd->dst_w <= 0.0f || qd->dst_h <= 0.0f)
+        if (f32i_leq_zero(f32bits(qd->dst_w)) || f32i_leq_zero(f32bits(qd->dst_h)))
             return I9100_MALI_QUAD_ERR_RANGE;
-        if (!float_is_finite(qd->dst_x + qd->dst_w) ||
-            !float_is_finite(qd->dst_y + qd->dst_h))
+        if (!f32i_is_finite(f32i_add_bits(f32bits(qd->dst_x), f32bits(qd->dst_w))) ||
+            !f32i_is_finite(f32i_add_bits(f32bits(qd->dst_y), f32bits(qd->dst_h))))
             return I9100_MALI_QUAD_ERR_RANGE;
 
         if (qd->uv_in_pixels) {
@@ -285,42 +308,42 @@ int i9100_mali_emit_quad_batch(uint32_t fb_w,
     /* Pass 2: emit 6-vertex position & UV buffers per quad */
     for (uint32_t q = 0U; q < quad_count; q++) {
         const struct i9100_mali_quad_desc *qd = &quads[q];
-        float x0 = qd->dst_x;
-        float y0 = qd->dst_y;
-        float x1 = qd->dst_x + qd->dst_w;
-        float y1 = qd->dst_y + qd->dst_h;
+        uint32_t x0 = f32bits(qd->dst_x);
+        uint32_t y0 = f32bits(qd->dst_y);
+        uint32_t x1 = f32i_add_bits(x0, f32bits(qd->dst_w));
+        uint32_t y1 = f32i_add_bits(y0, f32bits(qd->dst_h));
 
-        float u0 = qd->u0;
-        float v0 = qd->v0;
-        float u1 = qd->u1;
-        float v1 = qd->v1;
+        uint32_t u0 = f32bits(qd->u0);
+        uint32_t v0 = f32bits(qd->v0);
+        uint32_t u1 = f32bits(qd->u1);
+        uint32_t v1 = f32bits(qd->v1);
         if (qd->uv_in_pixels) {
-            float inv_w = 1.0f / (float)qd->tex_width;
-            float inv_h = 1.0f / (float)qd->tex_height;
-            u0 *= inv_w;
-            u1 *= inv_w;
-            v0 *= inv_h;
-            v1 *= inv_h;
+            uint32_t inv_w = f32i_div_bits(0x3F800000U, u32_to_f32_bits(qd->tex_width));
+            uint32_t inv_h = f32i_div_bits(0x3F800000U, u32_to_f32_bits(qd->tex_height));
+            u0 = f32i_mul_bits(u0, inv_w);
+            u1 = f32i_mul_bits(u1, inv_w);
+            v0 = f32i_mul_bits(v0, inv_h);
+            v1 = f32i_mul_bits(v1, inv_h);
         }
 
-        /* Two CCW triangles covering [x0, x1] x [y0, y1] */
-        const float px[6] = { x0, x1, x0, x1, x1, x0 };
-        const float py[6] = { y0, y0, y1, y0, y1, y1 };
-        const float tu[6] = { u0, u1, u0, u1, u1, u0 };
-        const float tv[6] = { v0, v0, v1, v0, v1, v1 };
+        /* Two CCW triangles covering [x0, x1] x [y0, y1] (bit patterns) */
+        const uint32_t px[6] = { x0, x1, x0, x1, x1, x0 };
+        const uint32_t py[6] = { y0, y0, y1, y0, y1, y1 };
+        const uint32_t tu[6] = { u0, u1, u0, u1, u1, u0 };
+        const uint32_t tv[6] = { v0, v0, v1, v0, v1, v1 };
 
         float *p_dst = out->pos_in + q * I9100_MALI_QUAD_FLOATS_PER_QUAD;
         float *u_dst = out->uv_in + q * I9100_MALI_QUAD_FLOATS_PER_QUAD;
         for (uint32_t v = 0U; v < I9100_MALI_QUAD_VERTS_PER_QUAD; v++) {
-            p_dst[v * 4U + 0U] = px[v];
-            p_dst[v * 4U + 1U] = py[v];
-            p_dst[v * 4U + 2U] = 0.0f;
-            p_dst[v * 4U + 3U] = 1.0f;
+            bits_to_f32store(&p_dst[v * 4U + 0U], px[v]);
+            bits_to_f32store(&p_dst[v * 4U + 1U], py[v]);
+            bits_to_f32store(&p_dst[v * 4U + 2U], 0x00000000U);  /* 0.0f */
+            bits_to_f32store(&p_dst[v * 4U + 3U], 0x3F800000U);  /* 1.0f */
 
-            u_dst[v * 4U + 0U] = tu[v];
-            u_dst[v * 4U + 1U] = tv[v];
-            u_dst[v * 4U + 2U] = 0.0f;
-            u_dst[v * 4U + 3U] = 0.0f;
+            bits_to_f32store(&u_dst[v * 4U + 0U], tu[v]);
+            bits_to_f32store(&u_dst[v * 4U + 1U], tv[v]);
+            bits_to_f32store(&u_dst[v * 4U + 2U], 0x00000000U);
+            bits_to_f32store(&u_dst[v * 4U + 3U], 0x00000000U);
         }
     }
 
@@ -359,9 +382,9 @@ int i9100_mali_emit_quad_batch(uint32_t fb_w,
     uint32_t pi = 0U;
     /* VIEWPORT_LEFT / RIGHT / BOTTOM / TOP */
     emit_cmd(out->plbu_cmd, &pi, float_to_bits(0.0f),        0x10000107U);
-    emit_cmd(out->plbu_cmd, &pi, float_to_bits((float)fb_w), 0x10000108U);
+    emit_cmd(out->plbu_cmd, &pi, u32_to_f32_bits(fb_w), 0x10000108U);
     emit_cmd(out->plbu_cmd, &pi, float_to_bits(0.0f),        0x10000105U);
-    emit_cmd(out->plbu_cmd, &pi, float_to_bits((float)fb_h), 0x10000106U);
+    emit_cmd(out->plbu_cmd, &pi, u32_to_f32_bits(fb_h), 0x10000106U);
     /* ARRAYS_SEMAPHORE_BEGIN */
     emit_cmd(out->plbu_cmd, &pi, 0x00010002U, 0x60000000U);
     /* PRIMITIVE_SETUP */

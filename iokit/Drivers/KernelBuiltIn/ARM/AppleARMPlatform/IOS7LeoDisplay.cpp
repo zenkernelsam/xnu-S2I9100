@@ -40,11 +40,39 @@ int ios7i9100_display_completed(unsigned long long seq);
 int ios7i9100_display_render_size(uint32_t *width,uint32_t *height,uint32_t *row);
 int ios7leo_display_power(uint32_t state);
 unsigned ios7i9100_display_refresh_blocked(void);
-unsigned ios7i9100_display_zc_enabled(void);
-int ios7i9100_display_present_phys(uint32_t phys_addr,uint32_t bytes,
+extern "C" unsigned ios7i9100_display_zc_enabled(void);
+extern "C" int ios7i9100_display_present_phys(uint32_t phys_addr,uint32_t bytes,
                                    uint32_t stride,uint32_t fmt,
                                    unsigned long long *seq);
-void ios7i9100_display_zc_note_fallback(void);
+extern "C" void ios7i9100_display_zc_note_fallback(void);
+
+/* Zero-copy scanout gate: default OFF, opt-in via display_zc=1 boot-arg.
+ * present_phys is a conservative fail-safe until the FIMD physical-scanout
+ * programming path is completed: returning 0 makes every caller take the
+ * compositor fallback, which is always semantically correct. */
+extern "C" unsigned ios7i9100_display_zc_enabled(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        unsigned v = 0;
+        cached = (PE_parse_boot_argn("display_zc", &v, sizeof(v)) && v == 1) ? 1 : 0;
+    }
+    return (unsigned)cached;
+}
+
+extern "C" int ios7i9100_display_present_phys(uint32_t phys_addr,uint32_t bytes,
+                                   uint32_t stride,uint32_t fmt,
+                                   unsigned long long *seq)
+{
+    (void)phys_addr; (void)bytes; (void)stride; (void)fmt; (void)seq;
+    return 0;  /* fail-safe: caller falls back to composited path */
+}
+
+extern "C" void ios7i9100_display_zc_note_fallback(void)
+{
+    static unsigned fallbackCount;
+    fallbackCount++;
+}
 typedef int (*ios7i9100_mali_fence_wait_fn)(uint64_t fence_seq,uint32_t timeout_ms);
 typedef int (*ios7i9100_mali_quarantine_fn)(void);
 typedef void (*ios7i9100_display_release_fn)(uint32_t surface_id,uint64_t release_fence);
