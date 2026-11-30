@@ -1,0 +1,121 @@
+{
+ "name": "i9100_haptic_platform_owner_arm",
+ "round": "R181-wave2-P0",
+ "status": "PASS",
+ "date_utc": "2026-11-30",
+ "boundary": "comparison kernel only; not current mainline; not zImage; NOT_DEPLOYABLE",
+ "standard": "aligned with R174 sensor-owner formal review standard (F75/F76/F77, 8 negative controls, pure verify)",
+ "wave2_binding": "unsupervised wave2 run binds to _relay/runs/devin-wave2-20261130/r181-task.json instead of relay round task.json; adaptation documented",
+ "checker": "check_i9100_haptic_platform_owner_arm.py",
+ "evidence": "/mnt/d/Desktop/Git/ios-samsung-i9100/_relay/runs/devin-wave2-20261130/haptic-owner-arm-work-20261130T025859Z-734/haptic-owner-arm-evidence.json",
+ "evidence_sha256": "46eaefee01eb8dd4405b32591ab6804e1ea4d3bc1a70aa87f2c2aac261ae6735",
+ "result": "PASS",
+ "pure_verify_rc": 0,
+ "negative_controls_ok": true,
+ "negative_controls": [
+  {
+   "name": "canonical-original",
+   "verify_rc": 0,
+   "expected_rc": 0
+  },
+  {
+   "name": "missing-owner-tu",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "owner-rawdep-entry-missing",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "wrong-owner-identity-f75",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "utc-order-violation-f76",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "wrong-preserved-input-order",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "missing-owner-retention-flag",
+   "verify_rc": 1,
+   "expected_rc": 1
+  },
+  {
+   "name": "owner-object-corrupted",
+   "verify_rc": 1,
+   "expected_rc": 1
+  }
+ ],
+ "compile": {
+  "unit": "owner",
+  "template": "iokit/IOS7I9100SDMMC.cpo",
+  "rc": 0,
+  "prescan_rc": 0,
+  "object_sha256": "853e4d36ff819e2f77938e9a84b1f390eb4bb48c08f22639632b02d85bf3e373"
+ },
+ "link": {
+  "ordered_inputs": 887,
+  "owner_slot": 886,
+  "rc": 0,
+  "kernel_sha256": "3c4cd4779779c8483c796dcb36913e37494d9e4a9e392973a6801436afc2bc0d",
+  "kernel_bytes": 8693864,
+  "baseline_kernel_sha256": "b36b9c2353d59cc7c7ad809c0a7ea51601d4bbe220e6a7bdcac3025d77b82037",
+  "missing_baseline_providers": []
+ },
+ "source_identity": {
+  "owner_cpp_expected": "ce55235d255e86fd9b93451f6550ef5d756305e8b740f5a9a955053b7b5ef7c6",
+  "owner_cpp_match": true,
+  "owner_cpp_sha256": "ce55235d255e86fd9b93451f6550ef5d756305e8b740f5a9a955053b7b5ef7c6",
+  "owner_h_expected": "d22d7704fe781dba335444c198b16201b3fc0ea6fa672bba310b1b18f7ee2ddb",
+  "owner_h_match": true,
+  "owner_h_sha256": "d22d7704fe781dba335444c198b16201b3fc0ea6fa672bba310b1b18f7ee2ddb"
+ },
+ "kernel_symbols": {
+  "owner_defined": {
+   "_i9100_haptic_platform_owner_cancel": true,
+   "_i9100_haptic_platform_owner_close": true,
+   "_i9100_haptic_platform_owner_open": true,
+   "_i9100_haptic_platform_owner_pulse": true,
+   "_i9100_haptic_platform_owner_status": true
+  },
+  "worker_defined": {
+   "_i9100_haptic_worker_create": true,
+   "_i9100_haptic_worker_destroy": true,
+   "_i9100_haptic_worker_pulse": true,
+   "_i9100_haptic_worker_status": true,
+   "_i9100_haptic_worker_stop": true
+  },
+  "native_defined": {
+   "_i9100_peripheral_parent_borrow": true,
+   "_i9100_peripheral_parent_release": true
+  },
+  "bridge_defined": {
+   "_i9100_audio_provider_bridge_boot": true,
+   "_i9100_audio_provider_bridge_close": true,
+   "_i9100_audio_provider_bridge_register": true,
+   "_i9100_audio_provider_bridge_service_retain": true,
+   "_i9100_audio_provider_bridge_start": true,
+   "_i9100_audio_provider_bridge_status": true,
+   "_i9100_audio_provider_bridge_unregister": true
+  },
+  "pe_defined": {
+   "__ZN10AppleARMPE12getModelNameEPci": true,
+   "__ZN10AppleARMPE14getMachineNameEPci": true,
+   "__ZN10AppleARMPE4initEP12OSDictionary": true,
+   "__ZN10AppleARMPE5startEP9IOService": true
+  },
+  "host_hooks": []
+ },
+ "zero_delete": true,
+ "hardware": 0,
+ "qemu": 0,
+ "deployable": false
+}
