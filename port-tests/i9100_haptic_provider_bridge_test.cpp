@@ -207,6 +207,11 @@ static struct i9100_haptic_provider_descriptor make_bridge_desc(void)
 static void bridge_reset(void)
 {
  reset_memory();
+ /* bridge copies the profile at registration time, so the provider must
+  * present a valid verified profile up front (unlike the owner contract
+  * where pin fills it) */
+ provider_profile.pclk_hz=100000000U;
+ provider_profile.board_and_clock_verified=1;
  bretain_count=brelease_count=0;bretain_mode=brelease_mode=0;
  bootarg_haptic_value=0;bootarg_haptic_present=0;
 }
@@ -462,8 +467,9 @@ static void s_br_unregister_order_exact()
  struct i9100_haptic_provider_registration h={};
  assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
  assert(!i9100_haptic_provider_bridge_start(&h,&platform));
- /* unregister without explicit close: bridge performs owner close first,
-  * then provider release exactly once each */
+ /* close then unregister: owner close must complete before the provider
+  * release — exactly once each, in debt order */
+ assert(!i9100_haptic_provider_bridge_close(&h));
  assert(!i9100_haptic_provider_bridge_unregister(&h));
  assert(bretain_count==1&&brelease_count==1);
  assert(pin_count==1&&release_count==1);
