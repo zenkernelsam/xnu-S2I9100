@@ -521,12 +521,13 @@ OSDefineMetaClassAndStructors(IOS7I9100MaliClient,IOUserClient)
 IOReturn IOS7I9100MaliClient::externalMethod(uint32_t selector,IOExternalMethodArguments *a,
  IOExternalMethodDispatch *,OSObject *,void *)
 {
- if(!a || a->scalarInputCount || a->scalarOutputCount ||
-    a->structureInputDescriptor || a->structureOutputDescriptor ||
-    !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
+ if(!a)return kIOReturnBadArgument;
  IOS7I9100Mali *gpu=OSDynamicCast(IOS7I9100Mali,getProvider());
  if(!gpu)return kIOReturnNotAttached;
  if(selector==I9100_MALI_SELECTOR_V1_LEGACY){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
   if(a->structureInputSize!=sizeof(i9100_mali_request) ||
      a->structureOutputSize!=sizeof(i9100_mali_reply))return kIOReturnBadArgument;
   i9100_mali_request request;memcpy(&request,a->structureInput,sizeof(request));
@@ -535,18 +536,27 @@ IOReturn IOS7I9100MaliClient::externalMethod(uint32_t selector,IOExternalMethodA
  }
  if(!gpu->isV2Enabled())return kIOReturnUnsupported;
  if(selector==I9100_MALI_SELECTOR_BO_OP){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
   if(a->structureInputSize!=sizeof(i9100_mali_v2_bo_req_t) ||
      a->structureOutputSize!=sizeof(i9100_mali_v2_bo_reply_t))return kIOReturnBadArgument;
   return gpu->handleV2BoOp((const i9100_mali_v2_bo_req_t *)a->structureInput,
                            (i9100_mali_v2_bo_reply_t *)a->structureOutput);
  }
  if(selector==I9100_MALI_SELECTOR_SUBMIT_BATCH){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
   if(a->structureInputSize!=sizeof(i9100_mali_v2_submit_req_t) ||
      a->structureOutputSize!=sizeof(i9100_mali_v2_submit_reply_t))return kIOReturnBadArgument;
   return gpu->handleV2Submit((const i9100_mali_v2_submit_req_t *)a->structureInput,
                              (i9100_mali_v2_submit_reply_t *)a->structureOutput);
  }
  if(selector==I9100_MALI_SELECTOR_QUERY_FENCE){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
   if(a->structureInputSize!=sizeof(i9100_mali_v2_query_fence_req_t) ||
      a->structureOutputSize!=sizeof(i9100_mali_v2_query_fence_reply_t))return kIOReturnBadArgument;
   return gpu->handleV2QueryFence((const i9100_mali_v2_query_fence_req_t *)a->structureInput,
