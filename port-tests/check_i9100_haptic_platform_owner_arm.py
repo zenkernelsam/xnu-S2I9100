@@ -193,7 +193,8 @@ def negative_controls(out,ev):
    op=cdir/(name+'.object')
    base=json.loads((out/'controls-copy/r168-evidence.json').read_text()) if (out/'controls-copy/r168-evidence.json').is_file() else None
    write(op,Path(data['compile_units']['owner']['object']).read_bytes()[:-16]+b'\0'*16)
-   data['compile_units']['owner']['object']=str(op);data['compile_units']['owner']['object_sha256']=sha(op)
+   data['compile_units']['owner']['object']=str(op)
+   # deliberately keep original object_sha256 so corruption surfaces as owner_object_sha/valid_recomputed false (Gemini wave3 fix)
   write_json(cp,data)
   rc,log=capture_verify(cp)
   results.append({'name':name,'control_copy':str(cp),'verify_log':str(log),'verify_rc':rc,'expected_rc':1,'pass':rc==1})
