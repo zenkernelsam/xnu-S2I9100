@@ -15,6 +15,7 @@ code=r"""
 #include <assert.h>
 #include <stdio.h>
 #include "i9100_mali_user.h"
+#include "i9100_mali_user_v2.h"
 typedef int IOReturn;
 enum {kIOReturnSuccess=0,kIOReturnUnsupported=1,kIOReturnBadArgument=2,kIOReturnNotAttached=3};
 struct OSObject {};struct IOExternalMethodDispatch {};
@@ -27,6 +28,11 @@ struct IOExternalMethodArguments {
 struct IOS7I9100Mali {
  unsigned calls=0;
  IOReturn draw(const i9100_mali_request *r,i9100_mali_reply *o){assert(i9100_mali_request_valid(r));calls++;return 0;}
+ bool v2enabled=false;
+ bool isV2Enabled() const {return v2enabled;}
+ IOReturn handleV2BoOp(const i9100_mali_v2_bo_req_t *,i9100_mali_v2_bo_reply_t *){return kIOReturnUnsupported;}
+ IOReturn handleV2Submit(const i9100_mali_v2_submit_req_t *,i9100_mali_v2_submit_reply_t *){return kIOReturnUnsupported;}
+ IOReturn handleV2QueryFence(const i9100_mali_v2_query_fence_req_t *,i9100_mali_v2_query_fence_reply_t *){return kIOReturnUnsupported;}
 };
 #define OSDynamicCast(type,value) ((type *)(value))
 struct IOS7I9100MaliClient {
@@ -67,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix='mali-user-') as d:
  subprocess.run([str(d/'test')],check=True)
 # Exercise the provider's real serialization/quarantine/readback wrapper too.
 start=s.index('IOReturn IOS7I9100Mali::draw(')
-provider=s[start:s.index('class IOS7I9100MaliClient',start)]
+provider=s[start:s.index('\nIOReturn IOS7I9100Mali::handleV2BoOp',start) if '\nIOReturn IOS7I9100Mali::handleV2BoOp' in s[start:] else s.index('class IOS7I9100MaliClient',start)]
 wrapped=r'''
 #include <stdint.h>
 #include <string.h>
