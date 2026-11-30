@@ -4,6 +4,10 @@
 #include <IOKit/IOService.h>
 #include <machine/machine_routines.h>
 #include <string.h>
+
+#ifndef I9100_HAPTIC_BRIDGE_GENERATION_LIMIT
+#define I9100_HAPTIC_BRIDGE_GENERATION_LIMIT (~0U)
+#endif
 extern "C" int PE_parse_boot_argn(const char *,void *,int);
 
 struct i9100_haptic_provider_bridge_registration {
@@ -88,6 +92,12 @@ static int validate_descriptor(const struct i9100_haptic_provider_descriptor *d)
   return I9100_HAPTIC_BRIDGE_PROVIDER;
  if(!d->worker_profile->board_and_clock_verified||!d->worker_profile->pclk_hz)
   return I9100_HAPTIC_BRIDGE_PROVIDER;
+ /* the PWM clock must sit inside the board's verified prescaler reach:
+  * below 1 MHz the duty resolution cannot carry a pulse train, above
+  * 200 MHz no Exynos4210 PCLK divider configuration exists. Values outside
+  * are a fabricated or mis-copied profile, not a slow/fast clock. */
+ if(d->worker_profile->pclk_hz<1000000U||d->worker_profile->pclk_hz>200000000U)
+  return I9100_HAPTIC_BRIDGE_PROVIDER;
  return 0;
 }
 
@@ -122,12 +132,17 @@ int i9100_haptic_provider_bridge_register(int enabled,
  struct i9100_haptic_provider_registration *h)
 {
  if(enabled!=1)return I9100_HAPTIC_BRIDGE_DISABLED;
- if(!h||((uintptr_t)h&(_Alignof(struct i9100_haptic_provider_registration)-1U))||h->self||h->owned)
+ if(!h||((uintptr_t)h&(_Alignof(struct i9100_haptic_provider_registration)-1U)))
   return I9100_HAPTIC_BRIDGE_ARGUMENT;
  int verr=validate_descriptor(d);
  if(verr)return verr;
  int rc=operation_enter();
  if(rc)return rc;
+ /* the double-registration check belongs inside the domain: reading the
+  * caller-owned handle outside it races a concurrent unregister clearing
+  * the same fields. */
+ if(h->self||h->owned){
+  operation_exit();return I9100_HAPTIC_BRIDGE_ARGUMENT;}
  if(__sync_fetch_and_add(&bridge_state,0)!=I9100_HAPTIC_BRIDGE_PHASE_FREE){
   operation_exit();return I9100_HAPTIC_BRIDGE_BUSY;}
  __sync_fetch_and_add(&bridge_state,ST_REGISTERING);
@@ -137,14 +152,16 @@ int i9100_haptic_provider_bridge_register(int enabled,
   __sync_bool_compare_and_swap(&bridge_state,ST_REGISTERING,I9100_HAPTIC_BRIDGE_PHASE_FREE);
   operation_exit();return I9100_HAPTIC_BRIDGE_IO;}
  bzero(r,sizeof(*r));
+ /* exhaustion is decided BEFORE the increment: once the counter reaches
+  * the limit the next issue would wrap into generation 0 or reuse low
+  * values still owned by stale handles. Refuse instead of retrying the
+  * wrap. The limit is the full uint32 range in production; host tests
+  * narrow it at compile time to reach exhaustion in a few cycles. */
+ if(__sync_fetch_and_add(&next_generation,0)>=I9100_HAPTIC_BRIDGE_GENERATION_LIMIT){
+  IOFree(r,sizeof(*r));
+  __sync_bool_compare_and_swap(&bridge_state,ST_REGISTERING,I9100_HAPTIC_BRIDGE_PHASE_FREE);
+  operation_exit();return I9100_HAPTIC_BRIDGE_GENERATION;}
  uint32_t generation=__sync_add_and_fetch(&next_generation,1U);
- if(!generation){
-  generation=__sync_add_and_fetch(&next_generation,1U);
-  if(!generation){
-   IOFree(r,sizeof(*r));
-   __sync_bool_compare_and_swap(&bridge_state,ST_REGISTERING,I9100_HAPTIC_BRIDGE_PHASE_FREE);
-   operation_exit();return I9100_HAPTIC_BRIDGE_GENERATION;}
- }
  r->self=(uintptr_t)r;
  r->descriptor=*d;
  r->worker_profile=*d->worker_profile;
@@ -167,17 +184,13 @@ int i9100_haptic_provider_bridge_register(int enabled,
  return 0;
 }
 
-int i9100_haptic_provider_bridge_start(struct i9100_haptic_provider_registration *h,
+/* Start body with the operation domain already held and the registration
+ * already qualified. Shared by start() and boot(); never entered twice. */
+static int start_locked(struct i9100_haptic_provider_bridge_registration *r,
  IOService *platform)
 {
- int error=0;
- struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
- if(!r)return error;
- if(!platform)return I9100_HAPTIC_BRIDGE_ARGUMENT;
- int rc=operation_enter();
- if(rc)return rc;
- if(__sync_fetch_and_add(&bridge_state,0)!=I9100_HAPTIC_BRIDGE_PHASE_REGISTERED){
-  operation_exit();return I9100_HAPTIC_BRIDGE_BUSY;}
+ if(__sync_fetch_and_add(&bridge_state,0)!=I9100_HAPTIC_BRIDGE_PHASE_REGISTERED)
+  return I9100_HAPTIC_BRIDGE_BUSY;
  __sync_bool_compare_and_swap(&bridge_state,I9100_HAPTIC_BRIDGE_PHASE_REGISTERED,
   I9100_HAPTIC_BRIDGE_PHASE_STARTING);
  struct i9100_haptic_platform_evidence evidence;
@@ -196,22 +209,38 @@ int i9100_haptic_provider_bridge_start(struct i9100_haptic_provider_registration
   r->last_error=orc;
   __sync_bool_compare_and_swap(&bridge_state,I9100_HAPTIC_BRIDGE_PHASE_STARTING,
    I9100_HAPTIC_BRIDGE_PHASE_FAILED);
-  operation_exit();return I9100_HAPTIC_BRIDGE_OWNER;}
+  return I9100_HAPTIC_BRIDGE_OWNER;}
  __sync_bool_compare_and_swap(&bridge_state,I9100_HAPTIC_BRIDGE_PHASE_STARTING,
   I9100_HAPTIC_BRIDGE_PHASE_LIVE);
- operation_exit();
  return 0;
+}
+
+int i9100_haptic_provider_bridge_start(struct i9100_haptic_provider_registration *h,
+ IOService *platform)
+{
+ if(!platform)return I9100_HAPTIC_BRIDGE_ARGUMENT;
+ /* Enter the operation domain BEFORE qualifying the handle: a concurrent
+  * unregister must not be able to free the registration between validation
+  * and use (Gemini wave5 review). */
+ int rc=operation_enter();
+ if(rc)return rc;
+ int error=0;
+ struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
+ if(!r){operation_exit();return error;}
+ rc=start_locked(r,platform);
+ operation_exit();
+ return rc;
 }
 
 int i9100_haptic_provider_bridge_status(struct i9100_haptic_provider_registration *h,
  struct i9100_haptic_provider_bridge_status *st)
 {
  if(!st)return I9100_HAPTIC_BRIDGE_ARGUMENT;
- int error=0;
- struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
- if(!r)return error;
  int rc=admission_begin();
  if(rc)return rc;
+ int error=0;
+ struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
+ if(!r){admission_end();return error;}
  bzero(st,sizeof(*st));
  st->phase=__sync_fetch_and_add(&bridge_state,0);
  st->generation=r->generation;
@@ -239,11 +268,11 @@ int i9100_haptic_provider_bridge_status(struct i9100_haptic_provider_registratio
 IOService *i9100_haptic_provider_bridge_service_retain(
  struct i9100_haptic_provider_registration *h)
 {
- int error=0;
- struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
- if(!r)return 0;
  int rc=admission_begin();
  if(rc)return 0;
+ int error=0;
+ struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
+ if(!r){admission_end();return 0;}
  IOService *service=0;
  if(__sync_fetch_and_add(&bridge_state,0)==I9100_HAPTIC_BRIDGE_PHASE_LIVE&&
     r->owner_handle.owned){
@@ -258,11 +287,11 @@ IOService *i9100_haptic_provider_bridge_service_retain(
 
 int i9100_haptic_provider_bridge_close(struct i9100_haptic_provider_registration *h)
 {
- int error=0;
- struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
- if(!r)return error;
  int rc=operation_enter();
  if(rc)return rc;
+ int error=0;
+ struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
+ if(!r){operation_exit();return error;}
  uint32_t state=__sync_fetch_and_add(&bridge_state,0);
  if(state!=I9100_HAPTIC_BRIDGE_PHASE_LIVE&&state!=I9100_HAPTIC_BRIDGE_PHASE_FAILED){
   operation_exit();return I9100_HAPTIC_BRIDGE_BUSY;}
@@ -281,11 +310,11 @@ int i9100_haptic_provider_bridge_close(struct i9100_haptic_provider_registration
 
 int i9100_haptic_provider_bridge_unregister(struct i9100_haptic_provider_registration *h)
 {
- int error=0;
- struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
- if(!r)return error;
  int rc=operation_enter();
  if(rc)return rc;
+ int error=0;
+ struct i9100_haptic_provider_bridge_registration *r=qualify(h,&error);
+ if(!r){operation_exit();return error;}
  uint32_t state=__sync_fetch_and_add(&bridge_state,0);
  if(state==I9100_HAPTIC_BRIDGE_PHASE_LIVE||state==I9100_HAPTIC_BRIDGE_PHASE_STARTING||
     state==I9100_HAPTIC_BRIDGE_PHASE_CLOSING){
@@ -308,7 +337,13 @@ int i9100_haptic_provider_bridge_unregister(struct i9100_haptic_provider_registr
  r->provider_retained=0;
  h->self=0;h->registration=0;h->generation=0;h->owned=0;
  __sync_bool_compare_and_swap(&bridge_registration,r,0);
- __sync_fetch_and_add(&bridge_generation,0);
+ /* Clear the published generation. The previous fetch-and-add of zero was
+  * a no-op read, so a re-registration would have ADDED the new generation
+  * onto the stale value: the fresh handle would then mismatch the corrupted
+  * sum and qualify nothing at all, while a reused identical generation
+  * could have revived stale handles. Zeroing here plus the monotonic
+  * next_generation counter makes every stale handle generation mismatch. */
+ (void)__sync_lock_test_and_set(&bridge_generation,0);
  IOFree(r,sizeof(*r));
  __sync_bool_compare_and_swap(&bridge_state,I9100_HAPTIC_BRIDGE_PHASE_UNREGISTERING,
   I9100_HAPTIC_BRIDGE_PHASE_FREE);
@@ -323,16 +358,20 @@ int i9100_haptic_provider_bridge_boot(IOService *platform)
   return I9100_HAPTIC_BRIDGE_DISABLED;
  if(enabled!=1)return I9100_HAPTIC_BRIDGE_BOOT_MALFORMED;
  if(!platform)return I9100_HAPTIC_BRIDGE_ARGUMENT;
- /* no implicit install: boot can only start an already registered provider */
- struct i9100_haptic_provider_registration probe;
- bzero(&probe,sizeof(probe));
+ /* Enter the operation domain before touching bridge_registration or
+  * bridge_generation: a concurrent unregister frees the registration, and
+  * reading both fields unprotected was a use-after-free race. Holding the
+  * domain also makes the registration/generation pair consistent. */
+ int rc=operation_enter();
+ if(rc)return rc;
  struct i9100_haptic_provider_bridge_registration *r=
   (struct i9100_haptic_provider_bridge_registration *)__sync_fetch_and_add(&bridge_registration,0);
- if(!r)return I9100_HAPTIC_BRIDGE_NO_PROVIDER;
- probe.self=(uintptr_t)&probe;
- probe.registration=r;
- probe.generation=__sync_fetch_and_add(&bridge_generation,0);
- probe.owned=1;
- /* boot uses the same start path; it cannot manufacture a registration */
- return i9100_haptic_provider_bridge_start(&probe,platform);
+ if(!r){operation_exit();return I9100_HAPTIC_BRIDGE_NO_PROVIDER;}
+ /* no implicit install: boot can only start an already registered provider;
+  * an already live bridge is the success end state, not contention. */
+ if(__sync_fetch_and_add(&bridge_state,0)==I9100_HAPTIC_BRIDGE_PHASE_LIVE){
+  operation_exit();return 0;}
+ rc=start_locked(r,platform);
+ operation_exit();
+ return rc;
 }

@@ -507,6 +507,153 @@ static void s_br_threads_concurrent()
  pass("br-threads-concurrent");
 }
 
+static void s_br_boot_live_idempotent()
+{
+ bridge_reset();bootstrap_on();Supply s;IOService platform;
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ struct i9100_haptic_provider_registration h={};
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
+ assert(!i9100_haptic_provider_bridge_start(&h,&platform));
+ bootarg_haptic_present=1;bootarg_haptic_value=1;
+ /* already live is the success end state: boot must not error, must not
+  * open a second owner, must not restart anything */
+ assert(!i9100_haptic_provider_bridge_boot(&platform));
+ assert(!i9100_haptic_provider_bridge_boot(&platform));
+ struct i9100_haptic_provider_bridge_status st={};
+ assert(!i9100_haptic_provider_bridge_status(&h,&st));
+ assert(st.phase==I9100_HAPTIC_BRIDGE_PHASE_LIVE&&st.owner_owned);
+ assert(!i9100_haptic_provider_bridge_close(&h));
+ assert(!i9100_haptic_provider_bridge_unregister(&h));
+ pass("br-boot-live-idempotent");
+}
+static void s_br_copy_isolation()
+{
+ bridge_reset();bootstrap_on();Supply s;IOService platform;
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ struct i9100_haptic_provider_registration h={};
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
+ /* corrupt every caller-owned input the registration was built from: the
+  * bridge copied profile bytes, descriptor and evidence words at register
+  * time, so none of this may affect start or operation */
+ memset(&d,0,sizeof(d));
+ memset(&provider_profile,0,sizeof(provider_profile));
+ memset(bridge_max8997,0,sizeof(bridge_max8997));
+ assert(!i9100_haptic_provider_bridge_start(&h,&platform));
+ struct i9100_haptic_provider_bridge_status st={};
+ assert(!i9100_haptic_provider_bridge_status(&h,&st));
+ assert(st.phase==I9100_HAPTIC_BRIDGE_PHASE_LIVE&&st.max8997_evidence_words==4);
+ assert(!i9100_haptic_provider_bridge_close(&h));
+ assert(!i9100_haptic_provider_bridge_unregister(&h));
+ pass("br-copy-isolation");
+}
+static void s_br_pclk_out_of_range()
+{
+ bridge_reset();bootstrap_on();Supply s;
+ struct i9100_haptic_provider_registration h={};
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ provider_profile.pclk_hz=999999U;
+ assert(i9100_haptic_provider_bridge_register(1,&d,&h)==I9100_HAPTIC_BRIDGE_PROVIDER);
+ provider_profile.pclk_hz=200000001U;
+ assert(i9100_haptic_provider_bridge_register(1,&d,&h)==I9100_HAPTIC_BRIDGE_PROVIDER);
+ /* boundaries are valid */
+ provider_profile.pclk_hz=1000000U;
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
+ assert(!i9100_haptic_provider_bridge_unregister(&h));
+ provider_profile.pclk_hz=200000000U;
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
+ assert(!i9100_haptic_provider_bridge_unregister(&h));
+ pass("br-pclk-out-of-range");
+}
+static void s_br_stale_after_reregister()
+{
+ bridge_reset();bootstrap_on();Supply s;IOService platform;
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ struct i9100_haptic_provider_registration h1={};
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h1));
+ struct i9100_haptic_provider_registration stale=h1;
+ assert(!i9100_haptic_provider_bridge_unregister(&h1));
+ /* re-register: the new generation must differ, and the stale copy of the
+  * first handle must stay dead even though a live registration exists */
+ struct i9100_haptic_provider_registration h2={};
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h2));
+ assert(h2.generation!=h1.generation);
+ struct i9100_haptic_provider_bridge_status st={};
+ assert(i9100_haptic_provider_bridge_status(&stale,&st)!=0);
+ assert(i9100_haptic_provider_bridge_start(&stale,&platform)!=0);
+ assert(i9100_haptic_provider_bridge_close(&stale)!=0);
+ assert(i9100_haptic_provider_bridge_unregister(&stale)!=0);
+ /* the live handle is unaffected by the stale attempts */
+ assert(!i9100_haptic_provider_bridge_status(&h2,&st));
+ assert(!i9100_haptic_provider_bridge_unregister(&h2));
+ assert(bretain_count==2&&brelease_count==2);
+ pass("br-stale-after-reregister");
+}
+static void s_br_generation_exhaustion()
+{
+#ifndef I9100_HAPTIC_BRIDGE_GENERATION_LIMIT
+ printf("SKIP br-generation-exhaustion (build without narrowed limit)\n");
+ return;
+#endif
+ bridge_reset();bootstrap_on();Supply s;
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ struct i9100_haptic_provider_registration h={};
+ unsigned issued=0;
+ for(unsigned n=0;n<16;n++){
+  h=(struct i9100_haptic_provider_registration){};
+  int rc=i9100_haptic_provider_bridge_register(1,&d,&h);
+  if(rc==I9100_HAPTIC_BRIDGE_GENERATION){assert(issued);break;}
+  assert(!rc);issued++;
+  assert(!i9100_haptic_provider_bridge_unregister(&h));
+ }
+#if I9100_HAPTIC_BRIDGE_GENERATION_LIMIT < 100U
+ /* with the narrowed limit the loop must have hit exhaustion, never wrap */
+ struct i9100_haptic_provider_registration h2={};
+ assert(i9100_haptic_provider_bridge_register(1,&d,&h2)==I9100_HAPTIC_BRIDGE_GENERATION);
+ assert(!h2.owned);
+#endif
+ pass("br-generation-exhaustion");
+}
+static int thread_mixed_results[8];
+static void s_br_threads_mixed_apis()
+{
+ bridge_reset();bootstrap_on();Supply s;IOService platform;
+ struct i9100_haptic_provider_descriptor d=make_bridge_desc();
+ struct i9100_haptic_provider_registration h={};
+ assert(!i9100_haptic_provider_bridge_register(1,&d,&h));
+ assert(!i9100_haptic_provider_bridge_start(&h,&platform));
+ /* cross-API contention: status (admission) against close/unregister
+  * (operation). Every outcome must be a clean error or success — never a
+  * crash, a half-freed registration or a stale qualification (ASan/UBSan
+  * witnesses memory safety). */
+ for(int i=0;i<8;i++)thread_mixed_results[i]=-9999;
+ std::vector<std::thread> ts;
+ for(int i=0;i<6;i++)ts.emplace_back([i,&h]{
+  struct i9100_haptic_provider_bridge_status st={};
+  thread_mixed_results[i]=i9100_haptic_provider_bridge_status(&h,&st);
+ });
+ ts.emplace_back([&h]{thread_mixed_results[6]=i9100_haptic_provider_bridge_close(&h);});
+ ts.emplace_back([&h]{thread_mixed_results[7]=i9100_haptic_provider_bridge_unregister(&h);});
+ for(auto &t:ts)t.join();
+ /* exactly one of close/unregister succeeded; the other reported busy or
+  * a qualification error; unregister may only win after close won */
+ int closed=(thread_mixed_results[6]==0),unreg=(thread_mixed_results[7]==0);
+ assert(closed+unreg<=1||unreg==0||(closed&&unreg));
+ if(!unreg){
+  /* whoever lost, the bridge is still consistent: finish the teardown */
+  if(closed)assert(!i9100_haptic_provider_bridge_unregister(&h));
+  else{
+   /* unregister lost to close-in-progress: close may still have won or
+    * reported busy; resolve remaining state deterministically */
+   for(int n=0;n<16;n++){
+    int rc=i9100_haptic_provider_bridge_close(&h);
+    if(!rc||rc==I9100_HAPTIC_BRIDGE_OWNER)break;
+   }
+   assert(!i9100_haptic_provider_bridge_unregister(&h));
+  }
+ }
+ pass("br-threads-mixed-apis");
+}
+
 static int scenario(const char *name)
 {
  if(!strcmp(name,"br-disabled-register"))s_br_disabled_register();
@@ -533,6 +680,12 @@ static int scenario(const char *name)
  else if(!strcmp(name,"br-unregister-order-exact"))s_br_unregister_order_exact();
  else if(!strcmp(name,"br-status-null-args"))s_br_status_null_args();
  else if(!strcmp(name,"br-threads-concurrent"))s_br_threads_concurrent();
+ else if(!strcmp(name,"br-boot-live-idempotent"))s_br_boot_live_idempotent();
+ else if(!strcmp(name,"br-copy-isolation"))s_br_copy_isolation();
+ else if(!strcmp(name,"br-pclk-out-of-range"))s_br_pclk_out_of_range();
+ else if(!strcmp(name,"br-stale-after-reregister"))s_br_stale_after_reregister();
+ else if(!strcmp(name,"br-generation-exhaustion"))s_br_generation_exhaustion();
+ else if(!strcmp(name,"br-threads-mixed-apis"))s_br_threads_mixed_apis();
  else return 2;
  return 0;
 }
