@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Offline host contract suite for the R183 ALS platform owner: the real
+owner cpp plus the real six-module als_native chain over the SHA-bound
+electrical harness. 18 scenarios in one process; ASan+UBSan+LSan. Records
+the same execution-receipt discipline as the native suite. No hardware,
+no auto-brightness, no production GPIO2 claim."""
+import argparse, hashlib, json
+from datetime import datetime, timezone
+from pathlib import Path
+import i9100_offline_build as ob
+from i9100_offline_build import Evidence, PLATFORM, REPO
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--cross-compile", action="store_true")
+a = p.parse_args()
+
+
+sources = ["i9100_gpio_broker.c", "i9100_clock_gates.c",
+           "i9100_irq_registry.c", "i9100_peripheral_board.c",
+           "i9100_i2c_samsung.c", "i9100_uart_bluetooth.c",
+           "i9100_sdio.c", "i9100_irq_cascade.c",
+           "i9100_i2c_gpio_split.c", "i9100_cm3663.c",
+           "i9100_cm3663_bus.c", "i9100_als_poll.c"]
+cpp_sources = ["i9100_als_native.cpp", "i9100_als_platform_owner.cpp"]
+e = Evidence("als-owner-offline")
+
+runs = []
+orig_sub = ob.subprocess.run
+
+
+def captured(command, *args, **kwargs):
+    proc = orig_sub(command, *args, **kwargs)
+    runs.append({"command": [str(c) for c in command],
+                 "exit_code": proc.returncode})
+    return proc
+
+
+ob.subprocess.run = captured
+try:
+    e.model_cpp("i9100_als_platform_owner_test.cpp", sources, cpp_sources,
+                extra_defines=["I9100_ALS_OWNER_MODEL_HOOK=1"])
+finally:
+    ob.subprocess.run = orig_sub
+
+if a.cross_compile:
+    e.cross_compile(cpp_sources)
+e.finish(sources + cpp_sources,
+         "ALS platform owner contract; GPIO2 precheck gating; synthetic idle bank is test-TU-only; no hardware")
+
+binary = e.out / "models"
+log = e.out / "native-model-tests.log"
+test_run = next(r for r in runs if r["command"][0].endswith("/models"))
+receipt = {
+    "schema": "als-owner-model-receipt/1",
+    "recorded_utc": datetime.now(timezone.utc).isoformat(),
+    "runs": runs,
+    "binary": str(binary.relative_to(ob.ROOT)),
+    "binary_sha256": sha(binary),
+    "log": str(log.relative_to(ob.ROOT)),
+    "log_sha256": sha(log),
+    "exit_code": test_run["exit_code"],
+    "sources": {name: sha(PLATFORM / name)
+                for name in sources + cpp_sources +
+                           ["i9100_als_platform_owner.h",
+                            "i9100_als_native.h",
+                            "i9100_peripheral_parent.h",
+                            "i9100_peripheral_native.h",
+                            "i9100_i2c_gpio_split.h",
+                            "i9100_cm3663_bus.h",
+                            "i9100_als_poll.h"]},
+    "models_sha256": sha(REPO / "port-tests/i9100_als_platform_owner_test.cpp"),
+    "model_headers": {"i9100_als_native_model.h": sha(REPO / "port-tests/i9100_als_native_model.h")},
+}
+(e.out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+print("RECEIPT", e.out / "receipt.json", flush=True)
