@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "i9100_mali_f32int.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -307,5 +308,33 @@ int main(void)
     test_dynamic_mmu_and_hw();
     test_bo_fence_and_quarantine();
     printf("ALL MALI V2 CORE TESTS PASSED\n");
+
+/* ---- deterministic f32int bit-exact assertions (wave4 Gemini-required) ---- */
+{
+    static const struct { uint32_t a, b, sum, prod, quot; } vec[] = {
+        /* negative handling + opposite-sign cancellation */
+        { 0xBF800000u, 0x3F800000u, 0x00000000u, 0xBF800000u, 0xBF800000u }, /* -1+1=0, -1*1=-1, -1/1=-1 */
+        { 0xC0200000u, 0x40000000u, 0xBF000000u, 0xC0A00000u, 0xBFA00000u }, /* -2.5+2=-0.5, *-5, /-1.25 */
+        /* +-0 cases */
+        { 0x00000000u, 0x80000000u, 0x00000000u, 0x80000000u, 0x80000000u }, /* +0+-0=+0; +0*-0=-0; +0/-0->-0 guard */
+        { 0x80000000u, 0x80000000u, 0x80000000u, 0x00000000u, 0x00000000u }, /* -0+-0=-0; -0*-0=+0 */
+        /* subnormal inputs flush to zero */
+        { 0x00000001u, 0x3F800000u, 0x3F800000u, 0x00000000u, 0x00000000u }, /* min-subnormal+1=1; *1->+0; /1->+0 */
+        { 0x007FFFFFu, 0x3F000000u, 0x3F000000u, 0x00000000u, 0x00000000u }, /* max-subnormal flushed */
+        /* carry + tie-to-even */
+        { 0x3F7FFFFFu, 0x3F7FFFFFu, 0x3FFFFFFFu, 0x3F7FFFFEu, 0x3F800000u }, /* 0.99999994+self; ~1/1 */
+        { 0x3F800001u, 0x3F800001u, 0x40000001u, 0x3F800002u, 0x3F800000u }, /* 1+ulp arithmetic */
+        { 0x4B000000u, 0x4B000000u, 0x4B800000u, 0x56800000u, 0x3F800000u }, /* 8388608 doubling exact */
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof(vec)/sizeof(vec[0]); i++) {
+        if (f32i_add_bits(vec[i].a, vec[i].b) != vec[i].sum) bad |= 1;
+        if (f32i_mul_bits(vec[i].a, vec[i].b) != vec[i].prod) bad |= 2;
+        if (f32i_div_bits(vec[i].a, vec[i].b) != vec[i].quot) bad |= 4;
+    }
+    if (bad) { printf("F32INT-DETERMINISTIC-FAIL mask=%d\n", bad); return 1; }
+    printf("F32INT-DETERMINISTIC-PASS %u vectors\n", (unsigned)(sizeof(vec)/sizeof(vec[0])));
+}
+
     return 0;
 }

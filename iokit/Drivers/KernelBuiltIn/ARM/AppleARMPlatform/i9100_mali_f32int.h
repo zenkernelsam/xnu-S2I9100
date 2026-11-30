@@ -68,6 +68,15 @@ static inline uint32_t u32_to_f32_bits(uint32_t v)
     return ((uint32_t)(e + 127) << 23) | (mant & 0x7FFFFFu);
 }
 
+
+/* flush subnormal bit pattern to signed zero (kernel visual-domain contract) */
+static inline uint32_t f32i_flush_subnormal(uint32_t a)
+{
+    if (((a >> 23) & 0xff) == 0)
+        return a & 0x80000000u;
+    return a;
+}
+
 /* ---------------- compare: a <= +0.0f (inputs finite, NaN pre-filtered) --- */
 
 static inline int f32i_leq_zero(uint32_t a)
@@ -87,6 +96,8 @@ static inline int f32i_is_finite(uint32_t u)
  * round-to-nearest-even. Normal inputs/outputs. */
 static inline uint32_t f32i_mul_bits(uint32_t a, uint32_t b)
 {
+    a = f32i_flush_subnormal(a);
+    b = f32i_flush_subnormal(b);
     if ((a & 0x7FFFFFFFu) == 0 || (b & 0x7FFFFFFFu) == 0)
         return (a ^ b) & 0x80000000u;       /* signed zero */
     uint32_t sign = (a ^ b) & 0x80000000u;
@@ -122,9 +133,13 @@ static inline uint32_t f32i_mul_bits(uint32_t a, uint32_t b)
  * sticky). No 64-bit division used. Normal inputs/outputs. */
 static inline uint32_t f32i_div_bits(uint32_t a, uint32_t b)
 {
+    a = f32i_flush_subnormal(a);
+    b = f32i_flush_subnormal(b);
     if ((a & 0x7FFFFFFFu) == 0) return (a ^ b) & 0x80000000u;
     /* caller guarantees finite nonzero divisor in validated domain */
     uint32_t sign = (a ^ b) & 0x80000000u;
+    if ((b & 0x7FFFFFFFu) == 0)
+        return sign;  /* division by zero: degenerate-safe flush (validated domain never divides by zero) */
     int ea = (int)((a >> 23) & 0xff);
     int eb = (int)((b >> 23) & 0xff);
     uint32_t ma = (a & 0x7FFFFFu) | 0x800000u;
@@ -171,7 +186,13 @@ static inline uint32_t f32i_div_bits(uint32_t a, uint32_t b)
  * except in documented pathological tie corners outside the coordinate domain. */
 static inline uint32_t f32i_add_bits(uint32_t a, uint32_t b)
 {
-    if ((a & 0x7FFFFFFFu) == 0) return b;
+    a = f32i_flush_subnormal(a);
+    b = f32i_flush_subnormal(b);
+    if ((a & 0x7FFFFFFFu) == 0) {
+        if ((b & 0x7FFFFFFFu) == 0)
+            return a & b;  /* (+0)+(-0): sign bits ANDed -> +0 unless both negative (IEEE RNE) */
+        return b;
+    }
     if ((b & 0x7FFFFFFFu) == 0) return a;
     uint32_t sa = a >> 31, sb = b >> 31;
     int ea = (int)((a >> 23) & 0xff);
