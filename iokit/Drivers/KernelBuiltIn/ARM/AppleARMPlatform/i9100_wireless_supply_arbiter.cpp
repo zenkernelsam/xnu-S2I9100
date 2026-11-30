@@ -406,7 +406,10 @@ int i9100_wireless_supply_arbiter_close(struct i9100_wireless_supply_arbiter_han
  for(unsigned spin=0;spin<1000000U&&__sync_fetch_and_add(&admission_holds,0);spin++);
  if(__sync_fetch_and_add(&admission_holds,0)){
   /* operations are still in flight: freeing now would be a UAF. Restore
-   * the pre-close state with all debt preserved and report busy. */
+   * the pre-close state with all debt preserved and report busy. The
+   * phase must mirror the restored reservation state so the arbiter is
+   * never stranded in a half-closing limbo. */
+  a->phase=restore==RES_LIVE?I9100_WSA_PHASE_LIVE:I9100_WSA_PHASE_FAILED;
   __sync_lock_test_and_set(&reservation_state,restore);
   return I9100_WSA_BUSY;
  }

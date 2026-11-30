@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline host contract suite for the R184A wireless shared-supply arbiter:
 the real arbiter cpp plus the real single-authority peripheral parent chain.
-21 scenarios in one process; ASan+UBSan+LSan. Same execution-receipt
+25 scenarios in one process; ASan+UBSan+LSan. Same execution-receipt
 discipline as the ALS owner suite. No hardware, no regulator driver, no
 electrical verification claim: wiring_verified/electrical_verified stay 0."""
 import argparse, hashlib, json
