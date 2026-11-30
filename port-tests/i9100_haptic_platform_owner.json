@@ -1,0 +1,57 @@
+{
+ "schema": 1,
+ "component": "i9100_haptic_platform_owner",
+ "round": "R180",
+ "default_on": false,
+ "host_only": true,
+ "arm_compiled": false,
+ "kernel_linked": false,
+ "hardware_tested": false,
+ "motor_or_waveform_tested": false,
+ "vibration_provider_installed": false,
+ "pe_hook_added": false,
+ "evidence": {
+  "host_report": "_relay/rounds/R180/haptic-owner-work-20261129T050411Z/report.json",
+  "host_report_sha256": "16f1e76425e448bb77763cc9940e8b7a8d112bdf7d42da6d91d65c373bc692a6",
+  "host_report_bytes": 344323,
+  "scenarios_passed": 17,
+  "scenarios_total": 17,
+  "scenario_list": [
+   "disabled-missing-invalid", "missing-parent", "live-pulse-cancel-close", "pin-window-valid",
+   "pin-invalid-release-debt", "provider-revoked-check", "check-copy-isolated", "worker-create-failure-cleanup",
+   "destroy-failure-debt-retry", "release-failure-debt", "revoked-repulse-no-restart", "copy-stale-reject",
+   "same-address-generation", "generation-limit", "threads", "callback-reentrant", "status-overlap-protect"
+  ],
+  "staged_parent": "_relay/rounds/R124/staged/i9100_peripheral_native.cpp",
+  "staged_parent_sha256": "756001de9e4f50aebb3310db93b325db44cf9d1e91487a19f1d191038d37fe47",
+  "parent_symbol_provenance": "create/bootstrap/borrow/release defined only in the generated staged-parent TU, none in the test TU",
+  "frozen_input_count": 389,
+  "frozen_inputs_after_match": true,
+  "stage_integration": {
+   "full_chain_replayed": true,
+   "patch_order": ["R115_shared_adapters", "R119_single_owner", "R121_parent_borrow", "R124_parent_bootstrap", "R124_parent_bootstrap_pe", "current_haptic_owner"],
+   "owner_object_count": 1,
+   "native_matches_r124_staged": true,
+   "pe_matches_r124_staged": true,
+   "live_apply": false,
+   "pe_hook_added": false,
+   "default_on": false
+  },
+  "sanitizers": "ASan+UBSan with detect_leaks=1, exact PASS stdout lines, empty stderr",
+  "power_bus_fixture": "fixture-only semantic copy of the reviewed shared-power patch (include/shared ticket/haptic config accessors); live production power_bus.c is not modified"
+ },
+ "semantics": {
+  "enabled_zero": "plain DISABLED no-op: zero allocation, zero callbacks, zero borrow, zero pin, zero MMIO",
+  "pin_window": "profiles copied strictly after successful pin; pre-pin storage is zeros by fixture design",
+  "copy_isolation": "check receives the owner private copies; mutating provider storage during check cannot corrupt the live owner",
+  "admission_domain": "open/pulse/cancel/status/close share one exact-address/self/generation admission domain; copied bytes name the wrong self; old generations cannot close same-address replacements; generation exhaustion refuses without wrap",
+  "status_overlap": "status rejects output overlapping handle/owner inside the domain before any byte is written; no pre-qualify memset",
+  "cleanup_order": "worker -> parent borrow -> evidence release -> platform; failure preserves the typed handle and remaining debt for explicit later close or bounded recover-close",
+  "no_restart": "worker fault/revocation is never restarted or retried by the owner; exact cleanup under revocation is still permitted",
+  "verified_board_pclk": "external provider claim only; the owner never derives or fills board_and_clock_verified"
+ },
+ "notes": [
+  "Host-only default-OFF haptic platform owner composing the real R124 staged single-authority parent chain with the real haptic worker/Power/PWM/vibrator stack.",
+  "No ARM compile, no kernel link, no QEMU, no hardware, no physical motor or waveform, no vibration/pattern provider installation, no deployability claim."
+ ]
+}

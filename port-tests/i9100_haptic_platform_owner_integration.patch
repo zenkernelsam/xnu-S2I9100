@@ -1,0 +1,19 @@
+--- a/iokit/conf/files.arm
++++ b/iokit/conf/files.arm
+@@ -11,6 +11,16 @@
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMCPU.cpp       optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMIO.cpp        optional iokitcpp
+ iokit/Drivers//KernelBuiltIn/ARM/AppleARMPlatform/AppleARMPE.cpp        optional iokitcpp
++# Haptic platform-owner object declaration snapshot only. This line is not a
++# PE boot hook, provider installation, vibration/pattern registration or
++# physical motor qualification. The owner remains default OFF until an
++# explicit caller supplies a trusted evidence descriptor carrying the
++# external verified board/PCLK claim. Required objects are supplied by the
++# reviewed stage prerequisites: the single-authority native parent chain
++# (R115/R119/R121/R124), i9100_power_bus.c, i9100_power.c,
++# i9100_power_shared.cpp, i9100_pwm_haptic.c, i9100_vibrator.c and
++# i9100_haptic_worker.cpp; none of them is hooked into PE boot here.
++iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_haptic_platform_owner.cpp optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabDisplay.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabPointer.cpp     optional iokitcpp
+ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7LabHIDTouch.cpp    optional iokitcpp
