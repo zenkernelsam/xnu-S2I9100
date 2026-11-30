@@ -5,7 +5,7 @@ Comparison kernel only: not current mainline, not zImage, NOT_DEPLOYABLE.
 
 Three modes: builder (default, requires I9100_CPU_CAPPED=1 envelope),
 --verify-report <evidence.json> (pure re-verification, zero compile),
---verify-object <object> --object-kind owner (pure object audit).
+--verify-object <object> --object-kind bridge|staged-pe (pure object audit).
 Wave-2 binding: no relay round exists for this unsupervised run; the builder
 binds to the wave8 round task instead of a relay task.json (see runbook).
 """
@@ -183,11 +183,25 @@ def verify_report(path):
  ok=all(checks.values());print('HAPTIC-BRIDGE-ARM-VERIFY-'+('PASS' if ok else 'FAIL'),json.dumps({'checks':checks,'details':details},sort_keys=True))
  return 0 if ok else 1
 
+def staged_pe_object_validation(path):
+ if not Path(path).is_file():return {'valid':False,'error':'missing'}
+ m=arm.macho_symbols(path);syms=m.get('symbols',[])
+ defnames={s['name'] for s in syms if s.get('defined')}
+ undef={s['name'] for s in syms if not s.get('defined')}
+ hooks=sorted(s['name'] for s in syms for h in HOOKS if h in s['name'])
+ boot_ref='_i9100_haptic_provider_bridge_boot' in undef
+ pe_start=any(x.startswith('__ZN10AppleARMPE5start') for x in defnames)
+ valid=bool(m.get('macho32') and m.get('cputype_arm12') and boot_ref and pe_start and not hooks)
+ return {'valid':valid,'macho32':m.get('macho32'),'cputype_arm12':m.get('cputype_arm12'),
+  'boot_call_undefined_reference':boot_ref,'pe_start_defined':pe_start,'host_hooks':hooks}
+
 def verify_object_mode(path,kind):
  if kind not in ('bridge','staged-pe'):
   print('HAPTIC-BRIDGE-ARM-OBJECT-VERIFY-FAIL',json.dumps({'path':str(path),'kind':kind,'error':'unknown-object-kind'},sort_keys=True));return 1
- v=object_validation(path) if Path(path).is_file() else {'valid':False,'error':'missing'}
- print('HAPTIC-BRIDGE-ARM-OBJECT-VERIFY-'+('PASS' if v.get('valid') else 'FAIL'),json.dumps({'path':str(path),'sha256':sha(path) if Path(path).is_file() else None,'validation':v},sort_keys=True))
+ if not Path(path).is_file():v={'valid':False,'error':'missing'}
+ elif kind=='bridge':v=object_validation(path)
+ else:v=staged_pe_object_validation(path)
+ print('HAPTIC-BRIDGE-ARM-OBJECT-VERIFY-'+('PASS' if v.get('valid') else 'FAIL'),json.dumps({'path':str(path),'kind':kind,'sha256':sha(path) if Path(path).is_file() else None,'validation':v},sort_keys=True))
  return 0 if v.get('valid') else 1
 
 def freeze_copy(src,dst,expected=None):
@@ -237,8 +251,14 @@ def negative_controls(out,ev):
   d['comparison_link']['command']=[x for x in cmd if x!=sym]
  one('missing-owner-retention-flag',flagsmut)
  one('owner-object-corrupted',lambda d:None,True)
+ def pe_corrupt(d):
+  op=cdir/'staged-pe-object-corrupted.object'
+  write(op,Path(d['compile_units']['staged-pe']['object']).read_bytes()[:-16]+b'\0'*16)
+  d['compile_units']['staged-pe']['object']=str(op)
+  # deliberately keep original object_sha256 so corruption surfaces as staged-pe object sha/recompute false
+ one('staged-pe-object-corrupted',pe_corrupt)
  ok=all(x['pass'] for x in results)
- return {'results':results,'ok':ok,'note':'mutations are JSON/object copies only; zero deletion'}
+ return {'results':results,'ok':ok,'canonical_rc':results[0]['verify_rc'],'negative_controls_count':len(results)-1,'negative_controls_rc1_count':sum(1 for x in results[1:] if x['verify_rc']==1),'note':'mutations are JSON/object copies only; zero deletion'}
 
 def main(argv=None):
  ap=argparse.ArgumentParser(description=__doc__)
@@ -342,7 +362,7 @@ def main(argv=None):
   ev['comparison_link']={'baseline_source':str(R168_EVIDENCE),'baseline_kernel_sha256':base.get('kernel_sha256'),
    'ordered_inputs':ordered,'ordered_input_count':len(ordered),'aux_inputs':aux,'final_filelist':str(final_list),
    'final_filelist_sha256':sha(final_list),'baseline_providers':providers,'missing_baseline_providers':missing,
-   'command':linkcmd,'u_retention':'inherit seven audio bridge retentions and explicitly retain five haptic provider bridge public APIs because no production caller exists yet',
+   'command':linkcmd,'u_retention':'inherit seven audio bridge retentions and explicitly retain seven haptic provider bridge public APIs because no production caller exists yet',
    'run':lr,'kernel':str(kernel),'kernel_exists':kernel.exists(),'kernel_sha256':sha(kernel) if kernel.exists() else None,
    'kernel_bytes':kernel.stat().st_size if kernel.exists() else 0,'kernel_symbols':ks}
   okkern=bool(kernel.exists() and ks.get('macho32') and ks.get('parse_valid') and ks.get('cputype_arm12') and ks.get('filetype')==2
