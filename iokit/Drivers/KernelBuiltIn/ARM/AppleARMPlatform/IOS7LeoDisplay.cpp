@@ -40,6 +40,20 @@ int ios7i9100_display_completed(unsigned long long seq);
 int ios7i9100_display_render_size(uint32_t *width,uint32_t *height,uint32_t *row);
 int ios7leo_display_power(uint32_t state);
 unsigned ios7i9100_display_refresh_blocked(void);
+unsigned ios7i9100_display_zc_enabled(void);
+int ios7i9100_display_present_phys(uint32_t phys_addr,uint32_t bytes,
+                                   uint32_t stride,uint32_t fmt,
+                                   unsigned long long *seq);
+void ios7i9100_display_zc_note_fallback(void);
+typedef int (*ios7i9100_mali_fence_wait_fn)(uint64_t fence_seq,uint32_t timeout_ms);
+typedef int (*ios7i9100_mali_quarantine_fn)(void);
+typedef void (*ios7i9100_display_release_fn)(uint32_t surface_id,uint64_t release_fence);
+void ios7i9100_display_register_fence_hooks(ios7i9100_mali_fence_wait_fn wait_fn,
+                                            ios7i9100_mali_quarantine_fn quarantined_fn,
+                                            ios7i9100_display_release_fn release_fn);
+int ios7i9100_display_set_surface_zc(uint32_t surface_id,uint32_t phys_addr,
+                                     uint64_t acquire_fence,uint64_t release_fence,
+                                     uint32_t is_non_cacheable);
 }
 #define ios7leo_display_ready ios7i9100_display_ready
 #define ios7leo_display_present(px,bytes,row,fmt,seq) ios7i9100_display_present((const unsigned char*)(px),(bytes),(row),(fmt),(unsigned long long*)(seq))
@@ -262,6 +276,9 @@ struct IOS7LabOffscreenSurface {
     uint32_t references;
     uint32_t width, height, rowBytes, allocationSize, pixelFormat, scanoutPhysical,chargedBytes;
     bool preparedUserBuffer;
+    bool scanoutNonCacheable;
+    uint64_t acquireFence;
+    uint64_t releaseFence;
     IOMemoryDescriptor *pixels;
     IOMemoryDescriptor *control;
     IOMemoryMap *kernelPixels;
@@ -269,6 +286,40 @@ struct IOS7LabOffscreenSurface {
 };
 
 static IOS7LabOffscreenSurface offscreenSurfaces[IOS7LAB_MAX_OFFSCREEN];
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+static ios7i9100_mali_fence_wait_fn gI9100MaliFenceWait = 0;
+static ios7i9100_mali_quarantine_fn gI9100MaliQuarantined = 0;
+static ios7i9100_display_release_fn gI9100DisplayReleaseFence = 0;
+extern "C" void ios7i9100_display_register_fence_hooks(ios7i9100_mali_fence_wait_fn wait_fn,
+                                                      ios7i9100_mali_quarantine_fn quarantined_fn,
+                                                      ios7i9100_display_release_fn release_fn)
+{
+    gI9100MaliFenceWait = wait_fn;
+    gI9100MaliQuarantined = quarantined_fn;
+    gI9100DisplayReleaseFence = release_fn;
+}
+extern "C" int ios7i9100_display_set_surface_zc(uint32_t surface_id,uint32_t phys_addr,
+                                               uint64_t acquire_fence,uint64_t release_fence,
+                                               uint32_t is_non_cacheable)
+{
+    if (!primaryLock || !surface_id) return 0;
+    int ok = 0;
+    IOLockLock(primaryLock);
+    for (unsigned i = 0; i < IOS7LAB_MAX_OFFSCREEN; i++) {
+        IOS7LabOffscreenSurface *v = &offscreenSurfaces[i];
+        if (v->id == surface_id && v->references) {
+            v->scanoutPhysical = phys_addr;
+            v->acquireFence = acquire_fence;
+            v->releaseFence = release_fence;
+            v->scanoutNonCacheable = (is_non_cacheable != 0U);
+            ok = 1;
+            break;
+        }
+    }
+    IOLockUnlock(primaryLock);
+    return ok;
+}
+#endif
 static uint32_t nextOffscreenSurfaceID = 1;
 static uint32_t offscreenHeapBytes;
 /* Ordinary worker only; observes the actual default CPU surface, never an
@@ -441,6 +492,72 @@ static IOReturn ios7lab_present_owned_scanout(uint32_t id)
 {
     IOReturn result=kIOReturnNotFound;
     IOS7LabOffscreenSurface retired;bzero(&retired,sizeof(retired));
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+    uint32_t previousReleasedID = 0;
+    uint64_t previousReleaseFence = 0;
+    bool zcPresented = false;
+    if (ios7i9100_display_zc_enabled()) {
+        uint32_t zcPhys = 0, zcLen = 0, zcRow = 0, zcFmt = 0;
+        uint64_t zcAcquire = 0;
+        bool zcEligible = false;
+        IOLockLock(primaryLock);
+        for (unsigned i = 0; i < IOS7LAB_MAX_OFFSCREEN; i++) {
+            IOS7LabOffscreenSurface *v = &offscreenSurfaces[i];
+            if (v->id == id && (v->references || id == activeScanoutSurfaceID) &&
+                v->kernelPixels && v->width == leoWidth && v->height == leoHeight &&
+                v->scanoutPhysical && v->scanoutNonCacheable) {
+                zcPhys = v->scanoutPhysical; zcLen = v->allocationSize;
+                zcRow = v->rowBytes; zcFmt = v->pixelFormat; zcAcquire = v->acquireFence;
+                zcEligible = true; break;
+            }
+        }
+        IOLockUnlock(primaryLock);
+        if (zcEligible) {
+            /* Wait on Mali acquire fence OUTSIDE primaryLock to prevent lock inversion. */
+            bool fenceOk = true;
+            if (gI9100MaliQuarantined && gI9100MaliQuarantined()) fenceOk = false;
+            if (fenceOk && zcAcquire && gI9100MaliFenceWait && gI9100MaliFenceWait(zcAcquire, 50U) != 0)
+                fenceOk = false;
+            if (!fenceOk) {
+                ios7i9100_display_zc_note_fallback();
+            } else {
+                IOLockLock(primaryLock);
+                bool stillValid = false;
+                for (unsigned i = 0; i < IOS7LAB_MAX_OFFSCREEN; i++) {
+                    IOS7LabOffscreenSurface *v = &offscreenSurfaces[i];
+                    if (v->id == id && (v->references || id == activeScanoutSurfaceID) &&
+                        v->scanoutPhysical == zcPhys && v->scanoutNonCacheable) {
+                        stillValid = true; break;
+                    }
+                }
+                unsigned long long zcCompleted = 0;
+                if (stillValid && ios7i9100_display_present_phys(zcPhys, zcLen, zcRow, zcFmt, &zcCompleted)) {
+                    uint32_t previous = activeScanoutSurfaceID;
+                    activeScanoutSurfaceID = id; scanoutSequence = (uint64_t)zcCompleted;
+                    if (previous != id) {
+                        previousReleasedID = previous;
+                        for (unsigned i = 0; i < IOS7LAB_MAX_OFFSCREEN; i++) {
+                            IOS7LabOffscreenSurface *v = &offscreenSurfaces[i];
+                            if (v->id == previous) {
+                                previousReleaseFence = v->releaseFence;
+                                if (!v->references) {
+                                    retired = *v; offscreenHeapBytes -= v->chargedBytes; bzero(v, sizeof(*v));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    result = kIOReturnSuccess;
+                    zcPresented = true;
+                } else {
+                    ios7i9100_display_zc_note_fallback();
+                }
+                IOLockUnlock(primaryLock);
+            }
+        }
+    }
+    if (!zcPresented) {
+#endif
     IOLockLock(primaryLock);
     const uint8_t *bytes=0;uint32_t length=0,row=0,format=0;
     if(id==primarySurfaceID && primaryKernelPixels){bytes=(const uint8_t *)primaryKernelPixels->getAddress();length=primaryBytes;row=leoRow;format=0x42475241U;}
@@ -460,6 +577,12 @@ static IOReturn ios7lab_present_owned_scanout(uint32_t id)
         }
     }
     IOLockUnlock(primaryLock);
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+    }
+    if (zcPresented && previousReleasedID && gI9100DisplayReleaseFence) {
+        gI9100DisplayReleaseFence(previousReleasedID, previousReleaseFence);
+    }
+#endif
     if(retired.kernelPixels)retired.kernelPixels->release();
     if(retired.kernelControl)retired.kernelControl->release();
     if(retired.pixels){if(retired.preparedUserBuffer)retired.pixels->complete(kIODirectionInOut);retired.pixels->release();}
@@ -741,6 +864,9 @@ IOReturn IOS7LabSurfaceClient::createSurface(const IOS7LabSimpleSurfaceRequest *
         offscreenSurfaces[i].pixelFormat = geometry->pixelFormat;
         offscreenSurfaces[i].scanoutPhysical = physical;
         offscreenSurfaces[i].preparedUserBuffer = preparedUserBuffer;
+        offscreenSurfaces[i].scanoutNonCacheable = false;
+        offscreenSurfaces[i].acquireFence = 0;
+        offscreenSurfaces[i].releaseFence = 0;
         offscreenSurfaces[i].pixels = pixels;
         offscreenSurfaces[i].control = control;
         offscreenSurfaces[i].kernelPixels = kernelPixels;
@@ -2463,6 +2589,10 @@ void ios7leo_register_display(IOService *platform)
         display->setProperty("DisplayPipePlaneBaseAlignment", OSNumber::withNumber(64ULL, 32));
         display->setProperty("IOMFBMaxSrcPixels", OSNumber::withNumber(0x200000ULL, 32));
         display->setProperty("IOSurfaceAccelerator", OSNumber::withNumber(1ULL, 32));
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+        display->setProperty("I9100DisplayZeroCopyEnabled",
+                             OSNumber::withNumber((uint64_t)ios7i9100_display_zc_enabled(), 32));
+#endif
     }
     surfaces->registerService();display->registerService();
     /* SpringBoard reads no-sdio-devices + software-behavior off the DT root

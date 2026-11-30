@@ -71,3 +71,7 @@ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_power_bus.c standard
 # GT-I9100 Mali-400 hardware bring-up, isolated kernel self-test only
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/IOS7I9100Mali.cpp optional iokitcpp
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_v2.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_pm.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_quad.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_display_bridge.c standard

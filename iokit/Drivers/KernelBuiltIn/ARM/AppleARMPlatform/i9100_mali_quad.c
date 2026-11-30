@@ -1,0 +1,403 @@
+/*
+ * Mali-400 MP4 (Utgard) 2D Textured Quad Compositor Core (freestanding C99):
+ * - 64-byte lima_tex_desc linear BGRA8888 texture descriptor packer
+ * - 64-byte RSW (Clear / Opaque Textured Quad / Premultiplied Source-Over Blend)
+ * - Multi-quad (1..32) 6-vertex pos/UV + GP VS & PLBU command stream emitter
+ */
+
+#include "i9100_mali_quad.h"
+
+/* ============================ Bit Helpers ============================ */
+
+static uint32_t float_to_bits(float v)
+{
+    union {
+        float f;
+        uint32_t u;
+    } conv;
+    conv.f = v;
+    return conv.u;
+}
+
+static int float_is_finite(float v)
+{
+    uint32_t u = float_to_bits(v);
+    return (u & 0x7F800000U) != 0x7F800000U;
+}
+
+static void bit_pack(uint32_t words[16], uint32_t bit_pos, uint32_t width, uint32_t value)
+{
+    uint32_t mask = (width == 32U) ? 0xFFFFFFFFU : ((1U << width) - 1U);
+    uint32_t v = value & mask;
+    uint32_t word_idx = bit_pos >> 5;
+    uint32_t shift = bit_pos & 31U;
+
+    words[word_idx] |= (v << shift);
+    if (shift + width > 32U) {
+        words[word_idx + 1U] |= (v >> (32U - shift));
+    }
+}
+
+/* ================= 1. 64-byte lima_tex_desc Packer ================== */
+
+int i9100_mali_pack_tex_desc_bgra8888(const struct i9100_mali_tex_params *params,
+                                      uint32_t out_desc[16])
+{
+    if (!params || !out_desc)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    if (params->width < I9100_MALI_QUAD_MIN_TEX_DIM ||
+        params->width > I9100_MALI_QUAD_MAX_TEX_DIM ||
+        params->height < I9100_MALI_QUAD_MIN_TEX_DIM ||
+        params->height > I9100_MALI_QUAD_MAX_TEX_DIM)
+        return I9100_MALI_QUAD_ERR_RANGE;
+
+    uint32_t min_stride = params->width * 4U;
+    if (params->stride < min_stride ||
+        params->stride > I9100_MALI_QUAD_MAX_STRIDE ||
+        (params->stride & 63U) != 0U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    if (!params->texel_va || (params->texel_va & 63U) != 0U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    if (params->filter != I9100_MALI_TEX_FILTER_NEAREST &&
+        params->filter != I9100_MALI_TEX_FILTER_LINEAR)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    if (params->unnorm_coords > 1U || params->wrap_s > 7U || params->wrap_t > 7U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    for (uint32_t i = 0U; i < 16U; i++)
+        out_desc[i] = 0U;
+
+    uint32_t is_nearest = (params->filter == I9100_MALI_TEX_FILTER_NEAREST) ? 1U : 0U;
+    uint32_t va0 = params->texel_va >> 6; /* 26-bit 64B-aligned base address */
+
+    /*
+     * Exact lima_tex_desc bit layout matching generate_i9100_mali_shaders.py:
+     *   [0..5]     format (6) = 0x16 (BGRA8888)
+     *   [6]        flag1 (1) = 0
+     *   [7]        swap_r_b (1) = 0
+     *   [8..15]    unknown01 (8) = 0
+     *   [16..30]   stride (15)
+     *   [31]       unknown02 (1) = 0
+     *   [32..38]   unknown11 (7) = 0
+     *   [39]       unnorm_coords (1)
+     *   [40]       unknown12 (1) = 0
+     *   [41]       cube (1) = 0
+     *   [42..43]   sampler_dim (2) = 1 (2D)
+     *   [44..51]   min_lod (8) = 0
+     *   [52..59]   max_lod (8) = 0
+     *   [60..68]   lod_bias (9) = 8
+     *   [69..71]   unknown21 (3) = 0
+     *   [72]       has_stride (1) = 1
+     *   [73..74]   min_mipfilter (2) = 0
+     *   [75]       min_nearest (1)
+     *   [76]       mag_nearest (1)
+     *   [77..79]   wrap_s (3)
+     *   [80..82]   wrap_t (3)
+     *   [83..85]   wrap_r (3) = 1 (CLAMP_TO_EDGE)
+     *   [86..98]   width (13)
+     *   [99..111]  height (13)
+     *   [112..124] depth (13) = 1
+     *   [125..188] border_rgba (64) = 0
+     *   [189..204] unknown51+unknown61 (16) = 0
+     *   [205..206] layout (2) = 0 (linear)
+     *   [207..221] unknown62 (15) = 0
+     *   [222..247] va0 (26) = texel_va >> 6
+     */
+    bit_pack(out_desc, 0U,   6U, 0x16U);
+    bit_pack(out_desc, 16U, 15U, params->stride);
+    bit_pack(out_desc, 39U,  1U, params->unnorm_coords);
+    bit_pack(out_desc, 42U,  2U, 1U);
+    bit_pack(out_desc, 60U,  9U, 8U);
+    bit_pack(out_desc, 72U,  1U, 1U);
+    bit_pack(out_desc, 75U,  1U, is_nearest);
+    bit_pack(out_desc, 76U,  1U, is_nearest);
+    bit_pack(out_desc, 77U,  3U, params->wrap_s);
+    bit_pack(out_desc, 80U,  3U, params->wrap_t);
+    bit_pack(out_desc, 83U,  3U, I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE);
+    bit_pack(out_desc, 86U, 13U, params->width);
+    bit_pack(out_desc, 99U, 13U, params->height);
+    bit_pack(out_desc, 112U, 13U, 1U);
+    bit_pack(out_desc, 222U, 26U, va0);
+
+    return I9100_MALI_QUAD_OK;
+}
+
+/* ==================== 2. RSW (16 x uint32) Packers ================== */
+
+int i9100_mali_pack_rsw_clear(uint32_t clear_shader_va, uint32_t out_rsw[16])
+{
+    if (!out_rsw || !clear_shader_va || (clear_shader_va & 3U) != 0U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    for (uint32_t i = 0U; i < 16U; i++)
+        out_rsw[i] = 0U;
+
+    out_rsw[8]  = 0x0000F008U;
+    out_rsw[9]  = clear_shader_va;
+    out_rsw[13] = 0x00000100U;
+    return I9100_MALI_QUAD_OK;
+}
+
+int i9100_mali_pack_rsw_quad(uint32_t fs_tex_va,
+                             uint32_t tex_list_va,
+                             uint32_t uv_varying_va,
+                             uint8_t blend_premul,
+                             uint32_t out_rsw[16])
+{
+    if (!out_rsw || !fs_tex_va || !tex_list_va || !uv_varying_va)
+        return I9100_MALI_QUAD_ERR_INVAL;
+    if ((fs_tex_va & 0x1FU) != 0U || (tex_list_va & 3U) != 0U ||
+        (uv_varying_va & 0xFU) != 0U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    for (uint32_t i = 0U; i < 16U; i++)
+        out_rsw[i] = 0U;
+
+    /* Base Triangle + Opaque Textured Quad RSW (matches i9100_mali.c 0x2ec0) */
+    out_rsw[2]  = 0xFC3B1AD2U;
+    out_rsw[3]  = 0x0000003EU;
+    out_rsw[4]  = 0xFFFF0000U;
+    out_rsw[5]  = 0xFF000007U;
+    out_rsw[6]  = 0xFF000007U;
+    out_rsw[7]  = 0x0000FFFFU;
+    out_rsw[8]  = 0x0000F807U;
+    out_rsw[9]  = fs_tex_va | 6U;
+    out_rsw[10] = 0x00000001U;
+    out_rsw[12] = tex_list_va;
+    out_rsw[13] = 0x00005322U;
+    out_rsw[15] = uv_varying_va;
+
+    if (blend_premul) {
+        /*
+         * Premultiplied Source-Over Blend (matches i9100_mali.c 0xb0c0):
+         *   src_rgb=ONE(11), dst_rgb=INV_SRC_ALPHA(24),
+         *   src_a=ONE(11),   dst_a=INV_SRC_ALPHA(8),
+         *   op_rgb=ADD(2),   op_a=ADD(2),
+         *   pixel-kill disabled (0x4322 vs 0x5322).
+         */
+        out_rsw[2]  = 0xFC000000U | 2U | (2U << 3) | (11U << 6) |
+                      (24U << 11) | (11U << 16) | (8U << 20);
+        out_rsw[13] = 0x00004322U;
+    }
+
+    return I9100_MALI_QUAD_OK;
+}
+
+/* ========== 3. Multi-Quad Vertex/UV + GP VS/PLBU Emitter ============ */
+
+uint32_t i9100_mali_quad_plbu_words(uint32_t quad_count)
+{
+    if (!quad_count || quad_count > I9100_MALI_QUAD_MAX_BATCH)
+        return 0U;
+    /*
+     * 18 words frame/draw setup:
+     *   VIEWPORT_LEFT/RIGHT/BOTTOM/TOP (8) + ARRAYS_SEMAPHORE_BEGIN (2) +
+     *   PRIMITIVE_SETUP (2) + UNKNOWN1 (2) + DEPTH_RANGE_NEAR/FAR (4)
+     * + 6 words per quad:
+     *   RSW_VERTEX_ARRAY (2) + SCISSORS (2) + DRAW_ARRAYS (2)
+     * + 4 words frame end:
+     *   ARRAYS_SEMAPHORE_END (2) + END (2)
+     */
+    return 22U + 6U * quad_count;
+}
+
+static void emit_cmd(uint32_t *buf, uint32_t *idx, uint32_t val, uint32_t cmd)
+{
+    buf[(*idx)++] = val;
+    buf[(*idx)++] = cmd;
+}
+
+int i9100_mali_emit_quad_batch(uint32_t fb_w,
+                               uint32_t fb_h,
+                               const struct i9100_mali_quad_desc *quads,
+                               uint32_t quad_count,
+                               const struct i9100_mali_quad_batch_addrs *addrs,
+                               struct i9100_mali_quad_batch_out *out)
+{
+    if (!quads || !addrs || !out || !out->pos_in || !out->uv_in ||
+        !out->vs_cmd || !out->plbu_cmd)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    if (!fb_w || !fb_h || fb_w > I9100_MALI_QUAD_MAX_FB_DIM ||
+        fb_h > I9100_MALI_QUAD_MAX_FB_DIM)
+        return I9100_MALI_QUAD_ERR_RANGE;
+
+    if (!quad_count || quad_count > I9100_MALI_QUAD_MAX_BATCH)
+        return I9100_MALI_QUAD_ERR_RANGE;
+
+    /* Validate GPU VA alignments */
+    if (!addrs->unif_va || (addrs->unif_va & 0xFU) != 0U ||
+        !addrs->vs_uv_va || (addrs->vs_uv_va & 0x3FU) != 0U ||
+        !addrs->pos_in_va || (addrs->pos_in_va & 0xFU) != 0U ||
+        !addrs->uv_in_va || (addrs->uv_in_va & 0xFU) != 0U ||
+        !addrs->pos_out_va || (addrs->pos_out_va & 0xFU) != 0U ||
+        !addrs->uv_out_va || (addrs->uv_out_va & 0xFU) != 0U ||
+        !addrs->attr_in_va || (addrs->attr_in_va & 0xFU) != 0U ||
+        !addrs->attr_out_va || (addrs->attr_out_va & 0xFU) != 0U)
+        return I9100_MALI_QUAD_ERR_INVAL;
+
+    /* Check buffer capacities before writing anything */
+    uint32_t needed_floats = quad_count * I9100_MALI_QUAD_FLOATS_PER_QUAD;
+    uint32_t needed_plbu = i9100_mali_quad_plbu_words(quad_count);
+    if (out->pos_in_cap < needed_floats ||
+        out->uv_in_cap < needed_floats ||
+        out->vs_cmd_cap < I9100_MALI_QUAD_VS_CMD_WORDS ||
+        out->plbu_cmd_cap < needed_plbu)
+        return I9100_MALI_QUAD_ERR_NOMEM;
+
+    /* Pass 1: validate every quad before mutating output buffers */
+    for (uint32_t q = 0U; q < quad_count; q++) {
+        const struct i9100_mali_quad_desc *qd = &quads[q];
+        if (!qd->rsw_va || (qd->rsw_va & 0x3FU) != 0U)
+            return I9100_MALI_QUAD_ERR_INVAL;
+        if (!float_is_finite(qd->dst_x) || !float_is_finite(qd->dst_y) ||
+            !float_is_finite(qd->dst_w) || !float_is_finite(qd->dst_h) ||
+            !float_is_finite(qd->u0) || !float_is_finite(qd->v0) ||
+            !float_is_finite(qd->u1) || !float_is_finite(qd->v1))
+            return I9100_MALI_QUAD_ERR_INVAL;
+        if (qd->dst_w <= 0.0f || qd->dst_h <= 0.0f)
+            return I9100_MALI_QUAD_ERR_RANGE;
+        if (!float_is_finite(qd->dst_x + qd->dst_w) ||
+            !float_is_finite(qd->dst_y + qd->dst_h))
+            return I9100_MALI_QUAD_ERR_RANGE;
+
+        if (qd->uv_in_pixels) {
+            if (qd->tex_width < I9100_MALI_QUAD_MIN_TEX_DIM ||
+                qd->tex_width > I9100_MALI_QUAD_MAX_TEX_DIM ||
+                qd->tex_height < I9100_MALI_QUAD_MIN_TEX_DIM ||
+                qd->tex_height > I9100_MALI_QUAD_MAX_TEX_DIM)
+                return I9100_MALI_QUAD_ERR_RANGE;
+        }
+
+        if (qd->has_scissor) {
+            if (qd->scissor_minx >= qd->scissor_maxx ||
+                qd->scissor_miny >= qd->scissor_maxy ||
+                qd->scissor_maxx > fb_w ||
+                qd->scissor_maxy > fb_h)
+                return I9100_MALI_QUAD_ERR_RANGE;
+        }
+    }
+
+    /* Pass 2: emit 6-vertex position & UV buffers per quad */
+    for (uint32_t q = 0U; q < quad_count; q++) {
+        const struct i9100_mali_quad_desc *qd = &quads[q];
+        float x0 = qd->dst_x;
+        float y0 = qd->dst_y;
+        float x1 = qd->dst_x + qd->dst_w;
+        float y1 = qd->dst_y + qd->dst_h;
+
+        float u0 = qd->u0;
+        float v0 = qd->v0;
+        float u1 = qd->u1;
+        float v1 = qd->v1;
+        if (qd->uv_in_pixels) {
+            float inv_w = 1.0f / (float)qd->tex_width;
+            float inv_h = 1.0f / (float)qd->tex_height;
+            u0 *= inv_w;
+            u1 *= inv_w;
+            v0 *= inv_h;
+            v1 *= inv_h;
+        }
+
+        /* Two CCW triangles covering [x0, x1] x [y0, y1] */
+        const float px[6] = { x0, x1, x0, x1, x1, x0 };
+        const float py[6] = { y0, y0, y1, y0, y1, y1 };
+        const float tu[6] = { u0, u1, u0, u1, u1, u0 };
+        const float tv[6] = { v0, v0, v1, v0, v1, v1 };
+
+        float *p_dst = out->pos_in + q * I9100_MALI_QUAD_FLOATS_PER_QUAD;
+        float *u_dst = out->uv_in + q * I9100_MALI_QUAD_FLOATS_PER_QUAD;
+        for (uint32_t v = 0U; v < I9100_MALI_QUAD_VERTS_PER_QUAD; v++) {
+            p_dst[v * 4U + 0U] = px[v];
+            p_dst[v * 4U + 1U] = py[v];
+            p_dst[v * 4U + 2U] = 0.0f;
+            p_dst[v * 4U + 3U] = 1.0f;
+
+            u_dst[v * 4U + 0U] = tu[v];
+            u_dst[v * 4U + 1U] = tv[v];
+            u_dst[v * 4U + 2U] = 0.0f;
+            u_dst[v * 4U + 3U] = 0.0f;
+        }
+    }
+
+    /* Attribute descriptor tables (matches i9100_mali.c 0x2a00 / 0x2a40) */
+    if (out->attr_in) {
+        out->attr_in[0] = addrs->pos_in_va;
+        out->attr_in[1] = 0x00008003U;
+        out->attr_in[2] = addrs->uv_in_va;
+        out->attr_in[3] = 0x00008001U;
+    }
+    if (out->attr_out) {
+        out->attr_out[0] = addrs->pos_out_va;
+        out->attr_out[1] = 0x00008020U;
+        out->attr_out[2] = addrs->uv_out_va;
+        out->attr_out[3] = 0x00008001U;
+    }
+
+    /* GP VS command stream (matches i9100_mali.c 0x2d80, 24 uint32_t) */
+    uint32_t vcount = quad_count * I9100_MALI_QUAD_VERTS_PER_QUAD;
+    uint32_t vi = 0U;
+    emit_cmd(out->vs_cmd, &vi, 0x00028000U,       0x50000000U);
+    emit_cmd(out->vs_cmd, &vi, 0x00000001U,       0x50000000U);
+    emit_cmd(out->vs_cmd, &vi, addrs->unif_va,    0x30020000U);
+    emit_cmd(out->vs_cmd, &vi, addrs->vs_uv_va,   0x40030000U);
+    emit_cmd(out->vs_cmd, &vi, 0x00200800U,       0x10000040U);
+    emit_cmd(out->vs_cmd, &vi, 0x01000100U,       0x10000042U);
+    emit_cmd(out->vs_cmd, &vi, 0x00000003U,       0x10000041U);
+    emit_cmd(out->vs_cmd, &vi, addrs->attr_in_va, 0x20040000U);
+    emit_cmd(out->vs_cmd, &vi, addrs->attr_out_va, 0x20040008U);
+    emit_cmd(out->vs_cmd, &vi, (vcount << 24),    (vcount >> 8));
+    emit_cmd(out->vs_cmd, &vi, 0x00000000U,       0x60000000U);
+    emit_cmd(out->vs_cmd, &vi, 0x00000000U,       0x50000000U);
+    out->vs_cmd_words = vi;
+
+    /* GP PLBU draw command stream */
+    uint32_t pi = 0U;
+    /* VIEWPORT_LEFT / RIGHT / BOTTOM / TOP */
+    emit_cmd(out->plbu_cmd, &pi, float_to_bits(0.0f),        0x10000107U);
+    emit_cmd(out->plbu_cmd, &pi, float_to_bits((float)fb_w), 0x10000108U);
+    emit_cmd(out->plbu_cmd, &pi, float_to_bits(0.0f),        0x10000105U);
+    emit_cmd(out->plbu_cmd, &pi, float_to_bits((float)fb_h), 0x10000106U);
+    /* ARRAYS_SEMAPHORE_BEGIN */
+    emit_cmd(out->plbu_cmd, &pi, 0x00010002U, 0x60000000U);
+    /* PRIMITIVE_SETUP */
+    emit_cmd(out->plbu_cmd, &pi, 0x00002200U, 0x1000010BU);
+    /* UNKNOWN1 */
+    emit_cmd(out->plbu_cmd, &pi, 0x00000000U, 0x1000010AU);
+    /* DEPTH_RANGE_NEAR (0.0f) / FAR (1.0f) */
+    emit_cmd(out->plbu_cmd, &pi, 0x00000000U, 0x1000010EU);
+    emit_cmd(out->plbu_cmd, &pi, 0x3F800000U, 0x1000010FU);
+
+    for (uint32_t q = 0U; q < quad_count; q++) {
+        const struct i9100_mali_quad_desc *qd = &quads[q];
+        uint32_t minx = qd->has_scissor ? qd->scissor_minx : 0U;
+        uint32_t maxx = qd->has_scissor ? qd->scissor_maxx : fb_w;
+        uint32_t miny = qd->has_scissor ? qd->scissor_miny : 0U;
+        uint32_t maxy = qd->has_scissor ? qd->scissor_maxy : fb_h;
+        uint32_t start = q * I9100_MALI_QUAD_VERTS_PER_QUAD;
+        uint32_t count = I9100_MALI_QUAD_VERTS_PER_QUAD;
+
+        /* RSW_VERTEX_ARRAY */
+        emit_cmd(out->plbu_cmd, &pi, qd->rsw_va,
+                 0x80000000U | (addrs->pos_out_va >> 4));
+        /* SCISSORS (unconditional per draw to prevent cross-draw state bleed) */
+        emit_cmd(out->plbu_cmd, &pi,
+                 ((minx & 0x3U) << 30) | (((maxy - 1U) & 0x7FFFU) << 15) | (miny & 0x7FFFU),
+                 0x70000000U | (((maxx - 1U) & 0x7FFFU) << 13) | ((minx >> 2) & 0x1FFFU));
+        /* DRAW_ARRAYS(mode=4 TRIANGLES, start=q*6, count=6) */
+        emit_cmd(out->plbu_cmd, &pi,
+                 (count << 24) | (start & 0x00FFFFFFU),
+                 (4U << 16) | (count >> 8));
+    }
+
+    /* ARRAYS_SEMAPHORE_END + PLBU_CMD_END */
+    emit_cmd(out->plbu_cmd, &pi, 0x00010001U, 0x60000000U);
+    emit_cmd(out->plbu_cmd, &pi, 0x00000000U, 0x50000000U);
+    out->plbu_cmd_words = pi;
+
+    return I9100_MALI_QUAD_OK;
+}
