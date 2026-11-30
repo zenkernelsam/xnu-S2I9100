@@ -1,0 +1,8 @@
+{
+ "name": "i9100_haptic_provider_bridge_arm",
+ "round": "R182-wave8-final",
+ "status": "BUILDING",
+ "date_utc": "2026-11-30",
+ "boundary": "comparison kernel only; not current mainline; not zImage; NOT_DEPLOYABLE",
+ "checker": "check_i9100_haptic_provider_bridge_arm.py"
+}
