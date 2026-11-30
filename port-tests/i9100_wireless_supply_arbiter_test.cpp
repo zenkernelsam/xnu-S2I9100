@@ -15,6 +15,7 @@
 #include <assert.h>
 #include <vector>
 #include <thread>
+#include <pthread.h>
 
 static unsigned active_allocations;
 static unsigned alloc_fail_after=~0U,alloc_count;
@@ -352,7 +353,10 @@ static void s_close_debt_ordering()
  int rc=i9100_wireless_supply_arbiter_close(&h);
  assert(rc);
  struct i9100_wsa_lease_token wl={};
- assert(i9100_wireless_supply_arbiter_acquire(&h,I9100_WSA_LEASE_WIRELESS,&wl)==I9100_WSA_OWNER);
+ /* a failed-close arbiter is mid-teardown: the admission gate refuses new
+  * operations with BUSY before qualification even runs - the handle stays
+  * validly owned, so OWNER would be the wrong diagnosis here. */
+ assert(i9100_wireless_supply_arbiter_acquire(&h,I9100_WSA_LEASE_WIRELESS,&wl)==I9100_WSA_BUSY);
  release_fail=0;
  assert(!i9100_wireless_supply_arbiter_close(&h));
  wsa_teardown();pass("close-debt-ordering");
@@ -507,6 +511,140 @@ int main(int argc,char **argv)
  printf("unknown scenario %s\n",name);return 2;
 }
 
+/* ---- pthread multi-threaded race scenarios (link -pthread) ---- */
+struct race_ctx{struct i9100_wireless_supply_arbiter_handle *h;int iters;int rc_release;};
+
+static void *pt_ext_loop(void *arg)
+{
+ struct race_ctx *c=(struct race_ctx *)arg;
+ for(int i=0;i<c->iters;i++){
+  struct i9100_wsa_lease_token tk={};
+  if(!i9100_wireless_supply_arbiter_acquire(c->h,I9100_WSA_LEASE_EXTERNAL_SD,&tk))
+   i9100_wireless_supply_arbiter_release(c->h,&tk,I9100_WSA_CAUSE_STOP);
+ }
+ return 0;
+}
+static void *pt_wireless_storm(void *arg)
+{
+ struct race_ctx *c=(struct race_ctx *)arg;
+ int causes[3]={I9100_WSA_CAUSE_STOP,I9100_WSA_CAUSE_CRASH,I9100_WSA_CAUSE_REVOKE};
+ for(int i=0;i<c->iters;i++){
+  struct i9100_wsa_lease_token tk={};
+  if(!i9100_wireless_supply_arbiter_acquire(c->h,I9100_WSA_LEASE_WIRELESS,&tk))
+   i9100_wireless_supply_arbiter_release(c->h,&tk,causes[i%3]);
+  if((i&7)==0)i9100_wireless_supply_arbiter_poweroff_request(c->h);
+ }
+ return 0;
+}
+static void s_pthread_invariant_lease_collision()
+{
+ wsa_setup();
+ struct i9100_wireless_supply_arbiter_handle h={};
+ assert(!open_live(&h));
+ /* hard invariant under concurrency: one external-SD lease is held for
+  * the whole storm, so power_off must never fire no matter how the
+  * wireless storm and the poweroff requests interleave. */
+ struct i9100_wsa_lease_token anchor={};
+ assert(!i9100_wireless_supply_arbiter_acquire(&h,I9100_WSA_LEASE_EXTERNAL_SD,&anchor));
+ struct race_ctx ca={&h,400,0},cb={&h,400,0};
+ pthread_t ta,tb;
+ assert(!pthread_create(&ta,0,pt_ext_loop,&ca));
+ assert(!pthread_create(&tb,0,pt_wireless_storm,&cb));
+ pthread_join(ta,0);pthread_join(tb,0);
+ assert(poweroff_calls==0);
+ assert(poweroff_count_of(&h)==0);
+ /* the pending request must fire exactly once when the last lease goes */
+ assert(!i9100_wireless_supply_arbiter_release(&h,&anchor,I9100_WSA_CAUSE_STOP));
+ assert(poweroff_calls==1);
+ assert(!i9100_wireless_supply_arbiter_close(&h));
+ wsa_teardown();pass("pthread-invariant-lease-collision");
+}
+
+static void *pt_poweroff_once(void *arg)
+{
+ struct race_ctx *c=(struct race_ctx *)arg;
+ for(int i=0;i<50;i++)i9100_wireless_supply_arbiter_poweroff_request(c->h);
+ return 0;
+}
+static void s_pthread_poweroff_exactly_once()
+{
+ wsa_setup();
+ struct i9100_wireless_supply_arbiter_handle h={};
+ assert(!open_live(&h));
+ struct race_ctx c={&h,0,0};
+ pthread_t th[8];
+ for(int i=0;i<8;i++)assert(!pthread_create(&th[i],0,pt_poweroff_once,&c));
+ for(int i=0;i<8;i++)pthread_join(th[i],0);
+ /* 400 concurrent requests against zero leases: exactly one power_off */
+ assert(poweroff_calls==1);
+ /* a further single-threaded request is bounded and never re-triggers */
+ int rc=i9100_wireless_supply_arbiter_poweroff_request(&h);
+ assert(rc==0||rc==I9100_WSA_IO);
+ assert(poweroff_calls==1);
+ assert(!i9100_wireless_supply_arbiter_close(&h));
+ wsa_teardown();pass("pthread-poweroff-exactly-once");
+}
+
+struct dbl_rel_ctx{struct i9100_wireless_supply_arbiter_handle *h;struct i9100_wsa_lease_token *tk;int rc;};
+static void *pt_release_same(void *arg)
+{
+ struct dbl_rel_ctx *c=(struct dbl_rel_ctx *)arg;
+ c->rc=i9100_wireless_supply_arbiter_release(c->h,c->tk,I9100_WSA_CAUSE_STOP);
+ return 0;
+}
+static void s_pthread_double_release_once()
+{
+ wsa_setup();
+ struct i9100_wireless_supply_arbiter_handle h={};
+ assert(!open_live(&h));
+ struct i9100_wsa_lease_token tk={};
+ assert(!i9100_wireless_supply_arbiter_acquire(&h,I9100_WSA_LEASE_WIRELESS,&tk));
+ struct dbl_rel_ctx c[4];
+ pthread_t th[4];
+ for(int i=0;i<4;i++){c[i].h=&h;c[i].tk=&tk;c[i].rc=-99;assert(!pthread_create(&th[i],0,pt_release_same,&c[i]));}
+ for(int i=0;i<4;i++)pthread_join(th[i],0);
+ int wins=0,losses=0;
+ for(int i=0;i<4;i++){if(c[i].rc==0)wins++;else if(c[i].rc==I9100_WSA_OWNER)losses++;}
+ assert(wins==1&&losses==3);
+ struct i9100_wsa_status st={};
+ assert(!i9100_wireless_supply_arbiter_status(&h,&st));
+ assert(st.leases_released==1);
+ /* no underflow: a fresh lease cycle still works and totals stay sane */
+ struct i9100_wsa_lease_token tk2={};
+ assert(!i9100_wireless_supply_arbiter_acquire(&h,I9100_WSA_LEASE_WIRELESS,&tk2));
+ assert(!i9100_wireless_supply_arbiter_release(&h,&tk2,I9100_WSA_CAUSE_STOP));
+ assert(!i9100_wireless_supply_arbiter_status(&h,&st));
+ assert(st.leases_released==2);
+ assert(!i9100_wireless_supply_arbiter_close(&h));
+ wsa_teardown();pass("pthread-double-release-once");
+}
+
+static void *pt_close_retry(void *arg)
+{
+ struct race_ctx *c=(struct race_ctx *)arg;
+ c->rc_release=i9100_wireless_supply_arbiter_close(c->h);
+ return 0;
+}
+static void s_pthread_close_retry_no_uaf()
+{
+ wsa_setup();
+ struct i9100_wireless_supply_arbiter_handle h={};
+ assert(!open_live(&h));
+ /* force the first close into RES_FAILED by failing the evidence release */
+ release_fail=1;
+ assert(i9100_wireless_supply_arbiter_close(&h)!=0);
+ struct race_ctx c[4];
+ pthread_t th[4];
+ for(int i=0;i<4;i++){c[i].h=&h;c[i].rc_release=-99;assert(!pthread_create(&th[i],0,pt_close_retry,&c[i]));}
+ for(int i=0;i<4;i++)pthread_join(th[i],0);
+ /* every concurrent retry either lost the CAS race or failed in the
+  * still-injected release; nobody may crash, double-free or succeed */
+ for(int i=0;i<4;i++)assert(c[i].rc_release!=0);
+ /* clear the injection: exactly one final close completes the teardown */
+ release_fail=0;
+ assert(!i9100_wireless_supply_arbiter_close(&h));
+ wsa_teardown();pass("pthread-close-retry-no-uaf");
+}
 static void run_all()
 {
  s_disabled_zero_cost();
@@ -530,5 +668,9 @@ static void run_all()
  s_concurrent_lease_contention();
  s_misaligned_rejected();
  s_wiring_electrical_always_zero();
+ s_pthread_invariant_lease_collision();
+ s_pthread_poweroff_exactly_once();
+ s_pthread_double_release_once();
+ s_pthread_close_retry_no_uaf();
  printf("PASS wsa-model all scenarios\n");
 }

@@ -81,7 +81,7 @@ class Evidence:
 
     def model(self, test_file, sources, libraries=()):
         self.run(["clang", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror", "-fno-pie", "-no-pie",
-                  "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I" + str(PLATFORM),
+                  "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-pthread", "-I" + str(PLATFORM),
                   str(REPO / "port-tests" / test_file), *[str(PLATFORM / s) for s in sources],
                   "-o", str(self.out / "models"), *["-l" + name for name in libraries]], "compile-models")
         self.run([str(self.out / "models")], "model-tests")
@@ -159,7 +159,7 @@ class Evidence:
         if any(not name.isascii() or not name.isidentifier() for name in wrapped_functions):
             raise ValueError("Linker wrapping requires plain C symbol names")
         common = ["-O1", "-Wall", "-Wextra", "-Werror", "-fno-pie",
-                  "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                  "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-pthread",
                   *extra,*['-D'+value for value in extra_defines],"-I" + str(sdk), "-I" + str(PLATFORM)]
         objects = []
         for source in c_sources + cpp_sources:

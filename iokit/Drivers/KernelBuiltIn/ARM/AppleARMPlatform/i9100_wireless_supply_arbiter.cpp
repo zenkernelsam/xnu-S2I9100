@@ -32,9 +32,13 @@ struct i9100_wireless_supply_arbiter {
  uint32_t lease_high_water,leases_acquired,leases_released;
  uint32_t wireless_stop_releases,wireless_crash_releases;
  uint32_t wireless_revoke_releases,wireless_force_close_releases;
- uint32_t poweroff_requests,poweroff_pending,poweroff_count;
+ uint32_t poweroff_requests,poweroff_pending,poweroff_count,poweroff_executed;
  uint32_t bounded_refusals,missing_lpo_refusals,missing_external_refusals;
  uint32_t next_lease_id;
+ uint32_t lock;
+ /* counts lease-id generation exhaustion refusals: the lease id space is
+  * itself a generation space, and hitting its ceiling is a terminal
+  * diagnostic for this arbiter instance. */
  uint32_t generation_exhausted;
 };
 
@@ -54,7 +58,7 @@ static int admission_begin(void)
 {
  __sync_add_and_fetch(&admission_holds,1U);
  uint32_t state=__sync_fetch_and_add(&reservation_state,0);
- if(state==RES_LIVE||state==RES_FAILED)return 0;
+ if(state==RES_LIVE)return 0;
  __sync_sub_and_fetch(&admission_holds,1U);
  return state==RES_FREE?I9100_WSA_OWNER:I9100_WSA_BUSY;
 }
@@ -183,6 +187,9 @@ fail:
  return finish_construction_failure(a,e,out);
 }
 
+static void wsa_lock(struct i9100_wireless_supply_arbiter *a);
+static void wsa_unlock(struct i9100_wireless_supply_arbiter *a);
+
 static int valid_token(struct i9100_wireless_supply_arbiter *a,struct i9100_wsa_lease_token *t)
 {
  if(!t||t->self!=(uintptr_t)t||t->live!=1)return 0;
@@ -219,14 +226,16 @@ int i9100_wireless_supply_arbiter_acquire(struct i9100_wireless_supply_arbiter_h
   }
  }
  uint32_t id=__sync_fetch_and_add(&a->next_lease_id,1U);
- if(!id||id>=0xffffff00U){admission_end();return I9100_WSA_EXHAUSTED;}
+ if(!id||id>=0xffffff00U){__sync_add_and_fetch(&a->generation_exhausted,1U);admission_end();return I9100_WSA_EXHAUSTED;}
+ wsa_lock(a);
  if(lease_class==I9100_WSA_LEASE_EXTERNAL_SD)
-  __sync_add_and_fetch(&a->external_sd_leases,1U);
+  a->external_sd_leases++;
  else
-  __sync_add_and_fetch(&a->wireless_leases,1U);
- uint32_t total=__sync_fetch_and_add(&a->external_sd_leases,0)+__sync_fetch_and_add(&a->wireless_leases,0);
+  a->wireless_leases++;
+ uint32_t total=a->external_sd_leases+a->wireless_leases;
  if(total>a->lease_high_water)a->lease_high_water=total;
- __sync_add_and_fetch(&a->leases_acquired,1U);
+ a->leases_acquired++;
+ wsa_unlock(a);
  out->self=(uintptr_t)out;
  out->arbiter=a;
  out->lease_id=id;
@@ -251,14 +260,26 @@ static void note_wireless_cause(struct i9100_wireless_supply_arbiter *a,int caus
  * arbiter. The external-SD lease count participates in the total, so the
  * hard invariant holds by construction - no wireless teardown path can
  * produce a power-off while the external SD still borrows the rail. */
+/* lease-count mutation, the pending flag, the once-per-live latch and the
+ * power_off trigger form one serialized critical section: a concurrent
+ * acquire() either lands before the zero decision (and blocks power-off)
+ * or after the power-off completed - never in between. */
+static void wsa_lock(struct i9100_wireless_supply_arbiter *a)
+{while(__sync_lock_test_and_set(&a->lock,1U)){}}
+static void wsa_unlock(struct i9100_wireless_supply_arbiter *a)
+{__sync_lock_release(&a->lock);}
+
+/* caller must hold wsa_lock */
 static void maybe_poweroff(struct i9100_wireless_supply_arbiter *a)
 {
  if(a->phase!=I9100_WSA_PHASE_LIVE)return;
- if(!a->poweroff_pending)return;
- uint32_t ext=__sync_fetch_and_add(&a->external_sd_leases,0);
- uint32_t wlo=__sync_fetch_and_add(&a->wireless_leases,0);
- if(ext||wlo)return;
+ if(!a->poweroff_pending||a->poweroff_executed)return;
+ if(a->external_sd_leases||a->wireless_leases)return;
  a->poweroff_pending=0;
+ /* exactly one power_off per live phase, latched before firing: neither
+  * repeated single-threaded requests nor concurrent release+request
+  * races can trigger the integrator hook a second time. */
+ a->poweroff_executed=1U;
  WSA_HOOK(6);
  if(!a->evidence.power_off(a->evidence.cookie))
   __sync_add_and_fetch(&a->poweroff_count,1U);
@@ -272,18 +293,23 @@ int i9100_wireless_supply_arbiter_release(struct i9100_wireless_supply_arbiter_h
  struct i9100_wireless_supply_arbiter *a=qualify(h,&e);
  if(!a){admission_end();return e;}
  if(!valid_token(a,tk)){admission_end();return I9100_WSA_OWNER;}
+ /* exactly one release may win the token: the CAS loser never reaches the
+  * lease counters, so a concurrent double-release of the same token can
+  * never drive them negative. */
+ if(!__sync_bool_compare_and_swap(&tk->live,1U,0U)){admission_end();return I9100_WSA_OWNER;}
+ wsa_lock(a);
  if(tk->lease_class==I9100_WSA_LEASE_EXTERNAL_SD)
-  __sync_sub_and_fetch(&a->external_sd_leases,1U);
+  a->external_sd_leases--;
  else{
-  __sync_sub_and_fetch(&a->wireless_leases,1U);
+  a->wireless_leases--;
   note_wireless_cause(a,cause);
  }
- __sync_add_and_fetch(&a->leases_released,1U);
- tk->live=0;
- tk->arbiter=0;
- tk->self=0;
+ a->leases_released++;
  WSA_HOOK(7);
  maybe_poweroff(a);
+ wsa_unlock(a);
+ tk->arbiter=0;
+ tk->self=0;
  admission_end();
  return 0;
 }
@@ -296,12 +322,18 @@ int i9100_wireless_supply_arbiter_poweroff_request(struct i9100_wireless_supply_
  if(!a){admission_end();return e;}
  if(a->phase!=I9100_WSA_PHASE_LIVE){admission_end();return I9100_WSA_OWNER;}
  __sync_add_and_fetch(&a->poweroff_requests,1U);
+ wsa_lock(a);
+ if(a->poweroff_executed){
+  /* the single power-off of this live phase already fired: any further
+   * request is bounded and never re-triggers the integrator hook. */
+  int rrc=a->poweroff_count?0:I9100_WSA_IO;
+  wsa_unlock(a);admission_end();return rrc;
+ }
  a->poweroff_pending=1;
- uint32_t ext=__sync_fetch_and_add(&a->external_sd_leases,0);
- uint32_t wlo=__sync_fetch_and_add(&a->wireless_leases,0);
- if(ext||wlo){admission_end();return I9100_WSA_DEFERRED;}
- maybe_poweroff(a);
- int rc=a->poweroff_count?0:I9100_WSA_IO;
+ int deferred=(a->external_sd_leases||a->wireless_leases)?1:0;
+ if(!deferred)maybe_poweroff(a);
+ int rc=deferred?I9100_WSA_DEFERRED:(a->poweroff_count?0:I9100_WSA_IO);
+ wsa_unlock(a);
  admission_end();
  return rc;
 }
@@ -356,23 +388,39 @@ int i9100_wireless_supply_arbiter_close(struct i9100_wireless_supply_arbiter_han
  /* a retry after a failed close re-enters in RES_FAILED with the
   * remaining debt preserved; any other state is a busy refusal. */
  uint32_t prev=__sync_fetch_and_add(&reservation_state,0);
+ uint32_t restore;
  if(prev==RES_LIVE){
   if(__sync_val_compare_and_swap(&reservation_state,RES_LIVE,RES_CLOSING)!=RES_LIVE)
    return I9100_WSA_BUSY;
- }else if(prev!=RES_FAILED)return I9100_WSA_BUSY;
+  restore=RES_LIVE;
+ }else if(prev==RES_FAILED){
+  /* a retry after a failed close must win the same CAS race: only one
+   * thread may re-enter the teardown, everyone else stays busy. */
+  if(__sync_val_compare_and_swap(&reservation_state,RES_FAILED,RES_CLOSING)!=RES_FAILED)
+   return I9100_WSA_BUSY;
+  restore=RES_FAILED;
+ }else return I9100_WSA_BUSY;
  a->phase=I9100_WSA_PHASE_CLOSING;
  /* no new admissions can begin once the state left LIVE; wait for the
   * in-flight operations to drain before touching the teardown. */
  for(unsigned spin=0;spin<1000000U&&__sync_fetch_and_add(&admission_holds,0);spin++);
+ if(__sync_fetch_and_add(&admission_holds,0)){
+  /* operations are still in flight: freeing now would be a UAF. Restore
+   * the pre-close state with all debt preserved and report busy. */
+  __sync_lock_test_and_set(&reservation_state,restore);
+  return I9100_WSA_BUSY;
+ }
  /* force-close accounting: outstanding wireless leases are revoked, but
   * a closing arbiter NEVER invokes power_off - abandoning the pending
   * request is the safe side, and the hard invariant still applies. */
- uint32_t wl=__sync_fetch_and_add(&a->wireless_leases,0);
+ wsa_lock(a);
+ uint32_t wl=a->wireless_leases;
  if(wl){
-  __sync_add_and_fetch(&a->wireless_force_close_releases,wl);
-  __sync_lock_test_and_set(&a->wireless_leases,0);
+  a->wireless_force_close_releases+=wl;
+  a->wireless_leases=0;
  }
  a->poweroff_pending=0;
+ wsa_unlock(a);
  WSA_HOOK(8);
  int cleanup=cleanup_resources(a);
  if(cleanup){
