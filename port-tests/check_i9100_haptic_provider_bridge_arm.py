@@ -136,7 +136,7 @@ def verify_report(path):
     checks[kind+'_object_valid_recomputed']=object_validation(u.get('object','/missing')).get('valid')
    else:
     psyms=arm.macho_symbols(u.get('object','/missing')).get('symbols',[]) if Path(u.get('object','/missing')).is_file() else []
-    checks[kind+'_object_valid_recomputed']=bool(psyms) and any(x['name']=='_i9100_haptic_provider_bridge_boot' and not x.get('defined') for x in psyms) and any(x['name'].startswith('__ZN11AppleARMPE5start') and x.get('defined') for x in psyms)
+    checks[kind+'_object_valid_recomputed']=bool(psyms) and any(x['name']=='_i9100_haptic_provider_bridge_boot' and not x.get('defined') for x in psyms) and any(x['name'].startswith('__ZN10AppleARMPE5start') and x.get('defined') for x in psyms)
    for snapname,dkey in [('before_snapshot','prescan_depfile'),('after_snapshot','depfile')]:
     rr=dep_recheck(u.get(snapname,{}),u.get(dkey,'/missing'),u.get('compile_cwd','/'))
     checks[kind+'_'+snapname+'_rawdep_keys']=rr['keys_equal'] and rr['raw_unique_count']==rr['report_count'] and not rr['errors']
@@ -293,7 +293,7 @@ def main(argv=None):
   units['staged-pe']=arm.compile_one('staged-pe',pe_src,'iokit/IOS7I9100SDMMC.cpo',objects/'AppleARMPE_staged.cpp.cpo',logs,cwd,env,depcopy,gc,stage)
   pe_syms=arm.macho_symbols(units['staged-pe']['object']).get('symbols',[]) if Path(units['staged-pe']['object']).is_file() else []
   boot_ref=any(x['name']=='_i9100_haptic_provider_bridge_boot' and not x.get('defined') for x in pe_syms)
-  pe_start=any(x['name'].startswith('__ZN11AppleARMPE5start') and x.get('defined') for x in pe_syms)
+  pe_start=any(x['name'].startswith('__ZN10AppleARMPE5start') and x.get('defined') for x in pe_syms)
   units['staged-pe']['object_validation']={'valid':bool(boot_ref and pe_start),'boot_call_referenced':boot_ref,'pe_start_defined':pe_start}
   if units['staged-pe']['object_validation'].get('valid') and not units['staged-pe']['compile']['rc'] and not units['staged-pe']['prescan']['rc']:
    units['staged-pe']['ok']=True
