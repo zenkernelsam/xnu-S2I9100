@@ -16,7 +16,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import check_i9100_audio_bridge_pe_arm as arm
 
 ROOT=Path('/root/i9100d')
-WT=Path('/mnt/d/Desktop/Git/i9100-wt-peripherals/xnu-S2I9100')
+WT=Path('/mnt/d/Desktop/Git/ios-samsung-i9100/_worktrees/peripherals/xnu-S2I9100')
 PLATFORM=WT/'iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform'
 BUILD=ROOT/'xnu-S2I9100/BUILD/obj/RELEASE_ARM_EXYNOS4210_I9100'
 TEMPLATE=ROOT/'xnu-S2I9100/out/automation/control-20261123-030423/compile-commands.json'
