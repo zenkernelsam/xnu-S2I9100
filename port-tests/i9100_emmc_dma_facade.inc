@@ -5,8 +5,11 @@
 #include <mach/vm_param.h>
 #include <vm/pmap.h>
 #include "i9100_dma_native.h"
-static uint8_t dma_model_memory[32768] __attribute__((aligned(4096)));
-static uint32_t dma_model_ptes[8],dma_model_linear[8];
+/* R192 note: 64KiB backing - the modem platform owner composes the full
+ * 7-layer chain (ehci descriptors+data windows plus enum, broker and
+ * sipc4 rings) in one session; single-layer suites never exceeded 32K. */
+static uint8_t dma_model_memory[65536] __attribute__((aligned(4096)));
+static uint32_t dma_model_ptes[16],dma_model_linear[16];
 static unsigned dma_model_next,dma_model_descriptors,dma_model_prepared,dma_model_bad_alias,dma_model_barriers;
 void OSMemoryBarrier(){dma_model_barriers++;}
 IOBufferMemoryDescriptor *IOBufferMemoryDescriptor::withOptions(unsigned options,size_t bytes,size_t alignment)
@@ -23,14 +26,18 @@ IOReturn IOBufferMemoryDescriptor::complete(unsigned direction)
 addr64_t IOBufferMemoryDescriptor::getPhysicalSegment(unsigned offset,IOByteCount *span)
 {assert(!offset&&prepared);*span=bytes;return pa;}
 void *IOBufferMemoryDescriptor::getBytesNoCopy(){return data;}
-void IOBufferMemoryDescriptor::release(){assert(!prepared&&dma_model_descriptors);dma_model_descriptors--;delete this;}
+void IOBufferMemoryDescriptor::release(){assert(!prepared&&dma_model_descriptors);dma_model_descriptors--;delete this;
+ /* R192 note: the owner lifecycle suites repeat start/stop cycles within one
+  * scenario; the bump arena is fully free exactly when the last descriptor
+  * goes away, so the next session may reuse it from the base. */
+ if(!dma_model_descriptors)dma_model_next=0;}
 extern "C" {
 unsigned long gPhysBase=0x40000000U,gVirtBase=0x80000000U;
 pmap_t kernel_pmap=(void *)1;
 void pmap_set_cache_attributes(ppnum_t page,unsigned flags)
 {
  assert(flags==(VM_MEM_COHERENT|VM_MEM_NOT_CACHEABLE|VM_MEM_GUARDED));
- unsigned index=page-(0x46000000U>>12);assert(index<8);
+ unsigned index=page-(0x46000000U>>12);assert(index<16);
  dma_model_ptes[index]=(page<<12)|2U|0x40U;dma_model_linear[index]=(page<<12)|2U|(dma_model_bad_alias?0U:0x40U);
 }
 vm_offset_t pmap_pte(pmap_t pmap,vm_offset_t va)
