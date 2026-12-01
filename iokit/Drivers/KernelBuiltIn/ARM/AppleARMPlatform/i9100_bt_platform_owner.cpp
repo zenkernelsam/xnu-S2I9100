@@ -28,6 +28,7 @@ struct i9100_bt_platform_owner {
  uint32_t platform_retained,evidence_pinned,parent_borrowed;
  uint32_t share_acquired,bt_powered,worker_created,worker_started;
  uint32_t close_stage;
+ volatile uint32_t op_busy,worker_reads;
  int32_t error,cleanup_error;
  uint32_t bounded_refusals,missing_hcd_refusals,missing_baud_refusals,missing_lpo_refusals;
  uint32_t unexpected_frames;
@@ -213,24 +214,28 @@ int i9100_bt_platform_owner_start(struct i9100_bt_platform_owner_handle *h)
  int e=0;
  struct i9100_bt_platform_owner *a=qualify(h,&e);
  if(!a){admission_end();return e;}
- if(a->phase==I9100_BT_OWNER_PHASE_LIVE){admission_end();return 0;}
- if(a->phase!=I9100_BT_OWNER_PHASE_BOUND){admission_end();return I9100_BT_OWNER_OWNER;}
+ if(!__sync_bool_compare_and_swap(&a->op_busy,0U,1U)){admission_end();return I9100_BT_OWNER_BUSY;}
+ if(a->phase==I9100_BT_OWNER_PHASE_LIVE){__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return 0;}
+ if(a->phase!=I9100_BT_OWNER_PHASE_BOUND){__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_OWNER;}
  /* bounded refusals: no reviewed controller firmware, no verified baud or
   * clock, no LPO declaration - the owner refuses rather than derives. */
  if(!a->claims.board_data_reviewed||!a->evidence.hcd||!a->evidence.hcd_bytes||
    a->evidence.hcd_bytes>I9100_BT_HCD_MAX){
   __sync_add_and_fetch(&a->bounded_refusals,1U);
   __sync_add_and_fetch(&a->missing_hcd_refusals,1U);
+  __sync_lock_test_and_set(&a->op_busy,0U);
   admission_end();return I9100_BT_OWNER_REFUSED;
  }
  if(!a->claims.verified_uart_clock_hz||!a->claims.baud){
   __sync_add_and_fetch(&a->bounded_refusals,1U);
   __sync_add_and_fetch(&a->missing_baud_refusals,1U);
+  __sync_lock_test_and_set(&a->op_busy,0U);
   admission_end();return I9100_BT_OWNER_REFUSED;
  }
  if(a->claims.lpo_declared!=1){
   __sync_add_and_fetch(&a->bounded_refusals,1U);
   __sync_add_and_fetch(&a->missing_lpo_refusals,1U);
+  __sync_lock_test_and_set(&a->op_busy,0U);
   admission_end();return I9100_BT_OWNER_REFUSED;
  }
  /* acquire the shared radio domain: the first acquirer takes the single
@@ -239,7 +244,7 @@ int i9100_bt_platform_owner_start(struct i9100_bt_platform_owner_handle *h)
   * calls - the admission hold is the lifecycle guard. */
  e=i9100_radio_share_acquire(1,(struct i9100_peripheral_native *)a->parent_hold.context,
    &a->evidence.supply,(int)a->claims.eur_u1_verified,a->evidence.wsa,&a->share);
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_PROVIDER;}
+ if(e){remember_error(a,e);__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_PROVIDER;}
  a->share_acquired=1;
  BT_HOOK(6);
  struct i9100_bt_worker_profile profile;
@@ -260,13 +265,13 @@ int i9100_bt_platform_owner_start(struct i9100_bt_platform_owner_handle *h)
  profile.allow_baud_change=0;
  struct i9100_radio_native *radio=0;
  e=i9100_radio_share_radio(a->share,&radio);
- if(e){remember_error(a,e);admission_end();return e;}
+ if(e){remember_error(a,e);goto start_fail;}
  /* hold the BT role power before the host open (worker create opens the
   * UART exactly once per physical power generation); power is released only
   * after the worker is destroyed. Power-on is a blocking sequence, so it
   * runs outside any lock - the admission hold is the lifecycle guard. */
  e=i9100_radio_native_set_power(radio,I9100_RADIO_BT,1);
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_PROVIDER;}
+ if(e){remember_error(a,e);e=I9100_BT_OWNER_PROVIDER;goto start_fail;}
  a->radio=radio;
  a->bt_powered=1;
  /* integrity uses the kernel BCM firmware sha256 primitive; the output
@@ -279,16 +284,31 @@ int i9100_bt_platform_owner_start(struct i9100_bt_platform_owner_handle *h)
  output.cookie=a;output.receive=bt_owner_unexpected_frame;
  a->unexpected_frames=0;
  e=i9100_bt_worker_create(1,radio,&profile,a->evidence.hcd,a->evidence.hcd_bytes,&integrity,&output,&a->worker);
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_PROVIDER;}
+ if(e){remember_error(a,e);e=I9100_BT_OWNER_PROVIDER;goto start_fail;}
  a->worker_created=1;
  BT_HOOK(7);
  e=i9100_bt_worker_start(a->worker);
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_IO;}
+ if(e){remember_error(a,e);e=I9100_BT_OWNER_IO;goto start_fail;}
  a->worker_started=1;
  a->phase=I9100_BT_OWNER_PHASE_LIVE;
  BT_HOOK(8);
+ __sync_lock_test_and_set(&a->op_busy,0U);
  admission_end();
  return 0;
+start_fail:
+ if(a->worker_created){
+  (void)i9100_bt_worker_destroy(&a->worker);
+  if(!a->worker)a->worker_created=0;
+ }
+ if(a->bt_powered&&a->radio){
+  if(!i9100_radio_native_set_power(a->radio,I9100_RADIO_BT,0)){a->bt_powered=0;a->radio=0;}
+ }
+ if(a->share_acquired&&a->share){
+  if(!i9100_radio_share_release(&a->share))a->share_acquired=0;
+ }
+ __sync_lock_test_and_set(&a->op_busy,0U);
+ admission_end();
+ return e;
 }
 
 int i9100_bt_platform_owner_stop(struct i9100_bt_platform_owner_handle *h)
@@ -297,24 +317,35 @@ int i9100_bt_platform_owner_stop(struct i9100_bt_platform_owner_handle *h)
  int e=0;
  struct i9100_bt_platform_owner *a=qualify(h,&e);
  if(!a){admission_end();return e;}
- if(a->phase!=I9100_BT_OWNER_PHASE_LIVE||!a->worker_started){admission_end();return I9100_BT_OWNER_OWNER;}
+ if(!__sync_bool_compare_and_swap(&a->op_busy,0U,1U)){admission_end();return I9100_BT_OWNER_BUSY;}
+ if(a->phase!=I9100_BT_OWNER_PHASE_LIVE||!a->worker_started){
+  __sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_OWNER;
+ }
  /* stop is a full quiesce back to BOUND, not a pause: the radio-native
   * contract permits exactly one UART open epoch per physical BT power
   * generation, so a restart requires a fresh power generation. The stop
   * therefore destroys the host (worker) strictly before releasing the
-  * role power, mirroring the close order; start rebuilds both. */
+  * role power and shared radio domain, mirroring the close order; start
+  * rebuilds them cleanly without leaking a share handle. */
  e=i9100_bt_worker_stop(a->worker);
  a->worker_started=0;
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_IO;}
+ if(e){remember_error(a,e);__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_IO;}
+ __sync_lock_test_and_set(&a->worker_created,0U);
+ for(unsigned spin=0;spin<1000000U&&__sync_fetch_and_add(&a->worker_reads,0);spin++);
  e=i9100_bt_worker_destroy(&a->worker);
- if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_IO;}
- a->worker_created=0;
+ if(e){if(a->worker)__sync_lock_test_and_set(&a->worker_created,1U);remember_error(a,e);__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_IO;}
  if(a->bt_powered){
   e=i9100_radio_native_set_power(a->radio,I9100_RADIO_BT,0);
-  if(e){remember_error(a,e);admission_end();return I9100_BT_OWNER_IO;}
+  if(e){remember_error(a,e);__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_IO;}
   a->bt_powered=0;a->radio=0;
  }
+ if(a->share_acquired){
+  e=i9100_radio_share_release(&a->share);
+  if(e){remember_error(a,e);__sync_lock_test_and_set(&a->op_busy,0U);admission_end();return I9100_BT_OWNER_IO;}
+  a->share_acquired=0;
+ }
  a->phase=I9100_BT_OWNER_PHASE_BOUND;
+ __sync_lock_test_and_set(&a->op_busy,0U);
  admission_end();
  return 0;
 }
@@ -338,8 +369,10 @@ int i9100_bt_platform_owner_status(struct i9100_bt_platform_owner_handle *h,stru
  s->missing_lpo_refusals=a->missing_lpo_refusals;
  s->error=a->error;
  s->cleanup_error=a->cleanup_error;
- if(a->worker_created&&a->worker)
+ __sync_add_and_fetch(&a->worker_reads,1U);
+ if(__sync_fetch_and_add(&a->worker_created,0)&&a->worker)
   i9100_bt_worker_status(a->worker,&s->worker);
+ __sync_sub_and_fetch(&a->worker_reads,1U);
  s->boot_ready=s->worker.ready;
  s->boot_fault=s->worker.fault;
  admission_end();
@@ -363,10 +396,11 @@ int i9100_bt_platform_owner_close(struct i9100_bt_platform_owner_handle *h)
    return I9100_BT_OWNER_BUSY;
   restore=RES_FAILED;
  }else return I9100_BT_OWNER_BUSY;
+ uint32_t prev_phase=a->phase;
  a->phase=I9100_BT_OWNER_PHASE_CLOSING;
  for(unsigned spin=0;spin<1000000U&&__sync_fetch_and_add(&admission_holds,0);spin++);
  if(__sync_fetch_and_add(&admission_holds,0)){
-  a->phase=restore==RES_LIVE?I9100_BT_OWNER_PHASE_LIVE:I9100_BT_OWNER_PHASE_FAILED;
+  a->phase=prev_phase;
   __sync_lock_test_and_set(&reservation_state,restore);
   return I9100_BT_OWNER_BUSY;
  }

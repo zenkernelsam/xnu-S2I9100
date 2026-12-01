@@ -224,6 +224,21 @@ static void s_start_stop_lifecycle()
  assert(!i9100_bt_platform_owner_stop(&h));
  assert(!i9100_bt_platform_owner_status(&h,&st));
  assert(st.phase==I9100_BT_OWNER_PHASE_BOUND);
+ assert(!st.radio_shared&&!st.worker_created&&!st.worker_started);
+ /* stop->start cycle regression: a full quiesce releases the share, power and
+  * worker, and the restart recomposes all of them across a fresh power
+  * generation - twice, so a leaked share handle or power generation would
+  * surface as a bounded error rather than silent debt. */
+ for(unsigned cycle=0;cycle<2U;cycle++){
+  assert(!i9100_bt_platform_owner_start(&h));
+  assert(!i9100_bt_platform_owner_status(&h,&st));
+  assert(st.phase==I9100_BT_OWNER_PHASE_LIVE);
+  assert(st.radio_shared&&st.worker_created&&st.worker_started);
+  assert(!i9100_bt_platform_owner_stop(&h));
+  assert(!i9100_bt_platform_owner_status(&h,&st));
+  assert(st.phase==I9100_BT_OWNER_PHASE_BOUND);
+  assert(!st.radio_shared&&!st.worker_created&&!st.worker_started);
+ }
  int close_rc=i9100_bt_platform_owner_close(&h);
  if(close_rc){
   struct i9100_bt_owner_status ds={};
