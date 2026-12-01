@@ -21,7 +21,7 @@ PLATFORM=WT/'iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform'
 BUILD=ROOT/'xnu-S2I9100/BUILD/obj/RELEASE_ARM_EXYNOS4210_I9100'
 TEMPLATE=ROOT/'xnu-S2I9100/out/automation/control-20261123-030423/compile-commands.json'
 LINKFLAGS=ROOT/'xnu-S2I9100/out/automation/control-20261116-123700/link-flags.txt'
-R168_EVIDENCE=ROOT/'_relay/runs/devin-wave10-20261130/bt-arm-work-20261130T234821Z-166113/bt-arm-evidence.json'
+R168_EVIDENCE=ROOT/'_relay/runs/devin-wave10-20261130/bt-arm-work-20261201T022633Z-207347/bt-arm-evidence.json'
 WAVE2_MANIFEST=ROOT/'_relay/rounds/R186/task.json'
 WAVE2_OUTROOT=ROOT/'_relay/runs/devin-wave10-20261130'
 OWNER_CPP=PLATFORM/'i9100_bt_provider_bridge.cpp'
@@ -30,11 +30,11 @@ EXPECTED_OWNER_CPP='cd18dfdb9d2c19c9a64b3137e8ffe9ae0abafbacae313f247162b7d75a16
 EXPECTED_OWNER_H='2ef6e3220bf98dd512ed68bb3de9222df5523496015c87e9116d5bcc1c24b2b0'
 SHARE_CPP=PLATFORM/'i9100_radio_share.cpp'
 SHARE_H=PLATFORM/'i9100_radio_share.h'
-EXPECTED_SHARE_CPP='af17bf70eefc4bef1fd3fcbe1df9594adf08535e0347ba904ad2045f3acd396d'
+EXPECTED_SHARE_CPP='8f1ba3eb0fe1ea630d3e4a40b02af40381549d38a763208a27c1120ac9ebdb98'
 EXPECTED_SHARE_H='f4d6f318ff0fa1ebbae64fadd86a5be28836767f46e2433fcbc7428fce69a705'
 WSA_FROZEN=ROOT/'_relay/runs/devin-wave9b-20261130/wsa-arm-work-20261130T162805Z-55592/frozen-final/0887-i9100_wireless_supply_arbiter.cpp.cpo'
 EXPECTED_WSA_OBJECT='c104bad46817caf985cb8bd60457c873ba84dd6c22e31e8880f0fffe2fbdfbe2'
-EXPECTED_R168_KERNEL='6a281fd3d15c517c3ffbc15372afeffef1b6c9a11f1471e252c9f9b16e24d9a0'
+EXPECTED_R168_KERNEL='9aa84f4ebd8197c090648bf95408525a3f9a5b31ed2e4f84f0ab4c3a218380ed'
 REQUIRED_SCOPE={
  'iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_bt_provider_bridge.h',
  'iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_bt_provider_bridge.cpp',
@@ -64,7 +64,7 @@ def kernel_summary(path):
  m=arm.macho_symbols(path);syms=m.get('symbols',[])
  def anydef(n):return any(x['name']==n and x.get('function_defined') for x in syms)
  z=dict(m);z.pop('symbols',None)
- z.update(owner_defined={x:anydef(x) for x in OWNER_APIS},share_defined={x:anydef(x) for x in SHARE_APIS},worker_defined={x:anydef(x) for x in WORKER_APIS},
+ z.update(owner_defined={x:anydef(x) for x in OWNER_APIS},bt_owner_defined={x:anydef(x) for x in BT_OWNER_APIS},share_defined={x:anydef(x) for x in SHARE_APIS},worker_defined={x:anydef(x) for x in WORKER_APIS},
   native_defined={x:anydef(x) for x in NATIVE_APIS},bridge_defined={x:anydef(x) for x in arm.BRIDGE_APIS},
   pe_defined={x:anydef(x) for x in arm.PE_METHODS},
   host_hooks=sorted(x['name'] for x in syms for h in HOOKS if h in x['name']))
@@ -102,6 +102,8 @@ def verify_report(path):
   checks['compile_units_exact_owner']=isinstance(units,dict) and set(units)=={'bridge'}
   si=e.get('source_identity',{})
   checks['source_identity_exact']=sha(OWNER_CPP)==EXPECTED_OWNER_CPP and sha(OWNER_H)==EXPECTED_OWNER_H and sha(SHARE_CPP)==EXPECTED_SHARE_CPP and sha(SHARE_H)==EXPECTED_SHARE_H and si.get('owner_cpp_sha256')==EXPECTED_OWNER_CPP and si.get('owner_h_sha256')==EXPECTED_OWNER_H and si.get('share_cpp_sha256')==EXPECTED_SHARE_CPP and si.get('share_h_sha256')==EXPECTED_SHARE_H
+  checks['source_identity_matches_true']=all(si.get(k) is True for k in ('owner_cpp_match','owner_h_match','share_cpp_match','share_h_match'))
+  checks['source_identity_expected_consistent']=all(si.get(kk+'_expected')==v and si.get(kk+'_sha256')==v for kk,v in [('owner_cpp',EXPECTED_OWNER_CPP),('owner_h',EXPECTED_OWNER_H),('share_cpp',EXPECTED_SHARE_CPP),('share_h',EXPECTED_SHARE_H)])
   required={'kind','source','source_sha256','compile_cwd','template_object','command','prescan_command','prescan','compile','object','object_sha256','object_bytes','depfile','depfile_sha256','prescan_depfile','prescan_depfile_sha256','before_snapshot','after_snapshot','dependency_comparison','object_validation','ok'}
   checks['compile_unit_fields_complete']=all(isinstance(u,dict) and required<=set(u) for u in units.values()) if isinstance(units,dict) else False
   for kind,u in units.items():
@@ -129,8 +131,8 @@ def verify_report(path):
    try:srel,_x=arm.canonical_project_readonly(u.get('source','/missing'),u.get('compile_cwd','/'))
    except Exception:srel=None
    checks[kind+'_actual_source_in_rawdeps']=bool(srel and srel in u.get('before_snapshot',{}).get('dependencies',{}) and srel in u.get('after_snapshot',{}).get('dependencies',{}))
-   hits=[v for snap in ('before_snapshot','after_snapshot') for kk,v in u.get(snap,{}).get('dependencies',{}).items() if v.get('sha256')==EXPECTED_OWNER_H]
-   checks[kind+'_frozen_header_identity']=bool(hits) and all(v.get('sha256')==(EXPECTED_SHARE_H if kind=='share' else EXPECTED_OWNER_H) and sha(v.get('copy','/missing'))==v.get('copy_sha256')==(EXPECTED_SHARE_H if kind=='share' else EXPECTED_OWNER_H) for v in hits)
+   hits=[(kk,v) for snap in ('before_snapshot','after_snapshot') for kk,v in u.get(snap,{}).get('dependencies',{}).items() if kk.endswith('/i9100_bt_provider_bridge.h')]
+   checks[kind+'_frozen_header_identity']=bool(hits) and all(v.get('sha256')==(EXPECTED_SHARE_H if kind=='share' else EXPECTED_OWNER_H) and sha(v.get('copy','/missing'))==v.get('copy_sha256')==(EXPECTED_SHARE_H if kind=='share' else EXPECTED_OWNER_H) for kk,v in hits)
    checks[kind+'_object_sha']=sha(u.get('object','/missing'))==u.get('object_sha256')
    checks[kind+'_object_valid_recomputed']=object_validation(u.get('object','/missing'),kind).get('valid')
    for snapname,dkey in [('before_snapshot','prescan_depfile'),('after_snapshot','depfile')]:
@@ -154,21 +156,29 @@ def verify_report(path):
    bo=base['ordered_inputs']
    checks['baseline_order_preserved']=[x['index'] for x in ordered[:890]]==[x['index'] for x in bo]
    checks['baseline_input_hashes']=all(ordered[i]['sha256']==bo[i]['sha256'] for i in range(890))
+   try:
+    bksha=base.get('kernel_sha256')
+    checks['baseline_kernel_sha']=bool(bksha) and len(bksha)==64 and base.get('ordered_input_count')==890
+   except Exception:checks['baseline_kernel_sha']=False
    checks['wsa_slot_887']=ordered[887].get('replacement_kind')=='reused-wsa' and ordered[887]['index']==887 and ordered[887]['sha256']==EXPECTED_WSA_OBJECT
-   checks['bridge_object_in_slot']=sha(ordered[890]['frozen'])==units['bridge']['object_sha256']
+   checks['bridge_slot_890']=ordered[890].get('index')==890 and ordered[890].get('replacement_kind')=='new-bt-bridge' and ordered[890].get('baseline_match') is True and ordered[890].get('baseline_source') is None and sha(ordered[890]['frozen'])==units['bridge']['object_sha256']==ordered[890].get('sha256')
    checks['final_filelist_sha']=sha(l.get('final_filelist','/missing'))==l.get('final_filelist_sha256')
+   try:
+    flines=Path(l.get('final_filelist','/missing')).read_text().splitlines()
+    checks['final_filelist_lines_exact']=len(flines)==len(ordered) and all(flines[i].strip()==ordered[i].get('frozen_mnt') for i in range(len(ordered)))
+   except Exception:checks['final_filelist_lines_exact']=False
    flags=shlex.split(Path(ci['link-flags.txt']['copy']).read_text().strip().splitlines()[-1])
    uargs=[]
-   for sym in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS:uargs+=['-Wl,-u,'+sym]
+   for sym in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS+BT_OWNER_APIS:uargs+=['-Wl,-u,'+sym]
    expected_link=flags+uargs+['-filelist',mntify(l.get('final_filelist','/missing'))]+[x.get('frozen_mnt') for x in l.get('aux_inputs',[])]+['-o',mntify(l.get('kernel','/missing'))]
    checks['link_command_exact_frozen_template']=l.get('command')==expected_link
-   checks['link_explicit_retention_symbols']=all('-Wl,-u,'+x in (l.get('command') or []) for x in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS)
+   checks['link_explicit_retention_symbols']=all('-Wl,-u,'+x in (l.get('command') or []) for x in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS+BT_OWNER_APIS)
   except Exception as ex:
    checks['link_command_exact_frozen_template']=False;details['link_error']=repr(ex)
   kern=Path(l.get('kernel','/missing'));ks=kernel_summary(kern) if kern.is_file() else {}
   checks['kernel_sha']=kern.is_file() and sha(kern)==l.get('kernel_sha256')
   checks['kernel_macho_arm_executable']=bool(ks.get('macho32') and ks.get('parse_valid') and ks.get('cputype_arm12') and ks.get('filetype')==2)
-  for key,names in [('owner_defined',OWNER_APIS),('share_defined',SHARE_APIS),('worker_defined',WORKER_APIS),('native_defined',NATIVE_APIS),('bridge_defined',arm.BRIDGE_APIS),('pe_defined',arm.PE_METHODS)]:
+  for key,names in [('owner_defined',OWNER_APIS),('bt_owner_defined',BT_OWNER_APIS),('share_defined',SHARE_APIS),('worker_defined',WORKER_APIS),('native_defined',NATIVE_APIS),('bridge_defined',arm.BRIDGE_APIS),('pe_defined',arm.PE_METHODS)]:
    checks['kernel_'+key]=isinstance(ks.get(key),dict) and set(ks[key])==set(names) and all(ks[key].values())
   checks['kernel_no_host_hooks']=not ks.get('host_hooks')
   details['kernel_recomputed']={k:ks.get(k) for k in ('symbol_count','owner_defined','worker_defined','native_defined','host_hooks')}
@@ -306,7 +316,7 @@ def main(argv=None):
   flags=shlex.split((stage/'controls/link-flags.txt').read_text().strip().splitlines()[-1])
   kernel=out/'mach_kernel-btbridge.sys';auxargs=[x['frozen_mnt'] for x in aux]
   uargs=[]
-  for sym in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS:uargs+=['-Wl,-u,'+sym]
+  for sym in arm.BRIDGE_APIS+OWNER_APIS+SHARE_APIS+BT_OWNER_APIS:uargs+=['-Wl,-u,'+sym]
   linkcmd=flags+uargs+['-filelist',mntify(final_list)]+auxargs+['-o',mntify(kernel)]
   lr=run(linkcmd,BUILD,logs,'btbridge-comparison-link',env)
   ks=kernel_summary(kernel)
@@ -317,7 +327,7 @@ def main(argv=None):
    'run':lr,'kernel':str(kernel),'kernel_exists':kernel.exists(),'kernel_sha256':sha(kernel) if kernel.exists() else None,
    'kernel_bytes':kernel.stat().st_size if kernel.exists() else 0,'kernel_symbols':ks}
   okkern=bool(kernel.exists() and ks.get('macho32') and ks.get('parse_valid') and ks.get('cputype_arm12') and ks.get('filetype')==2
-   and all(ks.get('owner_defined',{}).values()) and all(ks.get('share_defined',{}).values()) and all(ks.get('worker_defined',{}).values()) and all(ks.get('native_defined',{}).values())
+   and all(ks.get('owner_defined',{}).values()) and all(ks.get('bt_owner_defined',{}).values()) and all(ks.get('share_defined',{}).values()) and all(ks.get('worker_defined',{}).values()) and all(ks.get('native_defined',{}).values())
    and all(ks.get('bridge_defined',{}).values()) and all(ks.get('pe_defined',{}).values()) and not ks.get('host_hooks'))
   if lr['rc'] or not kernel.exists() or len(ordered)!=891 or len(aux)!=2 or missing or not okkern:
    ev['violations'].append('comparison-link-validation')
