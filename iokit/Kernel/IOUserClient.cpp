@@ -80,8 +80,13 @@ static volatile UInt32 i9100_display_io_guard[3];
 static void i9100_display_io_note(IOUserClient *client, const IOExternalMethodArguments *args,
     IOReturn result, unsigned structureCapacity, unsigned scalarCapacity)
 {
+#if BOARD_CONFIG_EXYNOS4210_I9100
+    extern "C" int i9100_bootargs_xpcdiag_enabled(void);
+    if (__builtin_expect(!client || !args || !i9100_bootargs_xpcdiag_enabled(), 1)) return;
+#else
     int enabled = 0;
     if (!client || !args || !PE_parse_boot_argn("i9100xpcdiag", &enabled, sizeof(enabled)) || enabled != 1) return;
+#endif
     const char *klass = client->getMetaClass()->getClassName();
     char name[16] = {0}; proc_name(proc_selfpid(), name, sizeof(name));
     if (strcmp(name, "backboardd") && strcmp(name, "SpringBoard")) return;

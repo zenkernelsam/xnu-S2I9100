@@ -401,8 +401,13 @@ volatile uint32_t i9100_reboot_rpc_diag[1 + 16 * 12];
 #include "i9100_reboot_sender.h"
 static int i9100_xpc_boundary_enabled(void)
 {
+#if BOARD_CONFIG_EXYNOS4210_I9100
+    extern int i9100_bootargs_xpcdiag_enabled(void);
+    return i9100_bootargs_xpcdiag_enabled();
+#else
     int enabled = 0;
     return PE_parse_boot_argn("i9100xpcdiag", &enabled, sizeof(enabled)) && enabled == 1;
+#endif
 }
 void
 ios7i9100_reboot_rpc_note(ipc_kmsg_t kmsg)

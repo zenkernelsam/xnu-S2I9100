@@ -834,9 +834,9 @@ int ios7i9100_display_ready(void)
 
 int ios7i9100_display_render_size(uint32_t *width,uint32_t *height,uint32_t *row)
 {
- int canvas=0;
+ extern int i9100_bootargs_uicanvas_value(void);
  if(!width || !height || !row || !ios7i9100_display_ready())return 0;
- PE_parse_boot_argn("i9100uicanvas",&canvas,sizeof(canvas));
+ int canvas=i9100_bootargs_uicanvas_value();
  *width=canvas==360?360U:480U;*height=canvas==360?600U:800U;*row=*width*4U;
  return 1;
 }
@@ -866,10 +866,12 @@ int ios7i9100_display_present(const uint8_t *px, uint32_t bytes, uint32_t row,
     i9100_frame_performance.irq_delta = i9100_perf_last_ticks ?
         timer.irq_count - i9100_perf_last_irqs : 0;
     __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(i9100_frame_performance.sctlr));
-    vm_offset_t ram_pte = pmap_pte(kernel_pmap, (vm_offset_t)px);
-    vm_offset_t fb_pte = pmap_pte(kernel_pmap, (vm_offset_t)i9100_pixels);
-    i9100_frame_performance.ram_cache = ram_pte ? *(uint32_t *)ram_pte & 0x1ccU : 0;
-    i9100_frame_performance.fb_cache = fb_pte ? *(uint32_t *)fb_pte & 0x1ccU : 0;
+    if (i9100_perf_strip) {
+        vm_offset_t ram_pte = pmap_pte(kernel_pmap, (vm_offset_t)px);
+        vm_offset_t fb_pte = pmap_pte(kernel_pmap, (vm_offset_t)i9100_pixels);
+        i9100_frame_performance.ram_cache = ram_pte ? *(uint32_t *)ram_pte & 0x1ccU : 0;
+        i9100_frame_performance.fb_cache = fb_pte ? *(uint32_t *)fb_pte & 0x1ccU : 0;
+    }
     i9100_perf_last_ticks = began;
     i9100_irq_frame_tick=(uint32_t)began;i9100_irq_frame_seen=1;
     i9100_perf_last_irqs = timer.irq_count;

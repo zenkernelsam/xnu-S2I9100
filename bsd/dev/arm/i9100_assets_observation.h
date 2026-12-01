@@ -102,8 +102,13 @@ static void i9100_assets_note(proc_t p,unsigned code,void *arguments,
 {
     if(!p || !state || ml_at_interrupt_context() || !ml_get_interrupts_enabled() ||
        get_preemption_level()!=0)return;
+#if BOARD_CONFIG_EXYNOS4210_I9100
+    extern int i9100_bootargs_xpcdiag_enabled(void);
+    if(__builtin_expect(!i9100_bootargs_xpcdiag_enabled(), 1))return;
+#else
     int enabled=0;
     if(!PE_parse_boot_argn("i9100xpcdiag",&enabled,sizeof(enabled)) || enabled!=1)return;
+#endif
     unsigned actor=i9100_assets_name_match(p->p_comm),selected=0,extra=0,child=0,copy_error=0;
     char path[80]={0},policy[32]={0};size_t copied=0;user_addr_t target=0;
     /* SETEXEC posix_spawn can replace this context in-place. Its old user

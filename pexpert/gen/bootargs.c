@@ -28,6 +28,9 @@
  */
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
+#if BOARD_CONFIG_EXYNOS4210_I9100
+#include <pexpert/arm/i9100_bootargs_cache.h>
+#endif
 
 static boolean_t isargsep( char c);
 #if !CONFIG_EMBEDDED
@@ -65,8 +68,8 @@ PE_parse_boot_arg(
 }
 #endif
 
-boolean_t
-PE_parse_boot_argn(
+static boolean_t
+pe_parse_boot_argn_raw(
 	const char	*arg_string,
 	void		*arg_ptr,
 	int			max_len)
@@ -153,6 +156,113 @@ gotit:
 	}
 
 	return(arg_found);
+}
+
+#if BOARD_CONFIG_EXYNOS4210_I9100
+struct i9100_bootargs_cache_state i9100_bootargs_cache;
+static volatile uint32_t i9100_ba_lock;
+
+static const char *const i9100_ba_keys[I9100_BA_COUNT] = {
+	"i9100xpcdiag",
+	"i9100lsuitimeout",
+	"i9100hidabi",
+	"i9100uicanvas",
+	"i9100setupnative",
+	"i9100hidcadence",
+	"ios7lab_vmabi",
+	"i9100perf",
+	"i9100vafileevents",
+	"i9100audiolock",
+};
+
+static int
+i9100_ba_key_index(const char *arg_string)
+{
+	if (!arg_string || arg_string[0] != 'i') return -1;
+	if (arg_string[1] == '9') {
+		for (int k = 0; k < I9100_BA_COUNT; k++) {
+			if (k != I9100_BA_VMABI && strcmp(arg_string, i9100_ba_keys[k]) == 0)
+				return k;
+		}
+	} else if (arg_string[1] == 'o' && strcmp(arg_string, i9100_ba_keys[I9100_BA_VMABI]) == 0) {
+		return I9100_BA_VMABI;
+	}
+	return -1;
+}
+
+static void
+i9100_ba_ensure_ready(void)
+{
+	if (__builtin_expect(i9100_bootargs_cache.ready == 2U, 1))
+		return;
+	char *args = PE_boot_args();
+	if (!args || *args == '\0')
+		return;
+	while (!__sync_bool_compare_and_swap(&i9100_ba_lock, 0U, 1U)) {}
+	if (i9100_bootargs_cache.ready != 2U) {
+		uint32_t mask = 0;
+		for (int k = 0; k < I9100_BA_COUNT; k++) {
+			int v = 0;
+			if (pe_parse_boot_argn_raw(i9100_ba_keys[k], &v, sizeof(v))) {
+				mask |= (1U << k);
+				i9100_bootargs_cache.values[k] = v;
+			} else {
+				i9100_bootargs_cache.values[k] = 0;
+			}
+		}
+		i9100_bootargs_cache.present_mask = mask;
+		__sync_synchronize();
+		i9100_bootargs_cache.ready = 2U;
+	}
+	__sync_lock_test_and_set(&i9100_ba_lock, 0U);
+}
+
+int i9100_bootargs_xpcdiag_enabled(void)
+{
+	i9100_ba_ensure_ready();
+	if (__builtin_expect(i9100_bootargs_cache.ready != 2U, 0)) return 0;
+	return (i9100_bootargs_cache.present_mask & (1U << I9100_BA_XPCDIAG)) &&
+	       i9100_bootargs_cache.values[I9100_BA_XPCDIAG] == 1;
+}
+
+int i9100_bootargs_vmabi_enabled(void)
+{
+	i9100_ba_ensure_ready();
+	if (__builtin_expect(i9100_bootargs_cache.ready != 2U, 0)) return 1;
+	if (i9100_bootargs_cache.present_mask & (1U << I9100_BA_VMABI))
+		return i9100_bootargs_cache.values[I9100_BA_VMABI] == 1;
+	return 1;
+}
+
+int i9100_bootargs_uicanvas_value(void)
+{
+	i9100_ba_ensure_ready();
+	if (__builtin_expect(i9100_bootargs_cache.ready != 2U, 0)) return 0;
+	return (i9100_bootargs_cache.present_mask & (1U << I9100_BA_UICANVAS)) ?
+	       i9100_bootargs_cache.values[I9100_BA_UICANVAS] : 0;
+}
+#endif
+
+boolean_t
+PE_parse_boot_argn(
+	const char	*arg_string,
+	void		*arg_ptr,
+	int			max_len)
+{
+#if BOARD_CONFIG_EXYNOS4210_I9100
+	int idx = i9100_ba_key_index(arg_string);
+	if (__builtin_expect(idx >= 0, 1)) {
+		i9100_ba_ensure_ready();
+		if (__builtin_expect(i9100_bootargs_cache.ready == 2U, 1)) {
+			if (!(i9100_bootargs_cache.present_mask & (1U << idx)))
+				return FALSE;
+			if (arg_ptr && max_len > 0)
+				argnumcpy(i9100_bootargs_cache.values[idx], arg_ptr, max_len);
+			return TRUE;
+		}
+	}
+#endif
+	return pe_parse_boot_argn_raw(arg_string, arg_ptr, max_len);
 }
 
 static boolean_t
