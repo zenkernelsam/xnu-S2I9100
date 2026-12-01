@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Full allowlist matrix for the production exec native-layout rewrite (10L).
+"""Full allowlist matrix for the production exec native-layout rewrite (10L/Wave 12).
 
 Exercises the real bsd/dev/arm/i9100_setup_native_layout.h over every boundary
-of the five-application dual-factor (basename + exact 16-byte LC_UUID) table:
-Setup hits with or without the 360 canvas; Preferences/MobileNotes/Calculator/
-MobileCal hit only at i9100uicanvas=360 and rewrite CLASSIC=1 to '0';
-SpringBoard is rejected even with a genuine-looking UUID; wrong UUIDs, wrong
-names, duplicate CLASSIC keys, missing CLASSIC and already-native CLASSIC=0
-never edit the workspace. Diagnostics fields are pinned per case.
+of the three-application dual-factor (basename + exact 16-byte LC_UUID) table:
+Setup hits with or without the 360 canvas; Preferences/MobileNotes hit only at
+i9100uicanvas=360 and rewrite CLASSIC=1 to '0'; SpringBoard, Calculator, and
+MobileCal are rejected even with their real UUIDs at 360x600 (Wave 11 live F3/F4);
+wrong UUIDs, wrong names, duplicate CLASSIC keys, missing CLASSIC and
+already-native CLASSIC=0 never edit the workspace. Diagnostics fields are pinned
+per case.
 """
 import os,sys
 if os.environ.get('I9100_CPU_CAPPED')!='1':
@@ -40,15 +41,16 @@ static int PE_parse_boot_argn(const char *key,void *dest,int size){
 }
 #include "bsd/dev/arm/i9100_setup_native_layout.h"
 
-static const uint8_t uuids[5][16]={
+static const uint8_t uuids[3][16]={
  {0x58,0x0d,0xfd,0x1e,0xdb,0xd5,0x3d,0x33,0x84,0x4b,0xca,0x66,0x35,0xc0,0xb3,0xcd}, /* Setup */
  {0x6e,0x85,0xe1,0x69,0x5d,0xae,0x3b,0x05,0xaf,0x77,0xdd,0x6d,0x68,0xc0,0x88,0x99}, /* Preferences */
  {0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}, /* MobileNotes */
- {0x71,0xfc,0xdc,0x28,0x91,0xd4,0x3c,0x98,0xb5,0xe6,0xcf,0x9c,0xce,0x04,0x76,0xd5}, /* Calculator */
- {0xa6,0x2f,0xb3,0xb9,0x7a,0xd5,0x38,0x46,0x85,0xd1,0xc4,0x52,0x09,0x42,0x09,0x8e}, /* MobileCal */
 };
-static const char *names[5]={"Setup","Preferences","MobileNotes","Calculator","MobileCal"};
-static const int namelen[5]={5,11,11,10,9};
+static const char *names[3]={"Setup","Preferences","MobileNotes"};
+static const int namelen[3]={5,11,11};
+/* Real UUIDs for strictly excluded applications (SpringBoard + Wave 11 F3/F4). */
+static const uint8_t calculator_uuid[16]={0x71,0xfc,0xdc,0x28,0x91,0xd4,0x3c,0x98,0xb5,0xe6,0xcf,0x9c,0xce,0x04,0x76,0xd5};
+static const uint8_t mobilecal_uuid[16]={0xa6,0x2f,0xb3,0xb9,0x7a,0xd5,0x38,0x46,0x85,0xd1,0xc4,0x52,0x09,0x42,0x09,0x8e};
 /* genuine-looking SpringBoard uuid supplied for strict-exclusion proof */
 static const uint8_t springboard_uuid[16]={0xbd,0x1d,0x77,0xd1,0x54,0xef,0x3d,0xff,0xbb,0x53,0xd8,0x93,0x37,0xc8,0xa0,0x8f};
 
@@ -77,37 +79,39 @@ int main(void){
  const char *hit_in="HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0";
  const char *hit_out="HOME=/var/mobile\0CLASSIC=0\0PATH=/bin\0";
  /* every allowlisted application hits and rewrites at canvas 360 */
- for(int a=0;a<5;a++)run(names[a],namelen[a],uuids[a],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_out,1,1,0,0,0,360,1);
+ for(int a=0;a<3;a++)run(names[a],namelen[a],uuids[a],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_out,1,1,0,0,0,360,1);
  /* Setup is canvas-independent: absent key and non-360 both still hit */
  run("Setup",5,uuids[0],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_out,1,1,0,0,0,0,0);
  run("Setup",5,uuids[0],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_out,1,1,0,0,0,480,1);
- /* the four applications are rejected off-canvas: key absent, zero, non-360 */
- for(int a=1;a<5;a++){
+ /* Preferences & MobileNotes are rejected off-canvas: key absent, zero, non-360 */
+ for(int a=1;a<3;a++){
   run(names[a],namelen[a],uuids[a],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,0,0);
   run(names[a],namelen[a],uuids[a],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,480,1);
   run(names[a],namelen[a],uuids[a],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,359,1);
  }
- /* SpringBoard is strictly excluded even with a genuine-looking uuid */
+ /* SpringBoard, Calculator (F4), and MobileCal (F3) are strictly excluded */
  run("SpringBoard",11,springboard_uuid,hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
+ run("Calculator",10,calculator_uuid,hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
+ run("MobileCal",9,mobilecal_uuid,hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
  /* uuid mismatch rejects for every application (flip one byte) */
- for(int a=0;a<5;a++){
+ for(int a=0;a<3;a++){
   uint8_t bad[16];memcpy(bad,uuids[a],16);bad[7]^=1;
   run(names[a],namelen[a],bad,hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
  }
  /* same-length wrong basename rejects */
- run("CalculatoR",10,uuids[3],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
- run("MobileCaX",9,uuids[4],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
+ run("PreferenceX",11,uuids[1],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
+ run("MobileNoteX",11,uuids[2],hit_in,sizeof("HOME=/var/mobile\0CLASSIC=1\0PATH=/bin\0")-1,3,hit_in,0,0,0,0,0,360,1);
  /* duplicate CLASSIC keys: diag[8], workspace preserved */
- for(int a=0;a<5;a++)run(names[a],namelen[a],uuids[a],"CLASSIC=1\0CLASSIC=0\0",sizeof("CLASSIC=1\0CLASSIC=0\0")-1,2,"CLASSIC=1\0CLASSIC=0\0",0,1,0,0,1,360,1);
+ for(int a=0;a<3;a++)run(names[a],namelen[a],uuids[a],"CLASSIC=1\0CLASSIC=0\0",sizeof("CLASSIC=1\0CLASSIC=0\0")-1,2,"CLASSIC=1\0CLASSIC=0\0",0,1,0,0,1,360,1);
  /* missing CLASSIC: diag[4], unchanged; already CLASSIC=0: diag[5], unchanged */
- for(int a=0;a<5;a++){
+ for(int a=0;a<3;a++){
   run(names[a],namelen[a],uuids[a],"HOME=/var/mobile\0",sizeof("HOME=/var/mobile\0")-1,1,"HOME=/var/mobile\0",0,1,1,0,0,360,1);
   run(names[a],namelen[a],uuids[a],"CLASSIC=0\0",sizeof("CLASSIC=0\0")-1,1,"CLASSIC=0\0",0,1,0,1,0,360,1);
  }
  /* other values never edited */
- run("Calculator",10,uuids[3],"CLASSIC=2\0",sizeof("CLASSIC=2\0")-1,1,"CLASSIC=2\0",0,1,0,0,0,360,1);
- run("MobileCal",9,uuids[4],"CLASSIC=10\0",sizeof("CLASSIC=10\0")-1,1,"CLASSIC=10\0",0,1,0,0,0,360,1);
- printf("PASS %u allowlist matrix cases: five apps hit-at-360, Setup canvas-independent, SpringBoard strictly excluded, uuid/name mismatch, duplicate/missing/already-native boundaries\n",checks);
+ run("Preferences",11,uuids[1],"CLASSIC=2\0",sizeof("CLASSIC=2\0")-1,1,"CLASSIC=2\0",0,1,0,0,0,360,1);
+ run("MobileNotes",11,uuids[2],"CLASSIC=10\0",sizeof("CLASSIC=10\0")-1,1,"CLASSIC=10\0",0,1,0,0,0,360,1);
+ printf("PASS %u allowlist matrix cases: three apps hit-at-360, Setup canvas-independent, SpringBoard/Calculator/MobileCal strictly excluded, uuid/name mismatch, duplicate/missing/already-native boundaries\n",checks);
  return 0;
 }
 '''
@@ -117,5 +121,5 @@ for n,cmd in enumerate((['clang','-O1','-g','-Wall','-Wextra','-Werror','-fsanit
     r=subprocess.run(cmd,text=True,capture_output=True);(out/f'command-{n}.log').write_text(r.stdout+r.stderr)
     if r.returncode:print(r.stderr[-3000:],file=sys.stderr);r.check_returncode()
     if r.stdout:print(r.stdout.strip(),flush=True)
-(out/'result.json').write_text(json.dumps(dict(result='PASS',scope='production allowlist matrix over five applications; hardware not qualified'),indent=2)+'\n')
+(out/'result.json').write_text(json.dumps(dict(result='PASS',scope='production allowlist matrix over three applications (Calculator/MobileCal excluded post-Wave 11 live F3/F4); hardware not qualified'),indent=2)+'\n')
 print('EVIDENCE',out,flush=True)

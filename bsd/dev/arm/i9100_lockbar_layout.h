@@ -111,7 +111,8 @@ static inline void i9100_lockbar_layout_build_page(uint8_t *page,
 
 /* Diagnostic counters: [0]=schema(1), [1]=state(0=idle,1=installing,2=ok,3=failed),
  * [2]=pid, [3]=header, [4]=trampoline, [5]=dyld_slide, [6]=sb_slide,
- * [7]=kern_return, [8]=fail_step, [9]=rollback_err, [10]=installed_count. */
+ * [7]=kern_return, [8]=fail_step, [9]=rollback_err, [10]=installed_count,
+ * [11]=tui_header, [12]=dyld_image_count, [13]=tui_locate_mode, [14]=sb_uuid_ok. */
 volatile uint32_t i9100_lockbar_layout_diag[16]={1};
 static uint32_t i9100_lockbar_pending[4];
 static volatile UInt32 i9100_lockbar_guard;
@@ -144,6 +145,32 @@ static int i9100_lockbar_check_uuid(unsigned header,const uint8_t expected[16])
     return 0;
 }
 
+static unsigned i9100_lockbar_locate_tui(const uint32_t dyld[21],
+    unsigned dyld_slide,volatile uint32_t *d)
+{
+    static const char tui_path[]="/System/Library/PrivateFrameworks/TelephonyUI.framework/TelephonyUI";
+    unsigned guess=0x367f4000U+dyld_slide;
+    d[11]=0;d[12]=dyld[1];d[13]=0;
+    if(i9100_lockbar_check_uuid(guess,i9100_lockbar_tui_uuid)){
+        d[11]=guess;d[13]=1;return guess;
+    }
+    if(!dyld[1] || dyld[1]>1024 || dyld[2]<4096 || dyld[2]>0x40000000U-dyld[1]*12U){
+        d[13]=3;return 0;
+    }
+    for(unsigned idx=0;idx<dyld[1];idx++){
+        uint32_t img[3];
+        if(copyin(dyld[2]+idx*12U,img,sizeof(img))){d[13]=4;return 0;}
+        if(img[0]<4096 || img[0]>0x3ff00000U || (img[0]&4095U) ||
+           img[1]<4096 || img[1]>0x40000000U-sizeof(tui_path))continue;
+        char actual[sizeof(tui_path)];
+        if(copyin(img[1],actual,sizeof(actual)) || memcmp(actual,tui_path,sizeof(tui_path)))continue;
+        d[11]=img[0];
+        if(i9100_lockbar_check_uuid(img[0],i9100_lockbar_tui_uuid)){d[13]=2;return img[0];}
+        d[13]=5;return 0;
+    }
+    d[13]=6;return 0;
+}
+
 static void i9100_lockbar_layout_record(proc_t p,user_addr_t header)
 {
     if(!i9100_lockbar_is_springboard(p) || !i9100_lockbar_enabled() ||
@@ -172,7 +199,7 @@ int i9100_lockbar_layout_bootstrap(proc_t p,unsigned pc,unsigned cpsr)
     unsigned header=i9100_lockbar_pending[2];
     memset(i9100_lockbar_pending,0,sizeof(i9100_lockbar_pending));
     volatile uint32_t *d=i9100_lockbar_layout_diag;
-    d[1]=1;d[2]=(uint32_t)p->p_pid;d[3]=header;d[7]=d[8]=d[9]=0;
+    d[1]=1;d[2]=(uint32_t)p->p_pid;d[3]=header;d[7]=d[8]=d[9]=d[11]=d[12]=d[13]=d[14]=0;
     vm_map_t map=current_map();
     vm_map_offset_t address=4096;
     uint32_t dyld[21];
@@ -193,8 +220,10 @@ int i9100_lockbar_layout_bootstrap(proc_t p,unsigned pc,unsigned cpsr)
     unsigned sb_slide=header-0x1000U;
     if((dyld_slide&4095U) || dyld_slide>0x0375b000U || (sb_slide&4095U)){d[8]=3;goto failed;}
     d[5]=dyld_slide;d[6]=sb_slide;
-    if(!i9100_lockbar_check_uuid(header,i9100_lockbar_sb_uuid) ||
-       !i9100_lockbar_check_uuid(0x367f4000U+dyld_slide,i9100_lockbar_tui_uuid)){d[8]=4;goto failed;}
+    if(!i9100_lockbar_check_uuid(header,i9100_lockbar_sb_uuid)){d[8]=4;goto failed;}
+    d[14]=1;
+    unsigned tui_header=i9100_lockbar_locate_tui(dyld,dyld_slide,d);
+    if(!tui_header){d[8]=4;goto failed;}
     sites[0]=0x367fb298U+dyld_slide;
     sites[1]=0x0005c7d0U+sb_slide;
     sites[2]=0x000e072eU+sb_slide;

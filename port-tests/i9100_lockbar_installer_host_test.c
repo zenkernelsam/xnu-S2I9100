@@ -385,6 +385,42 @@ int main(void)
     uread(0x367fb298U, snap2, 8);
     CHECK("non-SpringBoard memory untouched", !memcmp(snap2, i9100_lockbar_orig1, 8));
 
+    /* ---- scenario 6: TUI header discovered via dyld infoArray ---------- */
+    reset_all();
+    /* Simulate live Wave 11 condition: 0x367f4000 is all zeros, while
+     * TelephonyUI's real Mach-O header lives at 0x367f5000 in infoArray. */
+    uint8_t zero_hdr[64];
+    memset(zero_hdr, 0, sizeof(zero_hdr));
+    uwrite(0x367f4000U, zero_hdr, sizeof(zero_hdr));
+    build_mach_header(0x367f5000U, i9100_lockbar_tui_uuid);
+    static const char tui_path[] = "/System/Library/PrivateFrameworks/TelephonyUI.framework/TelephonyUI";
+    uwrite(0x26000000U, tui_path, sizeof(tui_path));
+    uint8_t info_arr[24];
+    memset(info_arr, 0, sizeof(info_arr));
+    put32le(info_arr + 0, header);      /* entry 0: SpringBoard */
+    put32le(info_arr + 4, 0x26000800U); /* some other path */
+    uwrite(0x26000800U, "/Applications/SpringBoard.app/SpringBoard", 42);
+    put32le(info_arr + 12, 0x367f5000U);/* entry 1: TelephonyUI */
+    put32le(info_arr + 16, 0x26000000U);
+    uwrite(0x25001000U, info_arr, sizeof(info_arr));
+    uint8_t dyld_info[84];
+    memset(dyld_info, 0, sizeof(dyld_info));
+    put32le(dyld_info + 0, 14);         /* version */
+    put32le(dyld_info + 4, 2);          /* infoArrayCount */
+    put32le(dyld_info + 8, 0x25001000U);/* infoArray */
+    put32le(dyld_info + 80, 0);         /* dyld_slide */
+    uwrite(0x25000000U, dyld_info, sizeof(dyld_info));
+    i9100_lockbar_pending[0] = (uint32_t)sb_proc.p_pid;
+    i9100_lockbar_pending[1] = (uint32_t)(uintptr_t)sb_proc.task;
+    i9100_lockbar_pending[2] = header;
+    i9100_lockbar_pending[3] = (uint32_t)sb_proc.p_idversion;
+    rc = i9100_lockbar_layout_bootstrap(&sb_proc, 0x20001000, 16);
+    CHECK("infoArray rc=0", rc == 0);
+    CHECK("infoArray state ok", i9100_lockbar_layout_diag[1] == 2);
+    CHECK("infoArray tui_header recorded", i9100_lockbar_layout_diag[11] == 0x367f5000U);
+    CHECK("infoArray mode=2", i9100_lockbar_layout_diag[13] == 2);
+    CHECK("infoArray installed", i9100_lockbar_layout_diag[10] == 1);
+
     printf(failures ? "INSTALLER-FAIL %d\n" : "INSTALLER-PASS ALL\n", failures);
     return failures ? 1 : 0;
 }
