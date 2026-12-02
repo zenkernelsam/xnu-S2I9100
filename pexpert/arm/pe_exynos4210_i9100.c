@@ -158,6 +158,37 @@ int ios7leo_display_power(uint32_t state)
  __sync_synchronize();i9100_display_power_guard=0;return result;
 }
 static unsigned int i9100_fb_physical;
+/* Opt-in zero-copy scanout state (display_zc=0 by default: 100% legacy bcopy). */
+static unsigned int i9100_display_zc_enabled;
+static unsigned int i9100_scanout_pa;
+static unsigned int i9100_scanout_stride = 1920U;
+static volatile unsigned int i9100_zc_quarantined;
+static volatile unsigned int i9100_zc_presents;
+static volatile unsigned int i9100_zc_fallbacks;
+static volatile unsigned int i9100_zc_timeouts;
+
+static void i9100_fimd_program_win0_unlocked(uint32_t phys_addr, uint32_t stride)
+{
+ uint32_t offsize = (stride > 1920U) ? (stride - 1920U) : 0U;
+ *(volatile unsigned int *)(i9100_fimd_map + 0x34) = (1U << 10) | 1U;
+ *(volatile unsigned int *)(i9100_fimd_map + 0xA0) = phys_addr;
+ *(volatile unsigned int *)(i9100_fimd_map + 0xD0) = phys_addr + stride * 800U;
+ *(volatile unsigned int *)(i9100_fimd_map + 0x100) = 1920U | ((offsize & 0x1FFFU) << 13);
+ __asm__ volatile("dsb sy" ::: "memory");
+ *(volatile unsigned int *)(i9100_fimd_map + 0x34) = 1U;
+ __asm__ volatile("dsb sy" ::: "memory");
+ i9100_scanout_pa = phys_addr;
+ i9100_scanout_stride = stride;
+}
+
+static void i9100_fimd_restore_fb_locked(void)
+{
+ if (!i9100_fimd_map || !i9100_fb_physical) return;
+ if (i9100_scanout_pa == i9100_fb_physical && i9100_scanout_stride == 1920U) return;
+ boolean_t irq = ml_set_interrupts_enabled(FALSE);
+ i9100_fimd_program_win0_unlocked(i9100_fb_physical, 1920U);
+ ml_set_interrupts_enabled(irq);
+}
 static volatile unsigned int i9100_graphics_owner, i9100_fatal_active;
 static unsigned int i9100_stage;
 static volatile unsigned int i9100_console_count;
@@ -470,6 +501,9 @@ int ios7i9100_fatal_report(unsigned int cat, unsigned int cs,
     i9100_puts(" FAR="); i9100_puthex(far);
     i9100_puts(" FSR="); i9100_puthex(fsr);
     i9100_puts("\n");
+    if (i9100_fimd_map && i9100_fb_physical && i9100_scanout_pa != i9100_fb_physical) {
+        i9100_fimd_program_win0_unlocked(i9100_fb_physical, 1920U);
+    }
     if (i9100_fimd_map) *(volatile unsigned int *)(i9100_fimd_map + 0x1A4) = 3;
 
     return 1;
@@ -813,6 +847,7 @@ void ios7i9100_timer_observe(unsigned t,unsigned count,unsigned pc,unsigned cpsr
  if(!i9100_perf_strip)return;
  if(!i9100_irq_frame_seen ||
     i9100_panel_console_enabled || !i9100_pixels || i9100_fatal_active)return;
+ if(i9100_scanout_pa && i9100_scanout_pa != i9100_fb_physical)return;
  if(!i9100_status_text())return;
  __asm__ volatile("dsb sy" ::: "memory");
  if(i9100_fimd_map)*(volatile unsigned int *)(i9100_fimd_map+0x1a4)=3;
@@ -880,6 +915,7 @@ int ios7i9100_display_present(const uint8_t *px, uint32_t bytes, uint32_t row,
     *seq=i9100_graphics_seq++;
     if(!i9100_graphics_seq) i9100_graphics_seq=1;
     i9100_panel_console_enabled=0;
+    i9100_fimd_restore_fb_locked();
     if (i9100_fimd_map) {
         *(volatile unsigned int *)(i9100_fimd_map + 0x1A4) = 3;
     }
@@ -887,6 +923,65 @@ int ios7i9100_display_present(const uint8_t *px, uint32_t bytes, uint32_t row,
 }
 
 int ios7i9100_display_completed(uint64_t s){ return s && s<i9100_graphics_seq; }
+
+unsigned ios7i9100_display_zc_enabled(void)
+{
+    return (i9100_display_zc_enabled == 1U && !i9100_zc_quarantined) ? 1U : 0U;
+}
+
+void ios7i9100_display_zc_note_fallback(void)
+{
+    i9100_zc_fallbacks++;
+    i9100_fimd_restore_fb_locked();
+}
+
+int ios7i9100_display_present_phys(uint32_t phys_addr, uint32_t bytes,
+                                   uint32_t stride, uint32_t fmt, uint64_t *seq)
+{
+    uint32_t render_width = 0, render_height = 0, render_row = 0;
+    uint64_t footprint, start_ticks, timeout_ticks;
+    boolean_t irq;
+    int done = 0;
+
+    if (!seq || !i9100_display_zc_enabled || i9100_zc_quarantined) return 0;
+    if (!i9100_fimd_map || !ios7i9100_display_ready()) return 0;
+    if (ios7i9100_display_refresh_blocked() || i9100_display_power_guard) return 0;
+    if (fmt != 0x42475241U) return 0;
+    if (!ios7i9100_display_render_size(&render_width, &render_height, &render_row)) return 0;
+    if (render_width != 480U || render_height != 800U) return 0;
+    if (phys_addr < 0x40000000U || (phys_addr & 63U) != 0U) return 0;
+    if (stride < 1920U || (stride & 63U) != 0U || (stride - 1920U) > 8191U) return 0;
+    footprint = (uint64_t)stride * 800ULL;
+    if ((uint64_t)bytes < footprint) return 0;
+    if ((uint64_t)phys_addr + footprint > 0x80000000ULL) return 0;
+
+    irq = ml_set_interrupts_enabled(FALSE);
+    i9100_fimd_program_win0_unlocked(phys_addr, stride);
+    *(volatile unsigned int *)(i9100_fimd_map + 0x1A4) = 3;
+    __asm__ volatile("dsb sy" ::: "memory");
+    ml_set_interrupts_enabled(irq);
+
+    /* Bounded poll for I80 SWTRGCMD_I80 completion (50 ms at 24 MHz MCT = 1,200,000 ticks). */
+    start_ticks = I9100_get_timebase();
+    timeout_ticks = 1200000ULL;
+    for (;;) {
+        uint32_t trig = *(volatile unsigned int *)(i9100_fimd_map + 0x1A4);
+        if ((trig & 1U) == 0U) { done = 1; break; }
+        if ((I9100_get_timebase() - start_ticks) >= timeout_ticks) break;
+    }
+    if (!done) {
+        i9100_zc_timeouts++;
+        i9100_zc_quarantined = 1U;
+        i9100_fimd_restore_fb_locked();
+        return 0;
+    }
+
+    i9100_zc_presents++;
+    i9100_panel_console_enabled = 0;
+    *seq = i9100_graphics_seq++;
+    if (!i9100_graphics_seq) i9100_graphics_seq = 1;
+    return 1;
+}
 
 static int i9100_video_ok(const boot_args *a)
 {
@@ -1007,6 +1102,11 @@ void PE_init_SocSupport_stub(void)
     }
     (void)h;
     (void)PE_parse_boot_argn("i9100perf", &i9100_perf_strip, sizeof(i9100_perf_strip));
+    {
+        int zc = 0;
+        if (PE_parse_boot_argn("display_zc", &zc, sizeof(zc)) && zc == 1)
+            i9100_display_zc_enabled = 1U;
+    }
 
     fb=io_map_spec((vm_map_offset_t)i9100_fb_physical, 1536000, VM_WIMG_WTHRU);
     if(!fb) fb=ml_io_map(i9100_fb_physical, 1536000);
@@ -1087,6 +1187,8 @@ void PE_init_SocSupport_stub(void)
         *(volatile unsigned int *)(i9100_fimd_map + 0xA0) = i9100_fb_physical;
         *(volatile unsigned int *)(i9100_fimd_map + 0xD0) = i9100_fb_physical + 480 * 800 * 4;
         *(volatile unsigned int *)(i9100_fimd_map + 0x100) = (480 * 4) | (0 << 13);
+        i9100_scanout_pa = i9100_fb_physical;
+        i9100_scanout_stride = 1920U;
         *(volatile unsigned int *)(i9100_fimd_map + 0x40) = 0;
         *(volatile unsigned int *)(i9100_fimd_map + 0x44) = (479U << 11) | 799U;
         *(volatile unsigned int *)(i9100_fimd_map + 0x48) = 480 * 800;
