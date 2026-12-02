@@ -67,6 +67,7 @@ extern "C" mach_msg_return_t mach_msg_send_from_kernel_nonblocking(
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
 #include <pexpert/pexpert.h>
 #include <libkern/OSAtomic.h>
+extern "C" int i9100_bootargs_xpcdiag_enabled(void);
 /* Keep actual native surface/display call results separately from routine
  * traffic. The metadata never replaces a selector or its output. */
 volatile uint32_t i9100_framebuffer_io_diag[1+64*40];
@@ -80,8 +81,12 @@ static volatile UInt32 i9100_display_io_guard[3];
 static void i9100_display_io_note(IOUserClient *client, const IOExternalMethodArguments *args,
     IOReturn result, unsigned structureCapacity, unsigned scalarCapacity)
 {
+#if BOARD_CONFIG_EXYNOS4210_I9100
+    if (__builtin_expect(!client || !args || !i9100_bootargs_xpcdiag_enabled(), 1)) return;
+#else
     int enabled = 0;
     if (!client || !args || !PE_parse_boot_argn("i9100xpcdiag", &enabled, sizeof(enabled)) || enabled != 1) return;
+#endif
     const char *klass = client->getMetaClass()->getClassName();
     char name[16] = {0}; proc_name(proc_selfpid(), name, sizeof(name));
     if (strcmp(name, "backboardd") && strcmp(name, "SpringBoard")) return;

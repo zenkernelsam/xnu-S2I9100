@@ -8,17 +8,22 @@
 #include <pexpert/pexpert.h>
 #endif
 
+#if BOARD_CONFIG_EXYNOS4210_I9100
+/* Default ON for the iOS 7.1.2 userland. Passing ios7lab_vmabi=0
+ * switches the shared-region window, exec/execve quirks and the
+ * rpc guards back to the stock (iOS<=6-era) behaviour so the same
+ * kernel can A/B an iOS 6 rootfs. */
+#ifdef __cplusplus
+extern "C" int i9100_bootargs_vmabi_enabled(void);
+#else
+extern int i9100_bootargs_vmabi_enabled(void);
+#endif
+#endif
+
 static inline int ios7_compat_vmabi_enabled(void)
 {
 #if BOARD_CONFIG_EXYNOS4210_I9100
-    /* Default ON for the iOS 7.1.2 userland. Passing ios7lab_vmabi=0
-     * switches the shared-region window, exec/execve quirks and the
-     * rpc guards back to the stock (iOS<=6-era) behaviour so the same
-     * kernel can A/B an iOS 6 rootfs. */
-    int enabled;
-    if (PE_parse_boot_argn("ios7lab_vmabi", &enabled, sizeof(enabled)))
-        return enabled == 1;
-    return 1;
+    return i9100_bootargs_vmabi_enabled();
 #elif BOARD_CONFIG_QSD8250_LEO || BOARD_CONFIG_EXYNOS3475_J1XLTE
     return 1;
 #elif BOARD_CONFIG_ARMPBA8

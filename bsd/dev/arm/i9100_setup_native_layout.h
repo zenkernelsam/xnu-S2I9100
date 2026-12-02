@@ -17,15 +17,25 @@ static void i9100_setup_native_count(unsigned field)
 static void i9100_setup_native_layout(struct image_params *imgp,
     const uint8_t *uuid,unsigned pointer_size)
 {
-    static const uint8_t setup_uuid[16]={
-        0x58,0x0d,0xfd,0x1e,0xdb,0xd5,0x3d,0x33,
-        0x84,0x4b,0xca,0x66,0x35,0xc0,0xb3,0xcd};
-    static const uint8_t preferences_uuid[16]={
-        0x6e,0x85,0xe1,0x69,0x5d,0xae,0x3b,0x05,
-        0xaf,0x77,0xdd,0x6d,0x68,0xc0,0x88,0x99};
-    static const uint8_t notes_uuid[16]={
-        0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,
-        0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d};
+    struct i9100_native_layout_entry {
+        const char *name;
+        uint8_t name_len;
+        uint8_t require_360;
+        uint8_t uuid[16];
+    };
+    /* Dual-factor allowlist (basename + exact 16B Mach-O LC_UUID).
+     * SpringBoard is strictly excluded. Non-Setup apps require 360x600 canvas.
+     * Wave 12 (post-Wave 11 live F3/F4): Calculator (left-shifted 320pt keypad)
+     * and MobileCal (white top/bottom bar artwork at 360pt) removed until
+     * dedicated artwork/layout patches exist. */
+    static const struct i9100_native_layout_entry allowlist[]={
+        {"Setup",5,0,{0x58,0x0d,0xfd,0x1e,0xdb,0xd5,0x3d,0x33,
+                      0x84,0x4b,0xca,0x66,0x35,0xc0,0xb3,0xcd}},
+        {"Preferences",11,1,{0x6e,0x85,0xe1,0x69,0x5d,0xae,0x3b,0x05,
+                             0xaf,0x77,0xdd,0x6d,0x68,0xc0,0x88,0x99}},
+        {"MobileNotes",11,1,{0xc3,0x52,0x0e,0x7c,0x48,0x73,0x36,0x21,
+                             0x9b,0x0c,0x78,0xce,0xd2,0x68,0x18,0x5d}},
+    };
     int enabled=0,abi=0;
     if(!imgp || !uuid || pointer_size!=4 ||
        !PE_parse_boot_argn("i9100setupnative",&enabled,4) || enabled!=1 ||
@@ -33,19 +43,19 @@ static void i9100_setup_native_layout(struct image_params *imgp,
        !imgp->ip_ndp || !imgp->ip_ndp->ni_cnd.cn_nameptr)return;
 
     const struct componentname *component=&imgp->ip_ndp->ni_cnd;
-    if((component->cn_namelen==11 &&
-       !memcmp(component->cn_nameptr,"Preferences",11) &&
-       !memcmp(uuid,preferences_uuid,sizeof(preferences_uuid))) ||
-       (component->cn_namelen==11 &&
-        !memcmp(component->cn_nameptr,"MobileNotes",11) &&
-        !memcmp(uuid,notes_uuid,sizeof(notes_uuid)))){
-        /* Settings and Notes were both measured with a centered 320x480
-         * classic UIScreen over the 360x600 CADisplay. Size at launch. */
+    const struct i9100_native_layout_entry *matched=NULL;
+    for(unsigned i=0;i<sizeof(allowlist)/sizeof(allowlist[0]);i++){
+        if(component->cn_namelen==allowlist[i].name_len &&
+           !memcmp(component->cn_nameptr,allowlist[i].name,allowlist[i].name_len) &&
+           !memcmp(uuid,allowlist[i].uuid,sizeof(allowlist[i].uuid))){
+            matched=&allowlist[i];break;
+        }
+    }
+    if(!matched)return;
+    if(matched->require_360){
         int canvas=0;
         if(!PE_parse_boot_argn("i9100uicanvas",&canvas,4) || canvas!=360)return;
-    }else if(component->cn_namelen!=5 ||
-             memcmp(component->cn_nameptr,"Setup",5) ||
-             memcmp(uuid,setup_uuid,sizeof(setup_uuid)))return;
+    }
     i9100_setup_native_count(1);
     if(!imgp->ip_strings || !imgp->ip_endargv || !imgp->ip_endenvv || !imgp->ip_strendp ||
        imgp->ip_envc<0 || imgp->ip_envc>256 ||
