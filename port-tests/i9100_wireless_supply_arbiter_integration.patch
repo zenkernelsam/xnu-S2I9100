@@ -1,0 +1,37 @@
+--- /dev/null
++++ b/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_wireless_supply_arbiter_boot.c
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Staged integration replay artifact for the R184A wireless shared-supply
++ * arbiter. This file is NEVER compiled into any production kernel object
++ * list: it documents the exact single wiring point a future integrator
++ * would use, validated as a staged copy only. live AppleARMPE.cpp and
++ * files.arm remain untouched; the arbiter stays default OFF with zero
++ * allocation, zero callbacks and zero MMIO unless enabled==1 with a
++ * trusted evidence descriptor. */
++#include "i9100_wireless_supply_arbiter.h"
++
++/* One arbiter handle per platform boot, owned by the integrator. The
++ * integrator evidence descriptor (not shown: integrator-owned) carries
++ * the board claims: external_sd_present and lpo_declared must both be
++ * declared by the integrator or every wireless lease acquisition is a
++ * bounded refusal. The arbiter never derives either implicitly. */
++static struct i9100_wireless_supply_arbiter_handle i9100_wsa_boot_handle;
++
++/* Boot wiring point: after the single-authority peripheral parent exists
++ * and before any wireless client starts. Returns the arbiter open result
++ * verbatim; a nonzero result leaves zero side effects by contract. */
++int i9100_wireless_supply_arbiter_boot(IOService *platform,
++                                       const struct i9100_wsa_evidence *evidence)
++{
++	return i9100_wireless_supply_arbiter_open(1, platform, evidence,
++	                                          &i9100_wsa_boot_handle);
++}
++
++/* Wireless clients (future R184B/R185 owners) bind their start/stop to
++ * lease acquire/release on this handle. The hard invariant is entirely
++ * inside the arbiter: while any external-SD lease is outstanding, no
++ * wireless stop, crash, revoke or force-close path may increment the
++ * power-off count, and the integrator power_off hook runs at most once
++ * per live cycle strictly after every lease returns to zero. A closing
++ * arbiter never invokes power_off. */

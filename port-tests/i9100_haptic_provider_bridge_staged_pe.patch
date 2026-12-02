@@ -1,0 +1,18 @@
+Staged AppleARMPE caller patch — NEVER applied to live AppleARMPE.cpp/files.arm.
+The formal checker materializes this transformation inside its own source-stage
+tree only: AppleARMPE.cpp is copied verbatim and exactly one call site is added
+after the successful super::start(provider) + registerService() completion:
+
+    /* staged R182 caller: boot the registered haptic provider bridge through
+     * the platform expert. The bridge itself remains default-OFF — without a
+     * registered trusted provider and the i9100haptic boot-arg this is a
+     * bounded no-op. */
+    i9100_haptic_provider_bridge_boot(this);
+
+with the matching extern declaration at file head:
+
+    extern "C" int i9100_haptic_provider_bridge_boot(class IOService *);
+
+Rationale: the comparison kernel must prove the real caller composition links
+and the bridge boot entry resolves from the platform expert start path without
+touching production files. Retention of the seven bridge APIs stays explicit.
