@@ -107,6 +107,8 @@ static void i9100_setup_native_layout(struct image_params *imgp,
             {"SpringBoard",11},
             {"backboardd",10},
             {"Calculator",10},
+            {"MobilePhone",11},
+            {"MobilePhone~iphone",18},
         };
         if(!i9100_setup_native_canvas_ok())return;
         for(unsigned i=0;i<sizeof(denylist)/sizeof(denylist[0]);i++){
@@ -190,7 +192,7 @@ static int i9100_setup_native_disable_classic_prepare(proc_t p,unsigned pc,unsig
        !PE_parse_boot_argn("i9100hidabi",&abi,4) || abi!=6 ||
        !i9100_setup_native_canvas_ok())return 0;
     if(!strcmp(p->p_comm,"SpringBoard") || !strcmp(p->p_comm,"backboardd") ||
-       !strcmp(p->p_comm,"Calculator"))return 0;
+       !strcmp(p->p_comm,"Calculator") || !strcmp(p->p_comm,"MobilePhone"))return 0;
     task_dyld_info_data_t info={0};mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
     uint32_t dyld[21];
     if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||
@@ -287,7 +289,7 @@ static int i9100_global_keyboard_width_prepare(proc_t p,unsigned pc,unsigned cps
        !PE_parse_boot_argn("i9100hidabi",&abi,4) || abi!=6)return 0;
     if(!strcmp(p->p_comm,"backboardd") || !strcmp(p->p_comm,"launchd") ||
        !strcmp(p->p_comm,"mediaserverd") || !strcmp(p->p_comm,"Calculator") ||
-       !strcmp(p->p_comm,"MobileNotes"))return 0;
+       !strcmp(p->p_comm,"MobilePhone") || !strcmp(p->p_comm,"MobileNotes"))return 0;
     task_dyld_info_data_t info={0};mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
     uint32_t dyld[21];
     if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||

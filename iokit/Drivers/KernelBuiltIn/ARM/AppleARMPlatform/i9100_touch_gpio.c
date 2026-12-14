@@ -37,7 +37,7 @@ static int clock_high(struct i9100_touch_bus *b)
  unsigned n;
  release_line(b,SCL);
  for(n=0;n<b->io.poll_bound;n++) {
-  if(rd(b,0,A_DAT)&(1U<<SCL)){pause_us(b,5);return 0;}
+  if(rd(b,0,A_DAT)&(1U<<SCL)){pause_us(b,1);return 0;}
   pause_us(b,1);
  }
  return I9100_TOUCH_TIMEOUT;
@@ -45,8 +45,8 @@ static int clock_high(struct i9100_touch_bus *b)
 static int stop(struct i9100_touch_bus *b)
 {
  int rc;
- pull_low(b,SCL);pull_low(b,SDA);pause_us(b,5);
- rc=clock_high(b);release_line(b,SDA);pause_us(b,5);
+ pull_low(b,SCL);pull_low(b,SDA);pause_us(b,1);
+ rc=clock_high(b);release_line(b,SDA);pause_us(b,1);
  return rc;
 }
 static int recover(struct i9100_touch_bus *b)
@@ -63,10 +63,10 @@ static int recover(struct i9100_touch_bus *b)
 }
 static int start(struct i9100_touch_bus *b)
 {
- release_line(b,SDA);pause_us(b,5);
+ release_line(b,SDA);pause_us(b,1);
  if(clock_high(b))return I9100_TOUCH_TIMEOUT;
  if(!(rd(b,0,A_DAT)&(1U<<SDA)))return I9100_TOUCH_BUS;
- pull_low(b,SDA);pause_us(b,5);pull_low(b,SCL);pause_us(b,5);
+ pull_low(b,SDA);pause_us(b,1);pull_low(b,SCL);pause_us(b,1);
  return 0;
 }
 static int send(struct i9100_touch_bus *b,uint8_t value)
@@ -74,13 +74,13 @@ static int send(struct i9100_touch_bus *b,uint8_t value)
  int i,rc;
  for(i=7;i>=0;i--) {
   if(value&(1U<<i))release_line(b,SDA);else pull_low(b,SDA);
-  pause_us(b,5);rc=clock_high(b);if(rc)return rc;
-  pull_low(b,SCL);pause_us(b,5);
+  pause_us(b,1);rc=clock_high(b);if(rc)return rc;
+  pull_low(b,SCL);pause_us(b,1);
  }
- release_line(b,SDA);pause_us(b,5);
+ release_line(b,SDA);pause_us(b,1);
  rc=clock_high(b);if(rc)return rc;
  rc=(rd(b,0,A_DAT)&(1U<<SDA))?I9100_TOUCH_NACK:0;
- pull_low(b,SCL);pause_us(b,5);
+ pull_low(b,SCL);pause_us(b,1);
  return rc;
 }
 static int receive(struct i9100_touch_bus *b,uint8_t *value,int ack)
@@ -88,13 +88,13 @@ static int receive(struct i9100_touch_bus *b,uint8_t *value,int ack)
  unsigned i;uint8_t byte=0;int rc;
  release_line(b,SDA);
  for(i=0;i<8;i++) {
-  pause_us(b,5);rc=clock_high(b);if(rc)return rc;
+  pause_us(b,1);rc=clock_high(b);if(rc)return rc;
   byte=(uint8_t)((byte<<1)|!!(rd(b,0,A_DAT)&(1U<<SDA)));
-  pull_low(b,SCL);pause_us(b,5);
+  pull_low(b,SCL);pause_us(b,1);
  }
  if(ack)pull_low(b,SDA);else release_line(b,SDA);
- pause_us(b,5);rc=clock_high(b);if(rc)return rc;
- pull_low(b,SCL);pause_us(b,5);release_line(b,SDA);
+ pause_us(b,1);rc=clock_high(b);if(rc)return rc;
+ pull_low(b,SCL);pause_us(b,1);release_line(b,SDA);
  *value=byte;return 0;
 }
 static int begin_transfer(struct i9100_touch_bus *b,uint16_t reg,uint32_t bytes)

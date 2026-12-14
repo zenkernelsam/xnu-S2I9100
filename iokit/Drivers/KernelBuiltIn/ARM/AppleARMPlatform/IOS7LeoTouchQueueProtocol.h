@@ -30,7 +30,7 @@ static int leo_touch_queue_enqueue(volatile QueueWord *head,volatile QueueWord *
  typedef char LeoQueueWord32[(sizeof(QueueWord)==4)?1:-1];(void)sizeof(LeoQueueWord32);
  if(notificationFlags)*notificationFlags=0;
  if(!head || !tail || !queue || !data || !hooks || !hooks->barrier || !hooks->copy ||
-  !notificationFlags || capacity!=4096U ||
+  !notificationFlags || (capacity!=4096U && capacity!=16384U) ||
   (bytes!=204U && bytes!=52U && bytes!=224U && bytes!=56U))return 0;
  uint32_t h=*head,t=*tail,entry=bytes+4U;
  if(h>capacity || t>capacity || (h&3U) || (t&3U))return 0;

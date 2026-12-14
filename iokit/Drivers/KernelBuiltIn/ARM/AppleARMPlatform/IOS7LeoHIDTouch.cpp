@@ -118,8 +118,8 @@ public:
  UInt32 enqueueNotificationFlags(void) const {return lastEnqueueFlags;}
  bool portPresent(void) const {return notifyMsg && ((mach_msg_header_t *)notifyMsg)->msgh_remote_port!=MACH_PORT_NULL;}
  bool sane(void) const {
-  return dataQueue && dataQueue->queueSize==4096 &&
-   dataQueue->head<=4096 && dataQueue->tail<=4096 &&
+  return dataQueue && dataQueue->queueSize==16384 &&
+   dataQueue->head<=16384 && dataQueue->tail<=16384 &&
    !(dataQueue->head&3U) && !(dataQueue->tail&3U);
  }
  /* Only while the exclusive consumer is opening/closing under service lock. */
@@ -429,7 +429,7 @@ bool IOHIDEventService::publishProperties(void)
  setProperty("Manufacturer","HD2 legacy lab");
 #endif
  setProperty("VendorID",(unsigned long long)0,32);
- setProperty("ProductID",1,32);setProperty("QueueSize",4096,32);
+ setProperty("ProductID",1,32);setProperty("QueueSize",16384,32);
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
  /* This fixed20ms workloop has no ReportInterval setProperties contract.
   * iOS6 interprets that advertised property as per-client rate control;
@@ -469,7 +469,7 @@ bool IOHIDEventService::start(IOService *provider)
 #endif
  if(!IOService::start(provider))return false;
  lock=IOLockAlloc();queue=new IOS7LeoHIDQueue;
- if(!lock || !queue || !queue->initWithCapacity(4096))return false;
+ if(!lock || !queue || !queue->initWithCapacity(16384))return false;
  queueMemory=queue->getMemoryDescriptor();if(!queueMemory)return false;
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
  if(homeDevice){
@@ -772,7 +772,7 @@ void IOHIDEventService::poll(void)
  IOLockUnlock(lock); return;
 #else
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
- const unsigned batchLimit=16;
+ const unsigned batchLimit=8;
 #else
  const unsigned batchLimit=1;
 #endif
