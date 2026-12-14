@@ -1096,8 +1096,21 @@ IOReturn IOS7I9100Mali::handleV2BoOp(const i9100_mali_v2_bo_req_t *req,i9100_mal
     v2BoDescs[slot]->release();
     v2BoDescs[slot]=0;
    }
+   /* Wave 125B (P0-K1): Release Wave 122A/124A staging descriptor & page-PA array on
+    * BO_OP_DESTROY hot path to prevent permanent user-page pinning & kernel heap leak. */
+   if(v2BoSrcDescs[slot]){
+    v2BoSrcDescs[slot]->complete(kIODirectionInOut);
+    v2BoSrcDescs[slot]->release();
+    v2BoSrcDescs[slot]=0;
+   }
+   if(v2BoSrcPagePas[slot]){
+    IOFree(v2BoSrcPagePas[slot],v2BoSrcPageCount[slot]*sizeof(uint32_t));
+    v2BoSrcPagePas[slot]=0;
+   }
+   v2BoSrcPageCount[slot]=0;v2BoSrcInPageOff[slot]=0;v2BoSrcCopyBytes[slot]=0;
    v2BoHandles[slot]=0;v2BoWidths[slot]=0;v2BoHeights[slot]=0;
    v2BoStrides[slot]=0;v2BoPhys[slot]=0;v2BoGpuVas[slot]=0;
+   v2BoTexOffsets[slot]=0;
    v2BoSurfaceIds[slot]=0;v2BoAllocBytes[slot]=0;
    v2BoImported[slot]=false;v2BoScanoutNc[slot]=false;
    v2BoImportRefs[slot]=0;

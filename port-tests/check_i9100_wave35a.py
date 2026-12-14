@@ -335,9 +335,15 @@ static void test_classic_patch_and_layout(void) {
 
     g_setupnative = 2; g_hidabi = 6; g_uicanvas = 0; g_canvas320 = 1;
     memcpy(ws, in_env, len);
-    nd.ni_cnd.cn_nameptr = (char *)"Calculator"; nd.ni_cnd.cn_namelen = 10;
+    nd.ni_cnd.cn_nameptr = (char *)"Stocks"; nd.ni_cnd.cn_namelen = 6;
     i9100_setup_native_layout(&ip, any_uuid, 4);
     assert(memcmp(ws, out_env, len) == 0);
+
+    /* Wave 125B: Calculator uses hardcoded 320pt keypad and is denylisted back to Classic. */
+    memcpy(ws, in_env, len);
+    nd.ni_cnd.cn_nameptr = (char *)"Calculator"; nd.ni_cnd.cn_namelen = 10;
+    i9100_setup_native_layout(&ip, any_uuid, 4);
+    assert(memcmp(ws, in_env, len) == 0);
 
     memcpy(ws, in_env, len);
     nd.ni_cnd.cn_nameptr = (char *)"SpringBoard"; nd.ni_cnd.cn_namelen = 11;

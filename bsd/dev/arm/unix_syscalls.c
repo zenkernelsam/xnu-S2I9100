@@ -974,6 +974,7 @@ void unix_syscall(arm_saved_state_t * state)
         if(!error)error=i9100_notes_background_prepare(p,state->pc,state->cpsr);
         if(!error)error=i9100_cal_artwork_prepare(p,state->pc,state->cpsr);
         if(!error)error=i9100_setup_native_disable_classic_prepare(p,state->pc,state->cpsr);
+        if(!error)error=i9100_global_keyboard_width_prepare(p,state->pc,state->cpsr);
         if(!error)error=i9100_switcher_fix_prepare(p,state->pc,state->cpsr);
         if(error)psignal(p,SIGKILL);
     }

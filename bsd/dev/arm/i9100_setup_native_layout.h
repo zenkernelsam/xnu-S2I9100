@@ -106,6 +106,7 @@ static void i9100_setup_native_layout(struct image_params *imgp,
         } denylist[]={
             {"SpringBoard",11},
             {"backboardd",10},
+            {"Calculator",10},
         };
         if(!i9100_setup_native_canvas_ok())return;
         for(unsigned i=0;i<sizeof(denylist)/sizeof(denylist[0]);i++){
@@ -188,7 +189,8 @@ static int i9100_setup_native_disable_classic_prepare(proc_t p,unsigned pc,unsig
        !PE_parse_boot_argn("i9100setupnative",&enabled,4) || enabled<2 ||
        !PE_parse_boot_argn("i9100hidabi",&abi,4) || abi!=6 ||
        !i9100_setup_native_canvas_ok())return 0;
-    if(!strcmp(p->p_comm,"SpringBoard") || !strcmp(p->p_comm,"backboardd"))return 0;
+    if(!strcmp(p->p_comm,"SpringBoard") || !strcmp(p->p_comm,"backboardd") ||
+       !strcmp(p->p_comm,"Calculator"))return 0;
     task_dyld_info_data_t info={0};mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
     uint32_t dyld[21];
     if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||
@@ -204,6 +206,53 @@ static int i9100_setup_native_disable_classic_prepare(proc_t p,unsigned pc,unsig
     else if(rc==2)i9100_setup_native_count(10);
     else if(rc==-1)i9100_setup_native_count(11);
     else i9100_setup_native_count(12);
+    return 0;
+}
+/* Wave 125B: Global 360pt (720px) full-width portrait soft keyboard for SpringBoard
+ * (Spotlight) and all GUI apps on i9100uicanvas=360/720. Reuses the exact 3 verified
+ * UIKit float literals (0x32fa98f8, 0x3302f748, 0x3303b6cc: 320.0f -> 360.0f) with
+ * strict UIKit UUID + exact 0x43a00000U check and idempotent COW patching. */
+static int i9100_global_keyboard_width_prepare(proc_t p,unsigned pc,unsigned cpsr)
+{
+    static const uint32_t kb_sites[3]={0x32fa98f8U,0x3302f748U,0x3303b6ccU};
+    int canvas=0,abi=0;
+    if(!p || !p->task || (cpsr&31U)!=16 || pc<4096 || pc>=0x40000000U ||
+       current_task()!=p->task || current_map()!=get_task_map(p->task) ||
+       get_task_numacts(p->task)!=1 || ml_at_interrupt_context() ||
+       !ml_get_interrupts_enabled() || get_preemption_level()!=0 ||
+       !PE_parse_boot_argn("i9100uicanvas",&canvas,4) || (canvas!=360 && canvas!=720) ||
+       !PE_parse_boot_argn("i9100hidabi",&abi,4) || abi!=6)return 0;
+    if(!strcmp(p->p_comm,"backboardd") || !strcmp(p->p_comm,"launchd") ||
+       !strcmp(p->p_comm,"mediaserverd"))return 0;
+    task_dyld_info_data_t info={0};mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
+    uint32_t dyld[21];
+    if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||
+       count!=TASK_DYLD_INFO_COUNT || info.all_image_info_format!=TASK_DYLD_ALL_IMAGE_INFO_32 ||
+       info.all_image_info_addr<4096 || info.all_image_info_addr>0x3fffffacU ||
+       info.all_image_info_size<84 || copyin(info.all_image_info_addr,dyld,84) ||
+       dyld[0]<12 || dyld[0]>15 || (dyld[20]&4095U) || dyld[20]>0x0375b000U)return 0;
+    uint32_t slide=dyld[20];
+    if(!i9100_classic_match_uikit_uuid(0x32f2f000U+slide))return 0;
+    uint32_t cur[3],sites[3];unsigned already=0;
+    for(unsigned n=0;n<3;n++){
+        sites[n]=kb_sites[n]+slide;
+        if(copyin(sites[n],&cur[n],4))return 0;
+        if(cur[n]==0x43b40000U)already++;
+        else if(cur[n]!=0x43a00000U)return 0;
+    }
+    if(already==3)return 0;
+    const uint32_t val360=0x43b40000U,val320=0x43a00000U;
+    unsigned touched=0;
+    for(unsigned n=0;n<3;n++){
+        if(cur[n]==val360)continue;
+        if(i9100_classic_kwrite4(current_map(),sites[n],&val360)){
+            for(unsigned r=0;r<3;r++)if(touched&(1U<<r))
+                (void)i9100_classic_kwrite4(current_map(),sites[r],&val320);
+            return 0;
+        }
+        touched|=1U<<n;
+    }
+    i9100_setup_native_count(13);
     return 0;
 }
 #endif
