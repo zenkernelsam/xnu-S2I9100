@@ -1291,16 +1291,24 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
       !(cleanedSlotMask[(unsigned)s>>6]&(1ULL<<((unsigned)s&63U)))){
     cleanedSlotMask[(unsigned)s>>6]|=(1ULL<<((unsigned)s&63U));
     if(v2BoSrcCopyBytes[s]>0U && v2BoDescs[s] && v2BoSrcPagePas[s] && v2BoDescs[s]->getBytesNoCopy()){
+     /* Wave 124B: Only memcpy + clean_dcache when source pixels actually changed
+      * (eliminates redundant per-frame copy & cache flush for static UI icons/labels
+      * during Home Screen swipes while keeping dynamic glint animations 100% live). */
      uint8_t *stgDst=(uint8_t *)v2BoDescs[s]->getBytesNoCopy();
      uint32_t rem=v2BoSrcCopyBytes[s],srcOff=v2BoSrcInPageOff[s],dstOff=0U;
+     bool changed=false;
      for(uint32_t p=0;p<v2BoSrcPageCount[s] && rem>0U;p++){
       vm_offset_t kva=ml_static_ptovirt((vm_offset_t)v2BoSrcPagePas[s][p]);
       uint32_t take=I9100_MALI_PAGE_SIZE-srcOff;
       if(take>rem)take=rem;
-      if(kva)memcpy(stgDst+dstOff,(const uint8_t *)kva+srcOff,take);
+      if(kva && memcmp(stgDst+dstOff,(const uint8_t *)kva+srcOff,take)!=0){
+       memcpy(stgDst+dstOff,(const uint8_t *)kva+srcOff,take);
+       changed=true;
+      }
       dstOff+=take;rem-=take;srcOff=0U;
      }
-     clean_dcache_region((vm_offset_t)stgDst,v2BoSrcCopyBytes[s]);
+     if(changed)
+      clean_dcache_region((vm_offset_t)stgDst,v2BoSrcCopyBytes[s]);
     }else{
      uint32_t pages=v2BoAllocBytes[s]/I9100_MALI_PAGE_SIZE;
      for(uint32_t p=0;p<pages;p++){
