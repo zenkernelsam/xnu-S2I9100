@@ -79,7 +79,7 @@ static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsig
                     uint8_t *data,unsigned count,int writing)
 {
  if(!hw || !data || reg>255 || !count ||
-    (count>2 && !(count==7 && !fuel && slave==0x06U && reg==0x10U && !writing)) ||
+    (count>2 && !(count==7 && !fuel && slave==0x06U && reg==0x10U)) ||
     (fuel && writing) || slave>127)return 0;
  I9_POWER_READY(hw,return 0);
  struct i9100_power_bus_ticket shared={0};
@@ -208,6 +208,30 @@ done:
 }
 int i9100_power_rtc_seconds(void *hw,uint64_t *value)
 {return i9100_power_rtc_snapshot(hw,value,0);}
+/* Wave 125F: Write seconds since 2000-01-01 UTC to MAX8997 RTC @0x06 in binary
+ * 24-hour mode (CONTROL bit1=1, bit0=0), commit via UPDATE1 (0x04)=1 + 20ms
+ * settle, and verify by readback (<=2s skew). Preserves unrelated CONTROL bits. */
+int i9100_power_rtc_write_seconds(void *hw_ptr,uint64_t seconds_since_2000)
+{
+ struct i9100_power_hw *hw=(struct i9100_power_hw *)hw_ptr;
+ uint8_t data[7],control=0,pair[2],update=1U;
+ uint64_t verify=0;
+ if(!hw || !i9100_rtc_encode(seconds_since_2000,data))return 0;
+ if(!transfer(hw,0,0x06U,0x03U,&control,1,0))return 0;
+ if((control&3U)!=2U){
+  pair[0]=3U;
+  pair[1]=(uint8_t)((control&~3U)|2U);
+  if(!transfer(hw,0,0x06U,0x02U,pair,2,1))return 0;
+  if(!transfer(hw,0,0x06U,0x04U,&update,1,1))return 0;
+  I9_POWER_WAIT(hw,20000U,return 0);
+ }
+ if(!transfer(hw,0,0x06U,0x10U,data,7,1))return 0;
+ if(!transfer(hw,0,0x06U,0x04U,&update,1,1))return 0;
+ I9_POWER_WAIT(hw,20000U,return 0);
+ if(!i9100_power_rtc_seconds(hw,&verify))return 0;
+ if(verify<seconds_since_2000 || verify-seconds_since_2000>2ULL)return 0;
+ return 1;
+}
 unsigned i9100_power_revision(struct i9100_power_hw *hw)
 {
  /* Bootloader leaves revision straps as GPIO inputs; never change their mux. */

@@ -39,4 +39,45 @@ static inline int i9100_rtc_decode(const uint8_t data[7],unsigned control,uint64
  for(unsigned m=1;m<month;m++)days+=lengths[m-1U]+(m==2U && leap);
  days+=day-1U;*seconds=((days*24U+hour)*60U+minute)*60U+second;return 1;
 }
+/* Unix epoch offset for 2000-01-01 00:00:00 UTC (10957 days * 86400s). */
+#define I9100_RTC_UNIX_EPOCH_2000 946684800ULL
+/* Wave 125F: Encode seconds since 2000-01-01 00:00:00 UTC into MAX8997 RTC
+ * binary 24-hour 7-byte register layout (0x10..0x16). Supports 2000..2127. */
+static inline int i9100_rtc_encode(uint64_t seconds_since_2000,uint8_t data[7])
+{
+ if(!data || seconds_since_2000>4039286399ULL)return 0;
+ uint32_t s=(uint32_t)seconds_since_2000;
+ uint32_t days=s/86400U;
+ uint32_t rem=s%86400U;
+ uint32_t hour=rem/3600U;rem%=3600U;
+ uint32_t minute=rem/60U;
+ uint32_t second=rem%60U;
+ /* 2000-01-01 was Saturday (dow=6 in Sun=0..Sat=6). */
+ uint32_t dow=(days+6U)%7U;
+ uint32_t year=2000U;
+ for(;;){
+  uint32_t leap=(year%4U==0U && (year%100U!=0U || year%400U==0U))?1U:0U;
+  uint32_t ydays=365U+leap;
+  if(days<ydays)break;
+  days-=ydays;year++;
+  if(year>2127U)return 0;
+ }
+ const uint32_t lengths[12]={31,28,31,30,31,30,31,31,30,31,30,31};
+ uint32_t leap=(year%4U==0U && (year%100U!=0U || year%400U==0U))?1U:0U;
+ uint32_t month=1U;
+ for(;month<=12U;month++){
+  uint32_t mdays=lengths[month-1U]+((month==2U && leap)?1U:0U);
+  if(days<mdays)break;
+  days-=mdays;
+ }
+ if(month>12U)return 0;
+ data[0]=(uint8_t)second;
+ data[1]=(uint8_t)minute;
+ data[2]=(uint8_t)hour;
+ data[3]=(uint8_t)(1U<<dow);
+ data[4]=(uint8_t)month;
+ data[5]=(uint8_t)(year-2000U);
+ data[6]=(uint8_t)(days+1U);
+ return 1;
+}
 #endif

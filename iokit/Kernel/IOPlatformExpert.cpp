@@ -912,10 +912,22 @@ err:
 }
 
 
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+extern int i9100_rtc_get_unix_seconds(uint64_t *out_unix);
+extern int i9100_rtc_write_hw_unix_seconds(uint32_t unix_secs);
+#endif
+
 long PEGetGMTTimeOfDay(void)
 {
 	long	result = 0;
 
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+	{
+		uint64_t u = 0;
+		if (i9100_rtc_get_unix_seconds(&u))
+			return (long)(uint32_t)u;
+	}
+#endif
 	if( gIOPlatform)		result = gIOPlatform->getGMTTimeOfDay();
 
 	return (result);
@@ -923,6 +935,9 @@ long PEGetGMTTimeOfDay(void)
 
 void PESetGMTTimeOfDay(long secs)
 {
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+	(void)i9100_rtc_write_hw_unix_seconds((uint32_t)secs);
+#endif
     if( gIOPlatform)		gIOPlatform->setGMTTimeOfDay(secs);
 }
 

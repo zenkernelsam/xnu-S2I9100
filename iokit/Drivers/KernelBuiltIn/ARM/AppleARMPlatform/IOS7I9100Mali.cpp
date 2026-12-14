@@ -708,6 +708,14 @@ void IOS7I9100Mali::free(void)
    v2BoSrcPageCount[i]=0;v2BoSrcInPageOff[i]=0;v2BoSrcCopyBytes[i]=0;
    v2BoImported[i]=false;v2BoHandles[i]=0;v2BoSurfaceIds[i]=0;v2BoImportRefs[i]=0;v2BoTexOffsets[i]=0;
   }
+  if(v2FimdFb1Desc){
+   v2FimdFb1Desc->complete(kIODirectionInOut);
+   v2FimdFb1Desc->release();
+   v2FimdFb1Desc=0;
+   v2FimdFbPa[1]=0U;
+   v2FimdFbKva[1]=0;
+   v2FimdDoubleBuf=false;
+  }
   if(v2CmdArena){
    v2CmdArena->complete(kIODirectionInOut);
    v2CmdArena->release();
@@ -1497,6 +1505,48 @@ int IOS7I9100Mali::scalePresentToFimd(uint32_t srcPhys,uint32_t srcW,uint32_t sr
   if(mrc!=I9100_MALI_OK){IOFree(fbPas,kFbPages*sizeof(uint32_t));IOLockUnlock(submitLock);return 0;}
   v2FimdFbPa[0]=fbPa;
   v2FimdFbKva[0]=ios7i9100_display_fb_kva();
+  /* OracleDiff-G1 P0-K2: Allocate contiguous uncached FB1 backbuffer for ping-pong
+   * FIMD double-buffering so Mali-400 PP never overwrites the active I80 scanout FB.
+   * Gracefully falls back to single-buffer FB0 if allocation/mapping fails. */
+  v2FimdDoubleBuf=false;
+  v2FimdBackIdx=0U;
+  if(!v2FimdFb1Desc){
+   const uint32_t kFbBytes=kFbPages*I9100_MALI_PAGE_SIZE;
+   IOBufferMemoryDescriptor *fb1Desc=IOBufferMemoryDescriptor::withOptions(
+    kIODirectionInOut|kIOMemoryPhysicallyContiguous|kIOMapInhibitCache,
+    kFbBytes,I9100_MALI_PAGE_SIZE);
+   if(fb1Desc && fb1Desc->prepare(kIODirectionInOut)==kIOReturnSuccess){
+    IOByteCount fb1Len=0;
+    addr64_t fb1Pa=fb1Desc->getPhysicalSegment(0,&fb1Len);
+    void *fb1Kva=fb1Desc->getBytesNoCopy();
+    if(fb1Kva && fb1Pa && fb1Pa<=0xffffffffULL && (fb1Pa & 0xFFFULL)==0ULL && fb1Len>=kFbBytes){
+     for(uint32_t p=0;p<kFbPages;p++){
+      uint32_t pPa=(uint32_t)(fb1Pa+(uint64_t)p*I9100_MALI_PAGE_SIZE);
+      pmap_set_cache_attributes((ppnum_t)(pPa>>12),
+       VM_MEM_COHERENT|VM_MEM_NOT_CACHEABLE|VM_MEM_GUARDED);
+      fbPas[p]=pPa;
+     }
+     if(i9100_mali_vm_map_pages(&v2Vm,V2_FIMD_FB1_VA,fbPas,kFbPages,I9100_MALI_VM_RW_UNCACHED)==I9100_MALI_OK){
+      bzero(fb1Kva,kFbBytes);
+      v2FimdFb1Desc=fb1Desc;
+      v2FimdFbPa[1]=(uint32_t)fb1Pa;
+      v2FimdFbKva[1]=fb1Kva;
+      v2FimdBackIdx=1U; /* First HW-scaled frame renders into FB1 while FB0 is live */
+      v2FimdDoubleBuf=true;
+      IOLog("I9100 Mali P0-K2: FIMD double-buffer enabled fb0=0x%08x fb1=0x%08x\n",
+            v2FimdFbPa[0],v2FimdFbPa[1]);
+     } else {
+      fb1Desc->complete(kIODirectionInOut);
+      fb1Desc->release();
+     }
+    } else {
+     fb1Desc->complete(kIODirectionInOut);
+     fb1Desc->release();
+    }
+   } else if(fb1Desc){
+    fb1Desc->release();
+   }
+  }
   v2FimdFbMapped=true;
   IOFree(fbPas,kFbPages*sizeof(uint32_t));
  }

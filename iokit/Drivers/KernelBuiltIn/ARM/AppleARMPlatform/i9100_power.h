@@ -60,6 +60,7 @@ int i9100_power_muic_read(void *,unsigned,uint8_t *);
 int i9100_power_muic_write(void *,unsigned,uint8_t);
 int i9100_power_fuel_read(void *,unsigned,uint16_t *);
 int i9100_power_rtc_seconds(void *,uint64_t *);
+int i9100_power_rtc_write_seconds(void *,uint64_t);
 /* One raw observation of each RTC transaction, published with an odd/even
  * sequence. A failure remains a failure; no mode writes, fallback or retry. */
 struct i9100_rtc_read {

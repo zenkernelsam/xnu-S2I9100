@@ -68,6 +68,13 @@ static volatile int i9100_usb_lock_ready;
 #define I9100_USB_UNLOCK_IRQ(enabled) do { (void)ml_set_interrupts_enabled(enabled); } while (0)
 #endif
 
+#ifndef I9100_USB_SIM
+extern volatile uint32_t i9100_rtc_last_unix_secs;
+extern volatile uint32_t i9100_rtc_last_valid;
+extern volatile uint32_t i9100_rtc_set_status;
+extern int i9100_rtc_request_set_unix(uint32_t unix_secs);
+extern void clock_get_calendar_microtime(uint32_t *secs, uint32_t *microsecs);
+#endif
 #ifndef UREG
 #define UREG(x) (*(volatile unsigned int *) \
 		 (i9100_usb_map ? i9100_usb_map + (x) : I9100_DWC2_PA + (x)))
@@ -376,6 +383,42 @@ static void uctl_command(void)
             answer = "ERR panic-readonly";
 		else if (!strcmp(verb, "root-status"))
 			answer = uctl_root_status();
+#ifndef I9100_USB_SIM
+		else if (!strcmp(verb, "rtc-get")) {
+			static char rb[56];
+			uint32_t sys_s = 0, sys_us = 0;
+			clock_get_calendar_microtime(&sys_s, &sys_us);
+			memcpy(rb, "OK valid=", 9);
+			rb[9] = i9100_rtc_last_valid ? '1' : '0';
+			memcpy(rb + 10, " hw=", 4); uctl_hex8(rb + 14, i9100_rtc_last_unix_secs);
+			memcpy(rb + 22, " sys=", 5); uctl_hex8(rb + 27, sys_s);
+			memcpy(rb + 35, " set=", 5);
+			rb[40] = (char)('0' + (i9100_rtc_set_status & 7U));
+			rb[41] = 0;
+			answer = rb;
+		} else if (!strncmp(verb, "rtc-set ", 8)) {
+			uint32_t target = 0;
+			const char *p = verb + 8;
+			int ok_hex = 0;
+			while (*p) {
+				char c = *p++;
+				uint32_t d;
+				if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+				else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+				else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+				else { ok_hex = 0; break; }
+				target = (target << 4) | d;
+				ok_hex = 1;
+			}
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!ok_hex || !i9100_rtc_request_set_unix(target)) answer = "ERR rtc-set";
+			else {
+				static char sb[24];
+				memcpy(sb, "OK queued=", 10); uctl_hex8(sb + 10, target); sb[18] = 0;
+				answer = sb;
+			}
+		}
+#endif
 		else if (!strcmp(verb,"poweroff-charge")) {
             if(!uctl_enabled || !i9100_lpm_poweroff_ready)answer="ERR disabled";
             else {uctl_action=4;answer="OK poweroff-charge";}

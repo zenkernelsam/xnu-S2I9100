@@ -208,10 +208,73 @@ static int i9100_setup_native_disable_classic_prepare(proc_t p,unsigned pc,unsig
     else i9100_setup_native_count(12);
     return 0;
 }
-/* Wave 125B: Global 360pt (720px) full-width portrait soft keyboard for SpringBoard
- * (Spotlight) and all GUI apps on i9100uicanvas=360/720. Reuses the exact 3 verified
- * UIKit float literals (0x32fa98f8, 0x3302f748, 0x3303b6cc: 320.0f -> 360.0f) with
- * strict UIKit UUID + exact 0x43a00000U check and idempotent COW patching. */
+/* Wave 125E: Install the verified UIKit UIKBShape 320->360pt native geometry
+ * helper (0x331ef448 & 0x33030af0) into SpringBoard (Spotlight) and all native
+ * 360pt GUI apps so both UIKBKeyplaneView static key atlas and dynamic keys
+ * render & hit-test at full 360pt (720px) width without touching UIView.transform. */
+static void i9100_global_keyboard_shape_apply(uint32_t slide)
+{
+    const uint32_t sites[2]={0x331ef448U+slide,0x33030af0U+slide};
+    static const uint8_t expected[2][8]={
+        {0x20,0x46,0xbd,0xe8,0x00,0x0d,0xf0,0xbd},
+        {0x02,0xb0,0xbd,0xe8,0x00,0x0d,0xf0,0xbd}
+    };
+    uint8_t original[2][8],geometry_code[326];
+    vm_map_t map=current_map();vm_map_offset_t address=4096;
+    for(unsigned role=0;role<2;role++){
+        if(copyin(sites[role],original[role],8) ||
+           memcmp(original[role],expected[role],8))return;
+    }
+    kern_return_t kr=vm_map_enter(map,&address,4096,0,VM_FLAGS_ANYWHERE,
+        VM_OBJECT_NULL,0,FALSE,VM_PROT_READ|VM_PROT_WRITE,VM_PROT_ALL,VM_INHERIT_COPY);
+    if(kr!=KERN_SUCCESS)return;
+    if(address<4096 || address>0x3ffff000U){
+        vm_map_remove(map,address,address+4096,0);
+        return;
+    }
+    i9100_notes_keyboard_geometry_code(geometry_code);
+    if(copyout(i9100_notes_keyboard_shape_code,address,sizeof(i9100_notes_keyboard_shape_code)) ||
+       copyout(geometry_code,address+512U,sizeof(geometry_code))){
+        vm_map_remove(map,address,address+4096,0);
+        return;
+    }
+    flush_dcache(address,512U+sizeof(geometry_code),FALSE);
+    invalidate_icache(address,512U+sizeof(geometry_code),FALSE);
+    kr=vm_map_protect(map,address,address+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+    if(kr!=KERN_SUCCESS){
+        vm_map_remove(map,address,address+4096,0);
+        return;
+    }
+    unsigned touched=0;
+    for(unsigned role=0;role<2;role++){
+        uint32_t site=sites[role],page=site&~4095U;
+        kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+        if(kr!=KERN_SUCCESS)goto rollback;
+        uint32_t branch[2]={0xf000f8dfU,(uint32_t)address+512U*role+1U};
+        touched|=1U<<role;
+        if(copyout(branch,site,8))goto rollback;
+        flush_dcache(site,8,FALSE);invalidate_icache(site,8,FALSE);
+        kr=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+        if(kr!=KERN_SUCCESS)goto rollback;
+    }
+    i9100_setup_native_count(14);
+    return;
+rollback:
+    for(unsigned role=0;role<2;role++){
+        if(!(touched&(1U<<role)))continue;
+        uint32_t site=sites[role],page=site&~4095U;
+        if(vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE)==KERN_SUCCESS){
+            (void)copyout(original[role],site,8);
+            flush_dcache(site,8,FALSE);invalidate_icache(site,8,FALSE);
+            (void)vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+        }
+    }
+    vm_map_remove(map,address,address+4096,0);
+}
+/* Wave 125B + 125D: Global 360pt (720px) full-width portrait soft keyboard for
+ * SpringBoard (Spotlight) and all native 360pt GUI apps on i9100uicanvas=360/720.
+ * Patches the 3 verified UIKit float literals (320.0f -> 360.0f) and installs the
+ * verified affine transform helper (sx=1.125, tx=20) so keys fill the full width. */
 static int i9100_global_keyboard_width_prepare(proc_t p,unsigned pc,unsigned cpsr)
 {
     static const uint32_t kb_sites[3]={0x32fa98f8U,0x3302f748U,0x3303b6ccU};
@@ -223,7 +286,8 @@ static int i9100_global_keyboard_width_prepare(proc_t p,unsigned pc,unsigned cps
        !PE_parse_boot_argn("i9100uicanvas",&canvas,4) || (canvas!=360 && canvas!=720) ||
        !PE_parse_boot_argn("i9100hidabi",&abi,4) || abi!=6)return 0;
     if(!strcmp(p->p_comm,"backboardd") || !strcmp(p->p_comm,"launchd") ||
-       !strcmp(p->p_comm,"mediaserverd"))return 0;
+       !strcmp(p->p_comm,"mediaserverd") || !strcmp(p->p_comm,"Calculator") ||
+       !strcmp(p->p_comm,"MobileNotes"))return 0;
     task_dyld_info_data_t info={0};mach_msg_type_number_t count=TASK_DYLD_INFO_COUNT;
     uint32_t dyld[21];
     if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS ||
@@ -240,19 +304,21 @@ static int i9100_global_keyboard_width_prepare(proc_t p,unsigned pc,unsigned cps
         if(cur[n]==0x43b40000U)already++;
         else if(cur[n]!=0x43a00000U)return 0;
     }
-    if(already==3)return 0;
-    const uint32_t val360=0x43b40000U,val320=0x43a00000U;
-    unsigned touched=0;
-    for(unsigned n=0;n<3;n++){
-        if(cur[n]==val360)continue;
-        if(i9100_classic_kwrite4(current_map(),sites[n],&val360)){
-            for(unsigned r=0;r<3;r++)if(touched&(1U<<r))
-                (void)i9100_classic_kwrite4(current_map(),sites[r],&val320);
-            return 0;
+    if(already<3){
+        const uint32_t val360=0x43b40000U,val320=0x43a00000U;
+        unsigned touched=0;
+        for(unsigned n=0;n<3;n++){
+            if(cur[n]==val360)continue;
+            if(i9100_classic_kwrite4(current_map(),sites[n],&val360)){
+                for(unsigned r=0;r<3;r++)if(touched&(1U<<r))
+                    (void)i9100_classic_kwrite4(current_map(),sites[r],&val320);
+                return 0;
+            }
+            touched|=1U<<n;
         }
-        touched|=1U<<n;
+        i9100_setup_native_count(13);
     }
-    i9100_setup_native_count(13);
+    i9100_global_keyboard_shape_apply(slide);
     return 0;
 }
 #endif

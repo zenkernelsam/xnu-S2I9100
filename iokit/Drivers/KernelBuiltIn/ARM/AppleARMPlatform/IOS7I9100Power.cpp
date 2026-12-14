@@ -11,6 +11,7 @@
 #include "../../../../../pexpert/arm/i9100_usb_stats.h"
 #include "../../../../../pexpert/arm/i9100_cpu_hw_diag.h"
 #include "i9100_power.h"
+#include "i9100_rtc_time.h"
 #include "i9100_power_shared.h"
 #include "i9100_low_battery.h"
 #include "i9100_charge_adopt.h"
@@ -104,6 +105,85 @@ static IOMemoryMap *g_i9100_dvfs_cmu_map = 0;
 static volatile uint8_t *g_i9100_dvfs_cmu_base = 0;
 static volatile uint32_t g_i9100_dvfs_ready = 0U;
 static volatile uint32_t g_i9100_dvfs_faulted = 0U;
+
+/* Wave 125F: MAX8997 RTC <-> XNU wall clock & USBCTL bridge. */
+static IOLock *g_i9100_rtc_lock = 0;
+static struct i9100_power_hw *g_i9100_rtc_hw = 0;
+static thread_call_t g_i9100_rtc_set_call = 0;
+static volatile uint32_t g_i9100_rtc_wall_synced = 0U;
+extern "C" {
+volatile uint32_t i9100_rtc_last_unix_secs = 0U;
+volatile uint32_t i9100_rtc_last_valid = 0U;
+volatile uint32_t i9100_rtc_pending_set_unix = 0U;
+volatile uint32_t i9100_rtc_set_status = 0U; /* 0=idle 1=ok 2=fail 3=pending */
+
+int i9100_rtc_get_unix_seconds(uint64_t *out_unix)
+{
+ if (!out_unix) return 0;
+ if (!g_i9100_rtc_hw || !g_i9100_rtc_lock || ml_at_interrupt_context()) {
+  if (i9100_rtc_last_valid && i9100_rtc_last_unix_secs >= (uint32_t)I9100_RTC_UNIX_EPOCH_2000) {
+   *out_unix = (uint64_t)i9100_rtc_last_unix_secs;
+   return 1;
+  }
+  return 0;
+ }
+ IOLockLock(g_i9100_rtc_lock);
+ uint64_t s2000 = 0;
+ int ok = g_i9100_rtc_hw ? i9100_power_rtc_seconds(g_i9100_rtc_hw, &s2000) : 0;
+ IOLockUnlock(g_i9100_rtc_lock);
+ if (!ok) return 0;
+ uint64_t u = s2000 + I9100_RTC_UNIX_EPOCH_2000;
+ *out_unix = u;
+ i9100_rtc_last_unix_secs = (uint32_t)u;
+ i9100_rtc_last_valid = 1U;
+ return 1;
+}
+
+int i9100_rtc_write_hw_unix_seconds(uint32_t unix_secs)
+{
+ if (unix_secs < (uint32_t)I9100_RTC_UNIX_EPOCH_2000) return 0;
+ if (!g_i9100_rtc_hw || !g_i9100_rtc_lock || ml_at_interrupt_context()) return 0;
+ uint64_t s2000 = (uint64_t)unix_secs - I9100_RTC_UNIX_EPOCH_2000;
+ IOLockLock(g_i9100_rtc_lock);
+ int ok = g_i9100_rtc_hw ? i9100_power_rtc_write_seconds(g_i9100_rtc_hw, s2000) : 0;
+ IOLockUnlock(g_i9100_rtc_lock);
+ if (ok) {
+  i9100_rtc_last_unix_secs = unix_secs;
+  i9100_rtc_last_valid = 1U;
+  g_i9100_rtc_wall_synced = 1U;
+  IOLog("I9100 RTC: persisted MAX8997 unix=%u\n", unix_secs);
+ }
+ return ok;
+}
+
+static void i9100_rtc_set_worker(thread_call_param_t unused0, thread_call_param_t unused1)
+{
+ (void)unused0; (void)unused1;
+ uint32_t target = i9100_rtc_pending_set_unix;
+ if (target < (uint32_t)I9100_RTC_UNIX_EPOCH_2000) {
+  i9100_rtc_set_status = 2U;
+  return;
+ }
+ int ok = i9100_rtc_write_hw_unix_seconds(target);
+ if (ok) {
+  clock_set_calendar_microtime((clock_sec_t)target, 0);
+  i9100_rtc_set_status = 1U;
+ } else {
+  i9100_rtc_set_status = 2U;
+ }
+}
+
+int i9100_rtc_request_set_unix(uint32_t unix_secs)
+{
+ if (unix_secs < (uint32_t)I9100_RTC_UNIX_EPOCH_2000 || !g_i9100_rtc_set_call || !g_i9100_rtc_hw)
+  return 0;
+ i9100_rtc_pending_set_unix = unix_secs;
+ i9100_rtc_set_status = 3U;
+ __sync_synchronize();
+ thread_call_enter(g_i9100_rtc_set_call);
+ return 1;
+}
+}
 
 extern "C" void i9100_cpu_dvfs_on_display_blank(uint32_t blanked)
 {
@@ -359,6 +439,10 @@ bool IOS7I9100Power::start(IOService *provider)
  setProperty("ChargerController",battery.use_sub?"MAX8922":"MAX8997");
  setProperty("FuelGauge","MAX17042");setProperty("ChargingPolicy","USB rate; 4.2V; thermistor and voltage checks");
  setMaxCapacity(100);setTimeRemaining(-1);
+ if(!g_i9100_rtc_lock)g_i9100_rtc_lock=IOLockAlloc();
+ if(!g_i9100_rtc_set_call)g_i9100_rtc_set_call=thread_call_allocate(i9100_rtc_set_worker,0);
+ g_i9100_rtc_hw=&hw;
+ __sync_synchronize();
  sample();
  if(timer->setTimeoutMS(5000)!=kIOReturnSuccess){
   stopSupervision("initial timer arm failed",true);return false;
@@ -409,6 +493,17 @@ void IOS7I9100Power::sample(void)
  unsigned rtc_valid=i9100_power_rtc_seconds(&hw,&rtc_seconds);
  uint64_t rtc_finished=mach_absolute_time();
  rtc_valid=rtc_valid && rtc_finished>=rtc_began && rtc_finished-rtc_began<=500000000ULL;
+ if(rtc_valid){
+  uint64_t unix_now=rtc_seconds+I9100_RTC_UNIX_EPOCH_2000;
+  i9100_rtc_last_unix_secs=(uint32_t)unix_now;
+  i9100_rtc_last_valid=1U;
+  /* Wave 125F: Sync XNU wall clock once on boot if MAX8997 holds a valid post-2000 time. */
+  if(!g_i9100_rtc_wall_synced && rtc_seconds>0ULL){
+   g_i9100_rtc_wall_synced=1U;
+   clock_set_calendar_microtime((clock_sec_t)unix_now,0);
+   IOLog("I9100 RTC: synced wall clock from MAX8997 unix=%u\n",(uint32_t)unix_now);
+  }
+ }
  i9100_charge_epoch_encode(&epoch,&battery,rtc_finished,polls,rtc_valid,rtc_seconds);
  i9100_power_epoch_publish(&epoch);
  if(chargeProbe==1 && chargeTest==1 && !chargeTestDone && polls>=90){
@@ -489,6 +584,8 @@ IOReturn IOS7I9100Power::stopShared(OSObject *owner,void *,void *,void *,void *)
 }
 void IOS7I9100Power::stop(IOService *provider)
 {
+ g_i9100_rtc_hw=0;
+ __sync_synchronize();
  int revoked=i9100_power_shared_unpublish(this);
  if(revoked&&revoked!=I9100_SHARED_DISABLED)IOLog("I9100 shared power cleanup retained: %d\n",revoked);
  if(loop)(void)loop->runAction(stopShared,this);else (void)stopShared(this,0,0,0,0);

@@ -1167,6 +1167,17 @@ int ios7i9100_display_commit_hw_scaled(uint64_t began_ticks, uint32_t fb_phys_ad
     i9100_expand_canvas_invalidate();
     __asm__ volatile("dsb sy" ::: "memory");
 
+    /* OracleDiff-G1 P0-K2 (Wave 125G fix): Bounded pre-trigger wait for any previous
+     * I80 DMA (TRIGCON bit 1 SWTRGCMD_I80 == 0; bit 0 is TRGMODE_I80 which stays 1!)
+     * before switching WIN0 base PA. With Mali FIMD double-buffering, this is ~0 us
+     * in steady state and prevents mid-scanout tearing without stalling 25 ms/frame. */
+    {
+        uint64_t wait_t0 = I9100_get_timebase();
+        while ((*(volatile unsigned int *)(i9100_fimd_map + 0x1A4) & 2U) != 0U) {
+            if ((I9100_get_timebase() - wait_t0) >= 600000ULL) break;
+        }
+    }
+
     boolean_t irq = ml_set_interrupts_enabled(FALSE);
     if (i9100_scanout_pa != fb_phys_addr || i9100_scanout_stride != 1920U) {
         i9100_fimd_program_win0_unlocked(fb_phys_addr, 1920U);
@@ -1229,7 +1240,7 @@ int ios7i9100_display_present_phys(uint32_t phys_addr, uint32_t bytes,
     timeout_ticks = 1200000ULL;
     for (;;) {
         uint32_t trig = *(volatile unsigned int *)(i9100_fimd_map + 0x1A4);
-        if ((trig & 1U) == 0U) { done = 1; break; }
+        if ((trig & 2U) == 0U) { done = 1; break; }
         if ((I9100_get_timebase() - start_ticks) >= timeout_ticks) break;
     }
     if (!done) {

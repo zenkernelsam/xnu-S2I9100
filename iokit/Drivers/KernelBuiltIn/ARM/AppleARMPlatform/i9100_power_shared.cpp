@@ -143,7 +143,7 @@ int i9100_power_bus_filter(i9100_power_bus_ticket *ticket,unsigned slave,unsigne
  if(slave==0x06U){
   if(!data||ticket->bus!=0U)return 0;
   if(!writing){if(!((reg==0x03U&&count==1U)||(reg==0x10U&&count==7U)))return 0;}
-  else if(!((reg==0x02U&&count==2U&&data[0]==3U&&(data[1]&3U)==2U)||(reg==0x04U&&count==1U&&data[0]==1U)))return 0;
+  else if(!((reg==0x02U&&count==2U&&data[0]==3U&&(data[1]&3U)==2U)||(reg==0x04U&&count==1U&&data[0]==1U)||(reg==0x10U&&count==7U)))return 0;
  }
  if(ticket->mode==1U)return !haptic_owner;
  if(ticket->mode!=2U||bus_owner[ticket->bus]!=ticket)return 0;
