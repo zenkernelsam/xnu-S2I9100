@@ -82,15 +82,90 @@ static int i9100_ui_sounds_unavailable_image_matches(uint32_t header,const uint8
     return 0;
 }
 
+/* Wave 125A: Extend i9100nosound=1 AudioToolbox/MediaToolbox unavailability to all
+ * non-SpringBoard GUI apps (e.g. Calculator, VoiceMemos, MobileTimer, Camera, Messages)
+ * so AudioServicesCreateSystemSoundID / _FigSharedPlayerCreate never block 20s in
+ * mediaserverd Mach IPC and trigger SpringBoard watchdog SIGKILL during app launch.
+ * Strict dual-UUID + 10-site 8-byte prologue check, idempotent, excludes audio daemons. */
+static int i9100_ui_sounds_unavailable_apps_bootstrap(proc_t p,unsigned return_pc,unsigned return_cpsr)
+{
+    if(!p || !p->task || (return_cpsr&31U)!=16 || return_pc<4096 || return_pc>0x3fffffffU ||
+       !strcmp(p->p_comm,"mediaserverd") || !strcmp(p->p_comm,"audiomxd") ||
+       !strcmp(p->p_comm,"launchd") || !strcmp(p->p_comm,"backboardd") ||
+       !strcmp(p->p_comm,"SpringBoard"))return 0;
+    task_dyld_info_data_t info={0};mach_msg_type_number_t info_count=TASK_DYLD_INFO_COUNT;
+    uint32_t dyld[21];
+    if(task_info(current_task(),TASK_DYLD_INFO,(task_info_t)&info,&info_count)!=KERN_SUCCESS ||
+       info_count!=TASK_DYLD_INFO_COUNT || info.all_image_info_format!=TASK_DYLD_ALL_IMAGE_INFO_32 ||
+       info.all_image_info_addr<4096 || info.all_image_info_addr>0x3fffffacU ||
+       info.all_image_info_size<84 || copyin(info.all_image_info_addr,dyld,84) ||
+       dyld[0]<12 || dyld[0]>15 || (dyld[20]&4095U) || dyld[20]>0x40000000U-0x3c8a5000U)return 0;
+    uint32_t slide=dyld[20];
+    if(!i9100_ui_sounds_unavailable_image_matches(0x30af6000U+slide,i9100_ui_sounds_unavailable_cache_uuid[0]) ||
+       !i9100_ui_sounds_unavailable_image_matches(0x32145000U+slide,i9100_ui_sounds_unavailable_cache_uuid[1]))return 0;
+    vm_map_offset_t sites10[10];uint8_t original[10][12],code[640]={0};
+    for(unsigned n=0;n<10;n++){
+        sites10[n]=i9100_ui_sounds_unavailable_sites[n]+slide;
+        if(copyin(sites10[n],original[n],i9100_ui_sounds_unavailable_width[n]))return 0;
+        uint32_t insn0=0;memcpy(&insn0,original[n],4);
+        if(insn0==0xf000f8dfU){
+            /* Already patched on an earlier syscall in this process. */
+            if(i9100_ui_sounds_unavailable_diag[28]!=UINT32_MAX)i9100_ui_sounds_unavailable_diag[28]++;
+            return 0;
+        }
+        if(memcmp(original[n],i9100_ui_sounds_unavailable_original[n],i9100_ui_sounds_unavailable_width[n]))return 0;
+    }
+    vm_map_t map=current_map();vm_map_offset_t address=4096;
+    unsigned touched=0;boolean_t allocated=FALSE;int error=0;
+    kern_return_t result=vm_map_enter(map,&address,4096,0,VM_FLAGS_ANYWHERE,VM_OBJECT_NULL,0,FALSE,
+        VM_PROT_READ|VM_PROT_WRITE,VM_PROT_ALL,VM_INHERIT_COPY);
+    if(result!=KERN_SUCCESS || address<4096 || address>0x3ffff000U)goto app_failed;
+    allocated=TRUE;
+    for(unsigned n=0;n<10;n++){
+        if(n==1 || n==2 || n==4)memcpy(code+n*64,i9100_ui_sounds_unavailable_mute,2);
+        else memcpy(code+n*64,i9100_ui_sounds_unavailable_error,10);
+    }
+    if(copyout(code,address,sizeof(code)))goto app_failed;
+    flush_dcache(address,sizeof(code),FALSE);invalidate_icache(address,sizeof(code),FALSE);
+    result=vm_map_protect(map,address,address+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+    if(result!=KERN_SUCCESS)goto app_failed;
+    for(unsigned n=0;n<10;n++){
+        uint32_t page=sites10[n]&~4095U;
+        result=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+        if(result!=KERN_SUCCESS)goto app_failed;
+        uint32_t branch[2]={0xf000f8dfU,address+n*64U+1U};touched|=1U<<n;
+        if(copyout(branch,sites10[n],8))goto app_failed;
+        flush_dcache(sites10[n],8,FALSE);invalidate_icache(sites10[n],8,FALSE);
+        result=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+        if(result!=KERN_SUCCESS)goto app_failed;
+    }
+    if(i9100_ui_sounds_unavailable_diag[27]!=UINT32_MAX)i9100_ui_sounds_unavailable_diag[27]++;
+    return 0;
+app_failed:
+    for(unsigned n=0;n<10;n++)if(touched&(1U<<n)){
+        uint32_t page=sites10[n]&~4095U;
+        kern_return_t restore=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE);
+        if(restore==KERN_SUCCESS)restore=copyout(original[n],sites10[n],8);
+        if(restore==KERN_SUCCESS)touched&=~(1U<<n);
+        flush_dcache(sites10[n],8,FALSE);invalidate_icache(sites10[n],8,FALSE);
+        kern_return_t protect=vm_map_protect(map,page,page+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+        if(restore!=KERN_SUCCESS || protect!=KERN_SUCCESS)error=EIO;
+    }
+    if(allocated && !touched)vm_map_remove(map,address,address+4096,0);
+    return error;
+}
+
 int i9100_ui_sounds_unavailable_bootstrap(proc_t p,unsigned return_pc,unsigned return_cpsr)
 {
     int enabled=0,abi=0;
-    if(!p || strcmp(p->p_comm,"SpringBoard") ||
+    if(!p ||
        !PE_parse_boot_argn("i9100nosound",&enabled,sizeof(enabled)) || enabled!=1 ||
        !PE_parse_boot_argn("i9100hidabi",&abi,sizeof(abi)) || abi!=6 ||
        !p->task || current_task()!=(task_t)p->task ||
        current_map()!=get_task_map((task_t)p->task) || get_task_numacts((task_t)p->task)!=1 ||
        ml_at_interrupt_context() || !ml_get_interrupts_enabled() || get_preemption_level()!=0)return 0;
+    if(strcmp(p->p_comm,"SpringBoard"))
+        return i9100_ui_sounds_unavailable_apps_bootstrap(p,return_pc,return_cpsr);
     if(!OSCompareAndSwap(0,1,&i9100_ui_sounds_unavailable_guard))return 0;
     volatile uint32_t *d=i9100_ui_sounds_unavailable_diag;
     if(d[6]>=8 || i9100_ui_sounds_unavailable_pending[0]!=(uint32_t)p->p_pid ||

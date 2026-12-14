@@ -18,6 +18,11 @@ source=source.replace(needle,r'''
   i9100_ui_sounds_unavailable_record(&p,0x65000);assert(!bootstrap()&&!ops);
   assert(i9100_ui_sounds_unavailable_diag[8]==(n<2?7:6));
  }
+ /* Wave 125A: Non-SpringBoard GUI app (Calculator) gets all 10 AudioToolbox/MediaToolbox sites
+  * patched idempotently; mediaserverd is strictly excluded. */
+ reset();p.p_comm="mediaserverd";assert(!bootstrap()&&!ops&&i9100_ui_sounds_unavailable_diag[27]==0);
+ reset();p.p_comm="Calculator";assert(!bootstrap()&&i9100_ui_sounds_unavailable_diag[27]==1);
+ { unsigned pre_ops=ops; assert(!bootstrap()&&ops==pre_ops&&i9100_ui_sounds_unavailable_diag[28]==1); }
  reset();install();
  for(unsigned n=1;n<=10;n++)''')
 (out/'check.c').write_text(source)
