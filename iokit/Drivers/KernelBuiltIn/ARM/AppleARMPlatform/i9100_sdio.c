@@ -5,7 +5,7 @@ enum {BLOCK_SIZE=4,BLOCK_COUNT=6,ARG=8,TRANSFER=12,COMMAND=14,RESPONSE=16,BUFFER
  PRESENT=36,HOST=40,POWER=41,CLOCK=44,TIMEOUT=46,RESET=47,STATUS=48,INTEN=52,SIGNAL=56,CAPABILITIES=64,CTRL2=128,CTRL3=132,VERSION=254};
 #define ERRORS 0xffff8000U
 #define FEEDBACK_MASK ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<14)|(3U<<9)|(1U<<8)|(3U<<4))
-#define FEEDBACK_VALUE ((1U<<31)|(1U<<30)|(1U<<14)|(1U<<8)|(2U<<4))
+#define FEEDBACK_VALUE ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<8)|(2U<<4))
 #define DELAY_VALUE 0x80808080U
 static uint8_t r8(struct i9100_sdio *s,unsigned r){return s->io.read8(s->io.cookie,r);}
 static uint16_t r16(struct i9100_sdio *s,unsigned r){return s->io.read16(s->io.cookie,r);}
@@ -235,7 +235,7 @@ int i9100_sdio_cmd53(struct i9100_sdio *s,int write,unsigned fn,uint32_t addr,in
  unsigned blocks=block?length/size:1U,unit=block?size:length,count=block?blocks:(length==512U?0U:length);
  if(count>511U){e=I9100_SDIO_ARGUMENT;goto done;}
  w16(s,BLOCK_SIZE,(uint16_t)unit);w16(s,BLOCK_COUNT,(uint16_t)blocks);
- w16(s,TRANSFER,(uint16_t)(2U|(write?0U:16U)|(blocks>1U?32U:0U)));
+ w16(s,TRANSFER,(uint16_t)((write?0U:16U)|(blocks>1U?34U:0U)));
  uint32_t argument=((uint32_t)write<<31)|(fn<<28)|((uint32_t)block<<27)|((uint32_t)increment<<26)|(addr<<9)|count,response=0;
  s->last_function=(uint8_t)fn;
  e=command(s,53,argument,58,&response);if(e)goto done;

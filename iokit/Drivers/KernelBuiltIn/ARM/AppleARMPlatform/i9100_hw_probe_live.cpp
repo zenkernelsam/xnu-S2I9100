@@ -34,24 +34,30 @@ volatile uint32_t i9100_wifi_probe_diag[16] = { 0x31504657U, 1U };
 volatile uint32_t i9100_gps_probe_diag[16] = { 0x31505047U, 1U };
 
 /* Wave 127F: BCM4330 B2 SOCRAM self-test diag + Bluetooth UART0 HCI probe diag */
-/* [0]=magic "B2R1", [1]=ver, [2]=prep_rc, [3]=upload_rc, [4]=ram_crc32, [5]=expected_crc32, [6]=chipid_b2, [7]=stage */
-volatile uint32_t i9100_wifi_b2_diag[8] = { 0x31523242U, 1U };
+/* [0]=magic "B2R1", [1]=ver, [2]=prep_rc, [3]=upload_rc, [4]=ram_crc32, [5]=expected_crc32, [6]=chipid_b2, [7]=stage, [8]=last_sdio_rc, [9]=last_sdio_stat */
+volatile uint32_t i9100_wifi_b2_diag[10] = { 0x31523242U, 1U };
 
 /* [0]=magic "BTP1", [1]=ver, [2]=status(0=idle,1=ok,2=fail,3=running),
  * [3]=reset_rx_len, [4]=reset_w0, [5]=reset_w1, [6]=ver_rx_len,
  * [7]=ver_w0, [8]=ver_w1, [9]=ver_w2, [10]=ver_w3,
  * [11]=uart0_div, [12]=uart0_err, [13]=bt_mfg_lmp, [14]=bt_hci_rev, [15]=peril_gate */
 volatile uint32_t i9100_bt_probe_diag[16] = { 0x31505442U, 1U };
+
+/* Wave 127G: Live I2C Sensor Silicon Probe (K3DH 0x19, K3G 0x69 on GPD1[2:3]; AK8975 0x0C on GPD0[2:3]) */
+/* [0]=magic "SNP1", [1]=ver, [2]=status(0=idle,1=ok,2=fail,3=running),
+ * [3]=(k3dh_id<<16)|(k3g_id<<8)|ak8975_id, [4]=ok_mask(b0=k3dh,b1=k3g,b2=ak8975,b3=xyz),
+ * [5]=accel_x, [6]=accel_y, [7]=accel_z, [8]=ak_info_asa */
+volatile uint32_t i9100_sensor_probe_diag[12] = { 0x31504E53U, 1U };
 }
 
 static int sdio_b2_r52(void *c, uint8_t fn, uint32_t a, uint8_t *v)
-{ return i9100_sdio_cmd52((struct i9100_sdio *)c, 0, fn, a, v); }
+{ int r = i9100_sdio_cmd52((struct i9100_sdio *)c, 0, fn, a, v); if (r) { i9100_wifi_b2_diag[8] = (uint32_t)r; i9100_wifi_b2_diag[9] = ((struct i9100_sdio *)c)->last_status; } return r; }
 static int sdio_b2_w52(void *c, uint8_t fn, uint32_t a, uint8_t v)
-{ return i9100_sdio_cmd52((struct i9100_sdio *)c, 1, fn, a, &v); }
+{ int r = i9100_sdio_cmd52((struct i9100_sdio *)c, 1, fn, a, &v); if (r) { i9100_wifi_b2_diag[8] = (uint32_t)r; i9100_wifi_b2_diag[9] = ((struct i9100_sdio *)c)->last_status; } return r; }
 static int sdio_b2_r53(void *c, uint8_t fn, uint32_t a, uint8_t *b, uint32_t n, bool inc)
-{ return i9100_sdio_cmd53((struct i9100_sdio *)c, 0, fn, a, inc ? 1 : 0, b, n); }
+{ int r = i9100_sdio_cmd53((struct i9100_sdio *)c, 0, fn, a, inc ? 1 : 0, b, n); if (r) { i9100_wifi_b2_diag[8] = (uint32_t)r; i9100_wifi_b2_diag[9] = ((struct i9100_sdio *)c)->last_status; } return r; }
 static int sdio_b2_w53(void *c, uint8_t fn, uint32_t a, const uint8_t *b, uint32_t n, bool inc)
-{ return i9100_sdio_cmd53((struct i9100_sdio *)c, 1, fn, a, inc ? 1 : 0, (uint8_t *)(uintptr_t)b, n); }
+{ int r = i9100_sdio_cmd53((struct i9100_sdio *)c, 1, fn, a, inc ? 1 : 0, (uint8_t *)(uintptr_t)b, n); if (r) { i9100_wifi_b2_diag[8] = (uint32_t)r; i9100_wifi_b2_diag[9] = ((struct i9100_sdio *)c)->last_status; } return r; }
 static void sdio_b2_delay(void *c, uint32_t us)
 { struct i9100_sdio *s = (struct i9100_sdio *)c; if (s && s->io.delay_us) (void)s->io.delay_us(s->io.cookie, us); }
 
@@ -569,29 +575,168 @@ cleanup:
     if (d_gpio1) d_gpio1->release();
 }
 
-static thread_call_t g_wifi_probe_call = 0;
-static thread_call_t g_gps_probe_call  = 0;
-static thread_call_t g_bt_probe_call   = 0;
+struct bb_i2c {
+    volatile uint8_t *gpio;
+    uint32_t bank_off;
+    uint32_t sda_pin;
+    uint32_t scl_pin;
+};
+static inline void bb_low(struct bb_i2c *b, uint32_t pin)
+{
+    mmio_w32(b->gpio, b->bank_off + 4U, mmio_r32(b->gpio, b->bank_off + 4U) & ~(1U << pin));
+    mmio_w32(b->gpio, b->bank_off, (mmio_r32(b->gpio, b->bank_off) & ~(0xFU << (pin * 4U))) | (1U << (pin * 4U)));
+}
+static inline void bb_rel(struct bb_i2c *b, uint32_t pin)
+{
+    mmio_w32(b->gpio, b->bank_off, mmio_r32(b->gpio, b->bank_off) & ~(0xFU << (pin * 4U)));
+}
+static int bb_scl_hi(struct bb_i2c *b)
+{
+    bb_rel(b, b->scl_pin);
+    for (unsigned n = 0U; n < 200U; n++) {
+        if (mmio_r32(b->gpio, b->bank_off + 4U) & (1U << b->scl_pin)) { IODelay(4); return 1; }
+        IODelay(1);
+    }
+    return 0;
+}
+static int bb_start(struct bb_i2c *b)
+{
+    bb_rel(b, b->sda_pin); IODelay(4);
+    if (!bb_scl_hi(b)) return 0;
+    bb_low(b, b->sda_pin); IODelay(4); bb_low(b, b->scl_pin); IODelay(4);
+    return 1;
+}
+static void bb_stop(struct bb_i2c *b)
+{
+    bb_low(b, b->scl_pin); bb_low(b, b->sda_pin); IODelay(4);
+    (void)bb_scl_hi(b); bb_rel(b, b->sda_pin); IODelay(4);
+}
+static int bb_tx(struct bb_i2c *b, uint8_t byte)
+{
+    for (int i = 7; i >= 0; i--) {
+        if (byte & (1U << i)) bb_rel(b, b->sda_pin); else bb_low(b, b->sda_pin);
+        IODelay(4); if (!bb_scl_hi(b)) return 0; bb_low(b, b->scl_pin); IODelay(4);
+    }
+    bb_rel(b, b->sda_pin); IODelay(4);
+    if (!bb_scl_hi(b)) return 0;
+    int ack = !(mmio_r32(b->gpio, b->bank_off + 4U) & (1U << b->sda_pin));
+    bb_low(b, b->scl_pin); IODelay(4);
+    return ack;
+}
+static int bb_rx(struct bb_i2c *b, uint8_t *out, int last)
+{
+    uint8_t v = 0U; bb_rel(b, b->sda_pin);
+    for (unsigned i = 0U; i < 8U; i++) {
+        IODelay(4); if (!bb_scl_hi(b)) return 0;
+        v = (uint8_t)((v << 1) | ((mmio_r32(b->gpio, b->bank_off + 4U) >> b->sda_pin) & 1U));
+        bb_low(b, b->scl_pin); IODelay(4);
+    }
+    if (last) bb_rel(b, b->sda_pin); else bb_low(b, b->sda_pin);
+    IODelay(4); if (!bb_scl_hi(b)) return 0; bb_low(b, b->scl_pin); bb_rel(b, b->sda_pin);
+    *out = v; return 1;
+}
+static int bb_read_regs(struct bb_i2c *b, uint8_t addr, uint8_t reg, uint8_t *buf, unsigned len)
+{
+    uint32_t s_con = mmio_r32(b->gpio, b->bank_off);
+    uint32_t s_dat = mmio_r32(b->gpio, b->bank_off + 4U);
+    uint32_t s_pud = mmio_r32(b->gpio, b->bank_off + 8U);
+    uint32_t pmask = (3U << (b->sda_pin * 2U)) | (3U << (b->scl_pin * 2U));
+    bb_rel(b, b->sda_pin); bb_rel(b, b->scl_pin);
+    mmio_w32(b->gpio, b->bank_off + 8U, (s_pud & ~pmask) | pmask);
+    int ok = bb_start(b) && bb_tx(b, (uint8_t)(addr << 1)) && bb_tx(b, reg) &&
+             bb_start(b) && bb_tx(b, (uint8_t)((addr << 1) | 1U));
+    for (unsigned i = 0U; ok && i < len; i++) ok = bb_rx(b, buf + i, (i + 1U == len));
+    bb_stop(b);
+    uint32_t dmask = (1U << b->sda_pin) | (1U << b->scl_pin);
+    uint32_t cmask = (0xFU << (b->sda_pin * 4U)) | (0xFU << (b->scl_pin * 4U));
+    mmio_w32(b->gpio, b->bank_off + 4U, (mmio_r32(b->gpio, b->bank_off + 4U) & ~dmask) | (s_dat & dmask));
+    mmio_w32(b->gpio, b->bank_off + 8U, (mmio_r32(b->gpio, b->bank_off + 8U) & ~pmask) | (s_pud & pmask));
+    mmio_w32(b->gpio, b->bank_off, (mmio_r32(b->gpio, b->bank_off) & ~cmask) | (s_con & cmask));
+    return ok;
+}
+static int bb_write_reg(struct bb_i2c *b, uint8_t addr, uint8_t reg, uint8_t val)
+{
+    uint32_t s_con = mmio_r32(b->gpio, b->bank_off);
+    uint32_t s_dat = mmio_r32(b->gpio, b->bank_off + 4U);
+    uint32_t s_pud = mmio_r32(b->gpio, b->bank_off + 8U);
+    uint32_t pmask = (3U << (b->sda_pin * 2U)) | (3U << (b->scl_pin * 2U));
+    bb_rel(b, b->sda_pin); bb_rel(b, b->scl_pin);
+    mmio_w32(b->gpio, b->bank_off + 8U, (s_pud & ~pmask) | pmask);
+    int ok = bb_start(b) && bb_tx(b, (uint8_t)(addr << 1)) && bb_tx(b, reg) && bb_tx(b, val);
+    bb_stop(b);
+    uint32_t dmask = (1U << b->sda_pin) | (1U << b->scl_pin);
+    uint32_t cmask = (0xFU << (b->sda_pin * 4U)) | (0xFU << (b->scl_pin * 4U));
+    mmio_w32(b->gpio, b->bank_off + 4U, (mmio_r32(b->gpio, b->bank_off + 4U) & ~dmask) | (s_dat & dmask));
+    mmio_w32(b->gpio, b->bank_off + 8U, (mmio_r32(b->gpio, b->bank_off + 8U) & ~pmask) | (s_pud & pmask));
+    mmio_w32(b->gpio, b->bank_off, (mmio_r32(b->gpio, b->bank_off) & ~cmask) | (s_con & cmask));
+    return ok;
+}
 
-static void wifi_probe_worker(thread_call_param_t, thread_call_param_t)
+static void run_sensor_live_probe(void)
 {
-    run_wifi_live_probe();
+    IOMemoryDescriptor *d_gpio1 = IOMemoryDescriptor::withPhysicalAddress(0x11400000U, 0x1000U, kIODirectionInOut);
+    IOMemoryMap *m_gpio1 = d_gpio1 ? d_gpio1->map(kIOMapInhibitCache) : 0;
+    if (!m_gpio1) { i9100_sensor_probe_diag[2] = 2U; goto cleanup; }
+    {
+        volatile uint8_t *gpio1 = (volatile uint8_t *)m_gpio1->getVirtualAddress();
+        /* I2C1 = GPD1 (0x0C0) pin2=SDA, pin3=SCL; I2C7 = GPD0 (0x0A0) pin2=SDA, pin3=SCL */
+        struct bb_i2c i2c1 = { gpio1, 0x0C0U, 2U, 3U };
+        struct bb_i2c i2c7 = { gpio1, 0x0A0U, 2U, 3U };
+        uint8_t k3dh_id = 0U, k3g_id = 0U, ak_id = 0U;
+        uint32_t mask = 0U;
+
+        if (bb_read_regs(&i2c1, 0x19U, 0x0FU, &k3dh_id, 1U) && k3dh_id == 0x33U) {
+            mask |= 1U;
+            /* Sample live 3-axis gravity vector (enable 10Hz normal mode, wait 25ms, read 6B, restore power-down) */
+            uint8_t saved_ctrl1 = 0U, xyz[6] = {0};
+            (void)bb_read_regs(&i2c1, 0x19U, 0x20U, &saved_ctrl1, 1U);
+            if (bb_write_reg(&i2c1, 0x19U, 0x20U, 0x27U)) {
+                IOSleep(30);
+                if (bb_read_regs(&i2c1, 0x19U, 0xA8U, xyz, 6U)) {
+                    mask |= 8U;
+                    i9100_sensor_probe_diag[5] = (uint32_t)(int32_t)(int16_t)(xyz[0] | ((uint16_t)xyz[1] << 8));
+                    i9100_sensor_probe_diag[6] = (uint32_t)(int32_t)(int16_t)(xyz[2] | ((uint16_t)xyz[3] << 8));
+                    i9100_sensor_probe_diag[7] = (uint32_t)(int32_t)(int16_t)(xyz[4] | ((uint16_t)xyz[5] << 8));
+                }
+                (void)bb_write_reg(&i2c1, 0x19U, 0x20U, saved_ctrl1);
+            }
+        }
+        if (bb_read_regs(&i2c1, 0x69U, 0x0FU, &k3g_id, 1U) && k3g_id == 0xD3U) {
+            mask |= 2U;
+        }
+        if (bb_read_regs(&i2c7, 0x0CU, 0x00U, &ak_id, 1U) && ak_id == 0x48U) {
+            mask |= 4U;
+            uint8_t info = 0U;
+            (void)bb_read_regs(&i2c7, 0x0CU, 0x01U, &info, 1U);
+            i9100_sensor_probe_diag[8] = info;
+        }
+        i9100_sensor_probe_diag[3] = ((uint32_t)k3dh_id << 16) | ((uint32_t)k3g_id << 8) | (uint32_t)ak_id;
+        i9100_sensor_probe_diag[4] = mask;
+        i9100_sensor_probe_diag[2] = (mask != 0U) ? 1U : 2U;
+        __sync_synchronize();
+    }
+cleanup:
+    if (m_gpio1) m_gpio1->release();
+    if (d_gpio1) d_gpio1->release();
 }
-static void gps_probe_worker(thread_call_param_t, thread_call_param_t)
-{
-    run_gps_live_probe();
-}
-static void bt_probe_worker(thread_call_param_t, thread_call_param_t)
-{
-    run_bt_live_probe();
-}
+
+static thread_call_t g_wifi_probe_call   = 0;
+static thread_call_t g_gps_probe_call    = 0;
+static thread_call_t g_bt_probe_call     = 0;
+static thread_call_t g_sensor_probe_call = 0;
+
+static void wifi_probe_worker(thread_call_param_t, thread_call_param_t)   { run_wifi_live_probe(); }
+static void gps_probe_worker(thread_call_param_t, thread_call_param_t)    { run_gps_live_probe(); }
+static void bt_probe_worker(thread_call_param_t, thread_call_param_t)     { run_bt_live_probe(); }
+static void sensor_probe_worker(thread_call_param_t, thread_call_param_t) { run_sensor_live_probe(); }
 
 extern "C" {
 void i9100_hw_probe_init_workers(void)
 {
-    if (!g_wifi_probe_call) g_wifi_probe_call = thread_call_allocate(wifi_probe_worker, NULL);
-    if (!g_gps_probe_call)  g_gps_probe_call  = thread_call_allocate(gps_probe_worker, NULL);
-    if (!g_bt_probe_call)   g_bt_probe_call   = thread_call_allocate(bt_probe_worker, NULL);
+    if (!g_wifi_probe_call)   g_wifi_probe_call   = thread_call_allocate(wifi_probe_worker, NULL);
+    if (!g_gps_probe_call)    g_gps_probe_call    = thread_call_allocate(gps_probe_worker, NULL);
+    if (!g_bt_probe_call)     g_bt_probe_call     = thread_call_allocate(bt_probe_worker, NULL);
+    if (!g_sensor_probe_call) g_sensor_probe_call = thread_call_allocate(sensor_probe_worker, NULL);
 }
 int i9100_wifi_probe_request_async(void)
 {
@@ -615,6 +760,14 @@ int i9100_bt_probe_request_async(void)
     i9100_bt_probe_diag[2] = 3U;
     __sync_synchronize();
     thread_call_enter(g_bt_probe_call);
+    return 1;
+}
+int i9100_sensor_probe_request_async(void)
+{
+    if (!g_sensor_probe_call || i9100_sensor_probe_diag[2] == 3U) return 0;
+    i9100_sensor_probe_diag[2] = 3U;
+    __sync_synchronize();
+    thread_call_enter(g_sensor_probe_call);
     return 1;
 }
 }

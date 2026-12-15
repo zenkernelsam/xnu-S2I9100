@@ -35,12 +35,14 @@ extern volatile uint32_t i9100_panel_brightness_status;
 extern volatile uint32_t i9100_clcd_setprop_calls;
 extern int i9100_brightness_request_async(uint32_t level);
 extern volatile uint32_t i9100_wifi_probe_diag[16];
-extern volatile uint32_t i9100_wifi_b2_diag[8];
+extern volatile uint32_t i9100_wifi_b2_diag[10];
 extern volatile uint32_t i9100_gps_probe_diag[16];
 extern volatile uint32_t i9100_bt_probe_diag[16];
+extern volatile uint32_t i9100_sensor_probe_diag[12];
 extern int i9100_wifi_probe_request_async(void);
 extern int i9100_gps_probe_request_async(void);
 extern int i9100_bt_probe_request_async(void);
+extern int i9100_sensor_probe_request_async(void);
 #endif
 
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
@@ -488,8 +490,25 @@ static void uctl_command(void)
 			memcpy(q, " crc=", 5); q += 5; uctl_hex8(q, i9100_wifi_b2_diag[4]); q += 8;
 			memcpy(q, " exp=", 5); q += 5; uctl_hex8(q, i9100_wifi_b2_diag[5]); q += 8;
 			memcpy(q, " sg=", 4); q += 4; uctl_hex8(q, i9100_wifi_b2_diag[7]); q += 8;
+			memcpy(q, " sr=", 4); q += 4; uctl_hex8(q, i9100_wifi_b2_diag[8]); q += 8;
+			memcpy(q, " ss=", 4); q += 4; uctl_hex8(q, i9100_wifi_b2_diag[9]); q += 8;
 			*q = 0;
 			answer = wb;
+		} else if (!strcmp(verb, "sensor-probe")) {
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!i9100_sensor_probe_request_async()) answer = "ERR sensor-busy";
+			else answer = "OK sensor-queued";
+		} else if (!strcmp(verb, "sensor-info")) {
+			static char snb[160];
+			char *q = snb;
+			memcpy(q, "OK st=", 6); q += 6; *q++ = (char)('0' + (i9100_sensor_probe_diag[2] & 7U));
+			memcpy(q, " ids=", 5); q += 5; uctl_hex8(q, i9100_sensor_probe_diag[3]); q += 8;
+			memcpy(q, " m=", 3); q += 3; uctl_hex8(q, i9100_sensor_probe_diag[4]); q += 8;
+			memcpy(q, " x=", 3); q += 3; uctl_hex8(q, i9100_sensor_probe_diag[5]); q += 8;
+			memcpy(q, " y=", 3); q += 3; uctl_hex8(q, i9100_sensor_probe_diag[6]); q += 8;
+			memcpy(q, " z=", 3); q += 3; uctl_hex8(q, i9100_sensor_probe_diag[7]); q += 8;
+			*q = 0;
+			answer = snb;
 		} else if (!strcmp(verb, "bt-probe")) {
 			if (!uctl_enabled) answer = "ERR disabled";
 			else if (!i9100_bt_probe_request_async()) answer = "ERR bt-busy";
