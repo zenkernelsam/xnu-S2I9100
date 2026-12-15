@@ -57,6 +57,7 @@ void ios7i9100_mali_on_display_blank(void);
 int ios7i9100_display_probe_panel_brightness(void);
 int ios7i9100_display_set_brightness(uint32_t level);
 uint32_t ios7i9100_display_get_brightness(void);
+void i9100_hw_probe_init_workers(void);
 #include <kern/thread_call.h>
 volatile uint32_t i9100_panel_brightness_status = 0U; /* 0=idle 1=ok 2=fail 3=pending */
 volatile uint32_t i9100_clcd_setprop_calls = 0U;
@@ -3233,6 +3234,7 @@ void ios7leo_register_display(IOService *platform)
     }
     surfaces->registerService();display->registerService();
     /* Wave 127A: Spawn one-shot LD9040 panel ID probe & arm async USBCTL brightness worker */
+    i9100_hw_probe_init_workers();
     g_i9100_bl_call = thread_call_allocate(i9100_brightness_worker, NULL);
     if (g_i9100_bl_call) {
         g_i9100_bl_pending_val = 0xFFFFFFFFU;

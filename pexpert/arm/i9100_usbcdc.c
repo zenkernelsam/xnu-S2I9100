@@ -34,6 +34,10 @@ extern volatile uint32_t i9100_panel_brightness_diag[16];
 extern volatile uint32_t i9100_panel_brightness_status;
 extern volatile uint32_t i9100_clcd_setprop_calls;
 extern int i9100_brightness_request_async(uint32_t level);
+extern volatile uint32_t i9100_wifi_probe_diag[16];
+extern volatile uint32_t i9100_gps_probe_diag[16];
+extern int i9100_wifi_probe_request_async(void);
+extern int i9100_gps_probe_request_async(void);
 #endif
 
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
@@ -465,6 +469,42 @@ static void uctl_command(void)
 				memcpy(bb, "OK queued=", 10); uctl_hex8(bb + 10, target); bb[18] = 0;
 				answer = bb;
 			}
+		} else if (!strcmp(verb, "wifi-probe")) {
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!i9100_wifi_probe_request_async()) answer = "ERR wifi-busy";
+			else answer = "OK wifi-queued";
+		} else if (!strcmp(verb, "wifi-info")) {
+			static char wb[128];
+			char *q = wb;
+			memcpy(q, "OK st=", 6); q += 6; *q++ = (char)('0' + (i9100_wifi_probe_diag[2] & 7U));
+			memcpy(q, " rc=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[3]); q += 8;
+			memcpy(q, " id=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[4]); q += 8;
+			memcpy(q, " cid=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[5]); q += 8;
+			memcpy(q, " fn=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[6]); q += 8;
+			memcpy(q, " rca=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[7]); q += 8;
+			memcpy(q, " stat=", 6); q += 6; uctl_hex8(q, i9100_wifi_probe_diag[9]); q += 8;
+			memcpy(q, " cap=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[11]); q += 8;
+			memcpy(q, " prs=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[12]); q += 8;
+			*q = 0;
+			answer = wb;
+		} else if (!strcmp(verb, "gps-probe")) {
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!i9100_gps_probe_request_async()) answer = "ERR gps-busy";
+			else answer = "OK gps-queued";
+		} else if (!strcmp(verb, "gps-info")) {
+			static char gb[128];
+			char *q = gb;
+			memcpy(q, "OK st=", 6); q += 6; *q++ = (char)('0' + (i9100_gps_probe_diag[2] & 7U));
+			memcpy(q, " rx=", 4); q += 4; uctl_hex8(q, i9100_gps_probe_diag[3]); q += 8;
+			memcpy(q, " b0=", 4); q += 4; uctl_hex8(q, i9100_gps_probe_diag[4]); q += 8;
+			memcpy(q, " b4=", 4); q += 4; uctl_hex8(q, i9100_gps_probe_diag[5]); q += 8;
+			memcpy(q, " ok=", 4); q += 4; uctl_hex8(q, i9100_gps_probe_diag[6]); q += 8;
+			memcpy(q, " fs=", 4); q += 4; uctl_hex8(q, i9100_gps_probe_diag[8]); q += 8;
+			memcpy(q, " div=", 5); q += 5; uctl_hex8(q, i9100_gps_probe_diag[9]); q += 8;
+			memcpy(q, " gpe=", 5); q += 5; uctl_hex8(q, i9100_gps_probe_diag[10]); q += 8;
+			memcpy(q, " err=", 5); q += 5; uctl_hex8(q, i9100_gps_probe_diag[13]); q += 8;
+			*q = 0;
+			answer = gb;
 		}
 #endif
 		else if (!strcmp(verb,"poweroff-charge")) {
