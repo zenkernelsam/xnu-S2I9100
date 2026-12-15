@@ -168,23 +168,91 @@ int i9100_mali_pack_rsw_clear(uint32_t clear_shader_va, uint32_t out_rsw[16])
     return I9100_MALI_QUAD_OK;
 }
 
-int i9100_mali_pack_rsw_quad(uint32_t fs_tex_va,
-                             uint32_t tex_list_va,
-                             uint32_t uv_varying_va,
-                             uint8_t blend_premul,
-                             uint32_t out_rsw[16])
+int i9100_mali_pack_rsw_quad_blend(uint32_t fs_tex_va,
+                                   uint32_t tex_list_va,
+                                   uint32_t uv_varying_va,
+                                   uint32_t blend_mode,
+                                   uint32_t out_rsw[16])
 {
+    uint32_t i;
+    uint32_t rsw2;
+    uint32_t rsw13;
+
     if (!out_rsw || !fs_tex_va || !tex_list_va || !uv_varying_va)
         return I9100_MALI_QUAD_ERR_INVAL;
     if ((fs_tex_va & 0x1FU) != 0U || (tex_list_va & 3U) != 0U ||
         (uv_varying_va & 0xFU) != 0U)
         return I9100_MALI_QUAD_ERR_INVAL;
+    if (blend_mode > I9100_MALI_QUAD_BLEND_MAX)
+        return I9100_MALI_QUAD_ERR_RANGE;
 
-    for (uint32_t i = 0U; i < 16U; i++)
+    for (i = 0U; i < 16U; i++)
         out_rsw[i] = 0U;
 
-    /* Base Triangle + Opaque Textured Quad RSW (matches i9100_mali.c 0x2ec0) */
-    out_rsw[2]  = 0xFC3B1AD2U;
+    /*
+     * Mali-400 Utgard PP RSW[2] (alpha_blending, Mesa Lima bit layout):
+     *   [2:0]   op_rgb    = 2 (ADD)
+     *   [5:3]   op_alpha  = 2 (ADD)
+     *   [10:6]  src_rgb   (5-bit: 0=SRC_C, 1=DST_C, 3=ZERO, 11=ONE,
+     *                      16=SRC_A, 17=DST_A, 24=INV_SRC_A, 25=INV_DST_A)
+     *   [15:11] dst_rgb   (5-bit)
+     *   [19:16] src_alpha (4-bit: 0=SRC_A, 1=DST_A, 3=ZERO, 8=INV_SRC_A, 9=INV_DST_A, 11=ONE)
+     *   [23:20] dst_alpha (4-bit)
+     *   [31:24] 0xFC      (silicon-verified RGBA write mask / upper flags)
+     * RSW[13]: 0x5322 opaque (pixel-kill enabled), 0x4322 blended (pixel-kill disabled).
+     */
+    rsw13 = 0x00004322U;
+    switch (blend_mode) {
+    case I9100_MALI_QUAD_BLEND_SRC_COPY:
+        /* ONE, ZERO / ONE, ZERO (matches silicon-verified 0xFC3B1AD2U) */
+        rsw2  = 0xFC3B1AD2U;
+        rsw13 = 0x00005322U;
+        break;
+    case I9100_MALI_QUAD_BLEND_SRC_OVER:
+        /* SRC_ALPHA(16), INV_SRC_ALPHA(24) / SRC_ALPHA(0), INV_SRC_ALPHA(8) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (16U << 6) | (24U << 11) | (0U << 16) | (8U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_PREMUL_SRC_OVER:
+        /* ONE(11), INV_SRC_ALPHA(24) / ONE(11), INV_SRC_ALPHA(8) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (11U << 6) | (24U << 11) | (11U << 16) | (8U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_DST_IN:
+        /* ZERO(3), SRC_ALPHA(16) / ZERO(3), SRC_ALPHA(0) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (3U << 6) | (16U << 11) | (3U << 16) | (0U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_DST_OUT:
+        /* ZERO(3), INV_SRC_ALPHA(24) / ZERO(3), INV_SRC_ALPHA(8) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (3U << 6) | (24U << 11) | (3U << 16) | (8U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_SRC_IN:
+        /* DST_ALPHA(17), ZERO(3) / DST_ALPHA(1), ZERO(3) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (17U << 6) | (3U << 11) | (1U << 16) | (3U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_SRC_OVER_SEP_A:
+        /* SRC_ALPHA(16), INV_SRC_ALPHA(24) / ONE(11), INV_SRC_ALPHA(8) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (16U << 6) | (24U << 11) | (11U << 16) | (8U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_DST_OVER:
+        /* INV_DST_ALPHA(25), ONE(11) / INV_DST_ALPHA(9), ONE(11) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (25U << 6) | (11U << 11) | (9U << 16) | (11U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_ADDITIVE:
+        /* ONE(11), ONE(11) / ONE(11), ONE(11) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (11U << 6) | (11U << 11) | (11U << 16) | (11U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_SRC_ATOP:
+        /* DST_ALPHA(17), INV_SRC_ALPHA(24) / DST_ALPHA(1), INV_SRC_ALPHA(8) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (17U << 6) | (24U << 11) | (1U << 16) | (8U << 20);
+        break;
+    case I9100_MALI_QUAD_BLEND_MULTIPLY:
+        /* DST_COLOR(1), ZERO(3) / DST_ALPHA(1), ZERO(3) */
+        rsw2 = 0xFC000000U | 2U | (2U << 3) | (1U << 6) | (3U << 11) | (1U << 16) | (3U << 20);
+        break;
+    default:
+        return I9100_MALI_QUAD_ERR_RANGE;
+    }
+
+    out_rsw[2]  = rsw2;
     out_rsw[3]  = 0x0000003EU;
     out_rsw[4]  = 0xFFFF0000U;
     out_rsw[5]  = 0xFF000007U;
@@ -194,23 +262,21 @@ int i9100_mali_pack_rsw_quad(uint32_t fs_tex_va,
     out_rsw[9]  = fs_tex_va | 6U;
     out_rsw[10] = 0x00000001U;
     out_rsw[12] = tex_list_va;
-    out_rsw[13] = 0x00005322U;
+    out_rsw[13] = rsw13;
     out_rsw[15] = uv_varying_va;
-
-    if (blend_premul) {
-        /*
-         * Premultiplied Source-Over Blend (matches i9100_mali.c 0xb0c0):
-         *   src_rgb=ONE(11), dst_rgb=INV_SRC_ALPHA(24),
-         *   src_a=ONE(11),   dst_a=INV_SRC_ALPHA(8),
-         *   op_rgb=ADD(2),   op_a=ADD(2),
-         *   pixel-kill disabled (0x4322 vs 0x5322).
-         */
-        out_rsw[2]  = 0xFC000000U | 2U | (2U << 3) | (11U << 6) |
-                      (24U << 11) | (11U << 16) | (8U << 20);
-        out_rsw[13] = 0x00004322U;
-    }
-
     return I9100_MALI_QUAD_OK;
+}
+
+int i9100_mali_pack_rsw_quad(uint32_t fs_tex_va,
+                             uint32_t tex_list_va,
+                             uint32_t uv_varying_va,
+                             uint8_t blend_premul,
+                             uint32_t out_rsw[16])
+{
+    return i9100_mali_pack_rsw_quad_blend(
+        fs_tex_va, tex_list_va, uv_varying_va,
+        blend_premul ? I9100_MALI_QUAD_BLEND_PREMUL_SRC_OVER : I9100_MALI_QUAD_BLEND_SRC_COPY,
+        out_rsw);
 }
 
 /* ========== 3. Multi-Quad Vertex/UV + GP VS/PLBU Emitter ============ */

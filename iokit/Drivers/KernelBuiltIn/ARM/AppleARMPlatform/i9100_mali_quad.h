@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -71,6 +75,32 @@ struct i9100_mali_tex_params {
 /* 64-byte lima_tex_desc linear BGRA8888 packer (16 x uint32_t) */
 int i9100_mali_pack_tex_desc_bgra8888(const struct i9100_mali_tex_params *params,
                                       uint32_t out_desc[16]);
+
+/* Porter-Duff blend modes for Mali-400 PP RSW[2] (1:1 with I9100_MALI_BLEND_*) */
+enum {
+    I9100_MALI_QUAD_BLEND_SRC_COPY        = 0,
+    I9100_MALI_QUAD_BLEND_SRC_OVER        = 1,
+    I9100_MALI_QUAD_BLEND_PREMUL_SRC_OVER = 2,
+    I9100_MALI_QUAD_BLEND_DST_IN          = 3,
+    I9100_MALI_QUAD_BLEND_DST_OUT         = 4,
+    I9100_MALI_QUAD_BLEND_SRC_IN          = 5,
+    I9100_MALI_QUAD_BLEND_SRC_OVER_SEP_A  = 6,
+    I9100_MALI_QUAD_BLEND_DST_OVER        = 7,
+    I9100_MALI_QUAD_BLEND_ADDITIVE        = 8,
+    I9100_MALI_QUAD_BLEND_SRC_ATOP        = 9,
+    I9100_MALI_QUAD_BLEND_MULTIPLY        = 10,
+    I9100_MALI_QUAD_BLEND_MAX             = 10
+};
+
+/*
+ * Pack Textured Quad RSW with explicit Porter-Duff blend_mode (0..10).
+ * Pure integer (VFP=0, zero division, -nostdinc safe).
+ */
+int i9100_mali_pack_rsw_quad_blend(uint32_t fs_tex_va,
+                                   uint32_t tex_list_va,
+                                   uint32_t uv_varying_va,
+                                   uint32_t blend_mode,
+                                   uint32_t out_rsw[16]);
 
 /* RSW (16 x uint32_t) packers */
 int i9100_mali_pack_rsw_clear(uint32_t clear_shader_va, uint32_t out_rsw[16]);

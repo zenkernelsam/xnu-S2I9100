@@ -82,6 +82,9 @@ class IOS7I9100Mali : public IOService {
  i9100_mali_v3_bo_info_t v3ScratchBos[I9100_MALI_MAX_BOS];
  i9100_mali_v3_emit_out_t v3ScratchEmit;
  uint32_t v3SubmitCount;
+ uint32_t v3SubmitOkCount;
+ uint32_t v3SubmitFailCount;
+ int32_t v3LastHwErr;
  uint32_t v3ShaderCreateCount;
  static uint32_t read(void *,unsigned,unsigned);
  static void write(void *,unsigned,unsigned,uint32_t);
@@ -109,6 +112,7 @@ class IOS7I9100Mali : public IOService {
  int findV2BoSlotLocked(uint32_t handle) const;
  bool isV2BoLiveLocked(uint32_t handle) const;
  void reapDeadV2BoSlotsLocked(void);
+ void cleanV2BoDcacheLocked(int slot);
 public:
  virtual bool init(void);
  virtual bool start(IOService *);
@@ -145,7 +149,8 @@ bool IOS7I9100Mali::init(void)
  bzero(&v2Warm,sizeof(v2Warm));
  bzero(v3Shaders,sizeof(v3Shaders));v3ShaderCount=0U;v3NextShaderId=1U;
  bzero(v3ScratchBos,sizeof(v3ScratchBos));bzero(&v3ScratchEmit,sizeof(v3ScratchEmit));
- v3SubmitCount=0U;v3ShaderCreateCount=0U;
+ v3SubmitCount=0U;v3SubmitOkCount=0U;v3SubmitFailCount=0U;
+ v3LastHwErr=0;v3ShaderCreateCount=0U;
  bzero(&v2Vm,sizeof(v2Vm));bzero(&v2BoTable,sizeof(v2BoTable));
  bzero(&v2Pm,sizeof(v2Pm));bzero(&v2Bridge,sizeof(v2Bridge));
  bzero(v2BoDescs,sizeof(v2BoDescs));bzero(v2BoHandles,sizeof(v2BoHandles));
@@ -560,6 +565,15 @@ void IOS7I9100Mali::run(void)
 #define V2_OFF_GP_HEAP      0x1A000U /* 64 KiB */
 #define V2_OFF_PP_STACK0    0x2A000U /* 4 * 4 KiB = 16 KiB */
 #define V2_OFF_PLB_BASE     0x2E000U /* 256 KiB: 512 * 512B (ends at 0x6E000 < 0x80000) */
+/* Track A: Dedicated V3 3D scratch in unused [0x7A000..0x80000) tail of v2CmdArena */
+#define V3_OFF_RSW          0x7A000U /* 64 B (64B-aligned) */
+#define V3_OFF_TEX_LIST     0x7A040U /* 64 B (64B-aligned) */
+#define V3_OFF_TEX_DESCS    0x7A100U /* 4 * 64 B = 256 B */
+#define V3_OFF_ATTR_IN      0x7A200U /* 64 B */
+#define V3_OFF_ATTR_OUT     0x7A240U /* 64 B */
+#define V3_OFF_POS_OUT      0x7B000U /* 8 KiB (512 verts * 16 B, 64B-aligned) */
+#define V3_OFF_VARYING_OUT  0x7D000U /* 12 KiB (768 verts * 16 B, 64B-aligned) */
+#define V3_MAX_SCRATCH_VERTS 512U
 
 void IOS7I9100Mali::initV2Locked(void)
 {
@@ -1368,10 +1382,10 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
     IOLockUnlock(submitLock);return kIOReturnSuccess;
    }
    *texList=V2_CMD_ARENA_VA+V2_OFF_TEX_DESCS+qi*64U;
-   (void)i9100_mali_pack_rsw_quad(V2_CMD_ARENA_VA+V2_OFF_FS_TEX_SHADER,
-                                  V2_CMD_ARENA_VA+V2_OFF_TEX_LIST+qi*64U,
-                                  V2_CMD_ARENA_VA+V2_OFF_UV_OUT+qi*I9100_MALI_QUAD_STRIDE_BYTES,
-                                  req->quads[i].blend_mode!=I9100_MALI_BLEND_SRC_COPY?1U:0U,rsw);
+   (void)i9100_mali_pack_rsw_quad_blend(V2_CMD_ARENA_VA+V2_OFF_FS_TEX_SHADER,
+                                        V2_CMD_ARENA_VA+V2_OFF_TEX_LIST+qi*64U,
+                                        V2_CMD_ARENA_VA+V2_OFF_UV_OUT+qi*I9100_MALI_QUAD_STRIDE_BYTES,
+                                        req->quads[i].blend_mode,rsw);
    union{float f;uint32_t u;}cx,cy,cw,ch,cu0,cv0,cu1,cv1;
    cx.u=u32_to_f32_bits(req->quads[i].dst_rect.x);cy.u=u32_to_f32_bits(req->quads[i].dst_rect.y);
    cw.u=u32_to_f32_bits(req->quads[i].dst_rect.w);ch.u=u32_to_f32_bits(req->quads[i].dst_rect.h);
@@ -2149,6 +2163,21 @@ IOReturn IOS7I9100Mali::handleV3CreateShader(const i9100_mali_v3_shader_req_t *r
  return kIOReturnSuccess;
 }
 
+void IOS7I9100Mali::cleanV2BoDcacheLocked(int slot)
+{
+ if(slot<0 || (unsigned)slot>=I9100_MALI_MAX_BOS || v2BoScanoutNc[slot])return;
+ if(!v2BoGpuVas[slot] || !v2BoAllocBytes[slot])return;
+ uint32_t pages=v2BoAllocBytes[slot]>>I9100_MALI_PAGE_SHIFT;
+ for(uint32_t p=0U;p<pages;p++){
+  uint32_t pagePa=0U;
+  if(i9100_mali_vm_translate(&v2Vm,
+     v2BoGpuVas[slot]+(p<<I9100_MALI_PAGE_SHIFT),&pagePa,0)==I9100_MALI_OK){
+   vm_offset_t kva=ml_static_ptovirt((vm_offset_t)pagePa);
+   if(kva)clean_dcache_region(kva,I9100_MALI_PAGE_SIZE);
+  }
+ }
+}
+
 IOReturn IOS7I9100Mali::handleV3Submit3D(const i9100_mali_v3_submit_3d_req_t *req,
                                          i9100_mali_v3_submit_3d_reply_t *rep)
 {
@@ -2160,6 +2189,23 @@ IOReturn IOS7I9100Mali::handleV3Submit3D(const i9100_mali_v3_submit_3d_req_t *re
   return kIOReturnSuccess;
  }
  IOLockLock(submitLock);
+ reapDeadV2BoSlotsLocked();
+ if(!v2CmdArena || !v2CmdArena->getBytesNoCopy()){
+  rep->status=I9100_MALI_V3_ERR_EMIT_FAIL;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ uint64_t nowMs=bridgeNowTicks(this);
+ int pmrc=i9100_mali_pm_acquire_job(&v2Pm,nowMs);
+ if(pmrc!=I9100_MALI_PM_OK){
+  rep->status=(pmrc==I9100_MALI_PM_ERR_QUARANTINED)?I9100_MALI_V2_ERR_QUARANTINED:I9100_MALI_V2_ERR_SUSPENDED;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
  uint32_t boCount=0U;
  for(uint32_t i=0U;i<I9100_MALI_MAX_BOS;i++){
   if(v2BoHandles[i] && v2BoGpuVas[i] && v2BoAllocBytes[i]){
@@ -2175,19 +2221,240 @@ IOReturn IOS7I9100Mali::handleV3Submit3D(const i9100_mali_v3_submit_3d_req_t *re
  lctx.bo_count=boCount;
  lctx.shaders=v3Shaders;
  lctx.shader_count=v3ShaderCount;
- /* Use aligned 3D descriptor offsets inside the mapped GPU command arena */
- uint32_t cmdBase=v2CmdArenaPa?v2CmdArenaPa:0x01000000U;
- lctx.rsw_va=(cmdBase+0x8000U)&~0x3FU;
- lctx.pos_out_va=(cmdBase+0x8100U)&~0xFU;
- lctx.varying_va=(cmdBase+0x9000U)&~0xFU;
- lctx.tex_list_va=(cmdBase+0x8200U)&~0x3U;
+ lctx.rsw_va=V2_CMD_ARENA_VA+V3_OFF_RSW;
+ lctx.pos_out_va=V2_CMD_ARENA_VA+V3_OFF_POS_OUT;
+ lctx.varying_va=V2_CMD_ARENA_VA+V3_OFF_VARYING_OUT;
+ lctx.tex_list_va=V2_CMD_ARENA_VA+V3_OFF_TEX_LIST;
  int32_t rc=i9100_mali_v3_validate_and_emit_3d(req,&lctx,&v3ScratchEmit);
- rep->status=rc;
- rep->pm_state=(uint32_t)v2Pm.state;
- if(rc==I9100_MALI_V3_OK){
-  v3SubmitCount++;
-  rep->fence_seq=(uint64_t)v3SubmitCount;
+ if(rc!=I9100_MALI_V3_OK){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=rc;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
  }
+ int dstSlot=findV2BoSlotLocked(req->dst_color_bo);
+ int vboSlot=findV2BoSlotLocked(req->vbo_bo);
+ if(dstSlot<0 || vboSlot<0 || (v2BoImported[dstSlot] && !v2BoScanoutNc[dstSlot])){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_BAD_HANDLE;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ uint32_t vsVerts=req->ibo_bo?req->vertex_count:(req->vertex_start+req->vertex_count);
+ if(vsVerts==0U || vsVerts>V3_MAX_SCRATCH_VERTS){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_BO_BOUNDS;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ const i9100_mali_v3_shader_info_t *vsShader=0;
+ const i9100_mali_v3_shader_info_t *fsShader=0;
+ for(uint32_t si=0U;si<v3ShaderCount;si++){
+  if(v3Shaders[si].shader_id==req->vs_shader_id)vsShader=&v3Shaders[si];
+  if(v3Shaders[si].shader_id==req->fs_shader_id)fsShader=&v3Shaders[si];
+ }
+ if(!vsShader || !fsShader || (vsShader->code_bytes>>4)==0U){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_BAD_SHADER;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ uint32_t colorStride=v2BoStrides[dstSlot]?v2BoStrides[dstSlot]:(req->fb_w<<2);
+ struct i9100_mali_fb_info fb;
+ if(i9100_mali_calc_fb_info(req->fb_w,req->fb_h,colorStride,
+                            I9100_MALI_PLB_MAX_BLK,&fb)!=I9100_MALI_OK ||
+    (uint64_t)fb.stride*(uint64_t)fb.height>(uint64_t)v2BoAllocBytes[dstSlot]){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_BAD_DIM;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ /* Collect job BOs and clean CPU D-cache for all cached input, shader, and target BOs */
+ uint32_t jobHandles[I9100_MALI_MAX_JOB_BOS];
+ uint32_t jobCount=0U;
+ uint64_t cleanedMask[4]={0ULL,0ULL,0ULL,0ULL};
+ int depthSlot=req->dst_depth_bo?findV2BoSlotLocked(req->dst_depth_bo):-1;
+ int iboSlot=req->ibo_bo?findV2BoSlotLocked(req->ibo_bo):-1;
+ int vsUboSlot=req->vs_uniform_bo?findV2BoSlotLocked(req->vs_uniform_bo):-1;
+ int fsUboSlot=req->fs_uniform_bo?findV2BoSlotLocked(req->fs_uniform_bo):-1;
+ int refSlots[10]={dstSlot,depthSlot,vboSlot,iboSlot,vsUboSlot,fsUboSlot,-1,-1,-1,-1};
+ for(uint32_t t=0U;t<I9100_MALI_V3_MAX_TEX_UNITS;t++)
+  refSlots[6U+t]=req->tex_bo[t]?findV2BoSlotLocked(req->tex_bo[t]):-1;
+ for(uint32_t r=0U;r<10U;r++){
+  int s=refSlots[r];
+  if(s>=0 && (unsigned)s<I9100_MALI_MAX_BOS){
+   if(jobCount<I9100_MALI_MAX_JOB_BOS)jobHandles[jobCount++]=v2BoHandles[s];
+   if(!(cleanedMask[(unsigned)s>>6]&(1ULL<<((unsigned)s&63U)))){
+    cleanedMask[(unsigned)s>>6]|=(1ULL<<((unsigned)s&63U));
+    cleanV2BoDcacheLocked(s);
+   }
+  }
+ }
+ for(uint32_t i=0U;i<I9100_MALI_MAX_BOS;i++){
+  if(!v2BoHandles[i] || !v2BoGpuVas[i] || !v2BoAllocBytes[i])continue;
+  uint64_t bStart=(uint64_t)v2BoGpuVas[i];
+  uint64_t bEnd=bStart+(uint64_t)v2BoAllocBytes[i];
+  bool isShaderBo=((uint64_t)vsShader->code_va>=bStart && (uint64_t)vsShader->code_va<bEnd) ||
+                  ((uint64_t)fsShader->code_va>=bStart && (uint64_t)fsShader->code_va<bEnd);
+  if(isShaderBo){
+   if(jobCount<I9100_MALI_MAX_JOB_BOS)jobHandles[jobCount++]=v2BoHandles[i];
+   if(!(cleanedMask[i>>6]&(1ULL<<(i&63U)))){
+    cleanedMask[i>>6]|=(1ULL<<(i&63U));
+    cleanV2BoDcacheLocked((int)i);
+   }
+  }
+ }
+ /* Populate uncached v2CmdArena descriptors, PLB pointer table, and 4-PP Hilbert streams */
+ uint8_t *cmdBase=(uint8_t *)v2CmdArena->getBytesNoCopy();
+ memcpy(cmdBase+V3_OFF_RSW,v3ScratchEmit.rsw,sizeof(v3ScratchEmit.rsw));
+ uint32_t *texList=(uint32_t *)(cmdBase+V3_OFF_TEX_LIST);
+ bzero(texList,64U);
+ for(uint32_t t=0U;t<I9100_MALI_V3_MAX_TEX_UNITS;t++){
+  int ts=refSlots[6U+t];
+  if(ts>=0){
+   struct i9100_mali_tex_params tp;
+   tp.width=v2BoWidths[ts];tp.height=v2BoHeights[ts];tp.stride=v2BoStrides[ts];
+   tp.texel_va=v2BoGpuVas[ts]+v2BoTexOffsets[ts];
+   tp.filter=I9100_MALI_TEX_FILTER_NEAREST;
+   tp.unnorm_coords=0;
+   tp.wrap_s=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
+   tp.wrap_t=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
+   uint32_t *td=(uint32_t *)(cmdBase+V3_OFF_TEX_DESCS+(t<<6));
+   if(i9100_mali_pack_tex_desc_bgra8888(&tp,td)==I9100_MALI_QUAD_OK)
+    texList[t]=V2_CMD_ARENA_VA+V3_OFF_TEX_DESCS+(t<<6);
+  }
+ }
+ uint32_t *gpStream=(uint32_t *)(cmdBase+V2_OFF_GP_STREAM);
+ for(uint32_t b=0U;b<fb.block_num;b++)
+  gpStream[b]=V2_CMD_ARENA_VA+V2_OFF_PLB_BASE+b*I9100_MALI_PLB_BLK_SIZE;
+ bzero(cmdBase+V2_OFF_PLB_BASE,fb.plb_bytes);
+ uint32_t ppOffsets[I9100_MALI_MAX_PP]={0};
+ uint32_t ppWords[I9100_MALI_MAX_PP]={0};
+ if(i9100_mali_build_pp_streams(&fb,I9100_MALI_MAX_PP,V2_CMD_ARENA_VA+V2_OFF_PLB_BASE,
+                                (uint32_t *)(cmdBase+V2_OFF_PP_STREAMS),0x10000U,
+                                ppOffsets,ppWords)!=I9100_MALI_OK){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_EMIT_FAIL;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ uint32_t *plbuCmd=(uint32_t *)(cmdBase+V2_OFF_PLBU_CMD);
+ uint32_t plbuHeadWords=0U;
+ if(i9100_mali_build_plbu_head(&fb,V2_CMD_ARENA_VA+V2_OFF_GP_STREAM,
+                               plbuCmd,16U,&plbuHeadWords)!=I9100_MALI_OK){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V3_ERR_EMIT_FAIL;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ memcpy(plbuCmd+plbuHeadWords,v3ScratchEmit.plbu_cmd,v3ScratchEmit.plbu_words<<2);
+ uint32_t plbuTotalWords=plbuHeadWords+v3ScratchEmit.plbu_words;
+ /* Build GP VS attribute descriptors and VS command stream */
+ uint32_t vboVa=v2BoGpuVas[vboSlot]+req->vbo_offset;
+ uint32_t vsUnifVa=(vsUboSlot>=0)?v2BoGpuVas[vsUboSlot]:(V2_CMD_ARENA_VA+V2_OFF_UNIF_ZERO);
+ uint32_t *attrIn=(uint32_t *)(cmdBase+V3_OFF_ATTR_IN);
+ uint32_t *attrOut=(uint32_t *)(cmdBase+V3_OFF_ATTR_OUT);
+ attrIn[0]=vboVa;attrIn[1]=0x00008003U;
+ attrIn[2]=(req->vbo_stride>=32U)?(vboVa+16U):vboVa;attrIn[3]=0x00008003U;
+ attrOut[0]=V2_CMD_ARENA_VA+V3_OFF_POS_OUT;attrOut[1]=0x00008020U;
+ attrOut[2]=V2_CMD_ARENA_VA+V3_OFF_VARYING_OUT;attrOut[3]=0x00008003U;
+ uint32_t vsInstCount=(vsShader->code_bytes>>4)&0x3FFU;
+ uint32_t lastInst=(vsInstCount>1U)?(vsInstCount-1U):0U;
+ uint32_t *vsCmd=(uint32_t *)(cmdBase+V2_OFF_VS_CMD);
+ uint32_t vi=0U;
+ vsCmd[vi++]=0x00028000U;vsCmd[vi++]=0x50000000U;
+ vsCmd[vi++]=0x00000001U;vsCmd[vi++]=0x50000000U;
+ vsCmd[vi++]=vsUnifVa;vsCmd[vi++]=0x30020000U;
+ vsCmd[vi++]=vsShader->code_va;vsCmd[vi++]=0x40000000U|(vsInstCount<<16);
+ vsCmd[vi++]=(lastInst<<20)|(lastInst<<10);vsCmd[vi++]=0x10000040U;
+ vsCmd[vi++]=0x01000100U;vsCmd[vi++]=0x10000042U;
+ vsCmd[vi++]=0x00000003U;vsCmd[vi++]=0x10000041U;
+ vsCmd[vi++]=V2_CMD_ARENA_VA+V3_OFF_ATTR_IN;vsCmd[vi++]=0x20040000U;
+ vsCmd[vi++]=V2_CMD_ARENA_VA+V3_OFF_ATTR_OUT;vsCmd[vi++]=0x20040008U;
+ vsCmd[vi++]=(vsVerts<<24);vsCmd[vi++]=(vsVerts>>8);
+ vsCmd[vi++]=0x00000000U;vsCmd[vi++]=0x60000000U;
+ vsCmd[vi++]=0x00000000U;vsCmd[vi++]=0x50000000U;
+ uint64_t fenceSeq=0ULL;
+ if(i9100_mali_job_begin(&v2BoTable,jobHandles,jobCount,&fenceSeq)!=I9100_MALI_OK){
+  i9100_mali_pm_release_job(&v2Pm,nowMs);
+  rep->status=I9100_MALI_V2_ERR_HW_FAIL;
+  rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
+  v3SubmitFailCount++;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ struct i9100_mali_v2_exec_params ep;
+ bzero(&ep,sizeof(ep));
+ ep.pd_pa=v2Vm.pd_pa;
+ ep.has_vs=1U;
+ ep.vs_start_va=V2_CMD_ARENA_VA+V2_OFF_VS_CMD;
+ ep.vs_end_va=ep.vs_start_va+(vi<<2);
+ ep.plbu_start_va=V2_CMD_ARENA_VA+V2_OFF_PLBU_CMD;
+ ep.plbu_end_va=ep.plbu_start_va+(plbuTotalWords<<2);
+ ep.heap_start_va=V2_CMD_ARENA_VA+V2_OFF_GP_HEAP;
+ ep.heap_end_va=ep.heap_start_va+0x10000U;
+ for(unsigned c=0U;c<I9100_MALI_MAX_PP;c++){
+  ep.pp_stream_va[c]=V2_CMD_ARENA_VA+V2_OFF_PP_STREAMS+ppOffsets[c];
+  ep.pp_stack_va[c]=V2_CMD_ARENA_VA+V2_OFF_PP_STACK0+(c<<I9100_MALI_PAGE_SHIFT);
+ }
+ ep.clear_rsw_va=V2_CMD_ARENA_VA+V2_OFF_CLEAR_RSW;
+ ep.pp_stack_size=I9100_MALI_PAGE_SIZE;
+ ep.clear_bgra=(req->clear_flags & I9100_MALI_V3_CLEAR_COLOR)?req->clear_bgra:0xFF000000U;
+ ep.target_va=v2BoGpuVas[dstSlot];
+ ep.use_267_mhz=i9100_mali_267_enabled;
+ ep.fb=fb;
+ i9100_mali_io io={this,read,write,delay,barrier,pmicRead,pmicWrite};
+ struct i9100_mali_v2_exec_result eres;
+ bool wasWarmPre=(v2Warm.powered!=0U);
+ int hwErr=i9100_mali_v2_exec_4pp_warm(&io,&v2Warm,&ep,&eres);
+ if(wasWarmPre)i9100_gpu_flight_ring.warm_hits++;else i9100_gpu_flight_ring.cold_hits++;
+ if(eres.gp_irq)i9100_mali_observation.gp_irq++;
+ if(eres.pp_done_mask)i9100_mali_observation.pp_irq++;
+ if(eres.mmu_fault_mask)i9100_mali_observation.mmu_fault|=eres.mmu_fault_mask;
+ uint32_t freedCount=0U;
+ (void)i9100_mali_job_complete(&v2BoTable,&v2Vm,fenceSeq,eres.stop_bus_failed?1:0,&freedCount);
+ i9100_mali_pm_release_job(&v2Pm,nowMs);
+ v3SubmitCount++;
+ if(hwErr==I9100_MALI_OK){
+  cleanV2BoDcacheLocked(dstSlot);
+  if(depthSlot>=0)cleanV2BoDcacheLocked(depthSlot);
+  barrier(this);
+  v3SubmitOkCount++;
+  v3LastHwErr=0;
+  i9100_mali_user_completed=++submissions;
+  rep->status=I9100_MALI_V3_OK;
+  rep->fence_seq=fenceSeq;
+  if(v2Warm.powered && ios7i9100_display_refresh_blocked()){
+   uint32_t sbFail=0U;
+   (void)i9100_mali_v2_power_down(&io,&v2Warm,&sbFail);
+   i9100_gpu_flight_ring.idle_offs++;
+   if(sbFail)v2BoTable.quarantined=1U;
+  }
+ }else{
+  v3SubmitFailCount++;
+  v3LastHwErr=hwErr;
+  i9100_mali_user_error=hwErr;
+  i9100_mali_observation.trial=eres.pp_err_diag;
+  i9100_mali_observation.blends=eres.pp_err_iter;
+  rep->status=eres.stop_bus_failed?I9100_MALI_V2_ERR_QUARANTINED:
+              ((hwErr==-11 || hwErr==-12)?I9100_MALI_V2_ERR_TIMEOUT:I9100_MALI_V2_ERR_HW_FAIL);
+  rep->fence_seq=0ULL;
+ }
+ rep->pm_state=(uint32_t)i9100_mali_pm_get_state(&v2Pm);
  IOLockUnlock(submitLock);
  return kIOReturnSuccess;
 }

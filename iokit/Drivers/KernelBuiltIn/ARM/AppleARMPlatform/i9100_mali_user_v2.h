@@ -174,7 +174,15 @@ I9100_MALI_V2_STATIC_ASSERT(bo_reply_size, sizeof(i9100_mali_v2_bo_reply_t) == 3
 #define I9100_MALI_BLEND_SRC_COPY          0u
 #define I9100_MALI_BLEND_SRC_OVER          1u
 #define I9100_MALI_BLEND_PREMUL_SRC_OVER   2u
-#define I9100_MALI_BLEND_MAX               I9100_MALI_BLEND_PREMUL_SRC_OVER
+#define I9100_MALI_BLEND_DST_IN            3u
+#define I9100_MALI_BLEND_DST_OUT           4u
+#define I9100_MALI_BLEND_SRC_IN            5u
+#define I9100_MALI_BLEND_SRC_OVER_SEP_A    6u
+#define I9100_MALI_BLEND_DST_OVER          7u
+#define I9100_MALI_BLEND_ADDITIVE          8u
+#define I9100_MALI_BLEND_SRC_ATOP          9u
+#define I9100_MALI_BLEND_MULTIPLY         10u
+#define I9100_MALI_BLEND_MAX               I9100_MALI_BLEND_MULTIPLY
 
 typedef struct i9100_mali_v2_quad {
     uint32_t             src_bo_handle;
