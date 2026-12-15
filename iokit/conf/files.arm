@@ -74,7 +74,9 @@ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_v2.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_pm.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_quad.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_dirty_tile.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_display_bridge.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_zerocopy_wb.c standard
 
 # GT-I9100 CM3663 ALS (Wave 16 Stage 16B-1, default OFF, boot-arg i9100als=1)
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_peripheral_board.c standard
@@ -215,3 +217,7 @@ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_bcm_irq.cpp optional ioki
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_bcm_worker.cpp optional iokitcpp
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_wifi_platform_owner.cpp optional iokitcpp
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_wifi_provider_bridge.cpp optional iokitcpp
+
+# GT-I9100 Wave 128A AppCompat #3 watchdog/MMU recovery & God-Mode #3 QC PP microcodes
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_watchdog.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_mali_qc_shaders.c standard

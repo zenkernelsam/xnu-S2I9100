@@ -16,6 +16,7 @@
 #include "i9100_mali_user_v2.h"
 #include "i9100_mali_user_v3.h"
 #include "i9100_mali_display_bridge.h"
+#include "i9100_mali_zerocopy_wb.h"
 #include "IOS7LeoDisplayBackend.h"
 #include "i9100_power.h"
 extern "C" {
@@ -73,6 +74,7 @@ class IOS7I9100Mali : public IOService {
  IOBufferMemoryDescriptor *v2FimdFb1Desc;
  uint32_t v2FimdBackIdx;
  bool v2FimdDoubleBuf;
+ struct i9100_mali_zc_state v2ZcState;
  bool bootRunDone;
  struct i9100_mali_v2_warm_state v2Warm;
  static const uint32_t kV3MaxShaders = 64U;
@@ -145,6 +147,7 @@ bool IOS7I9100Mali::init(void)
  v2Enabled=false;v2Ready=false;v2PageTableArena=0;v2CmdArena=0;v2CmdArenaPa=0;v2NextGpuVa=0x02000000U;
  v2FimdFbMapped=false;v2FimdFbPa[0]=0U;v2FimdFbPa[1]=0U;v2FimdFbKva[0]=0;v2FimdFbKva[1]=0;
  v2FimdFb1Desc=0;v2FimdBackIdx=0U;v2FimdDoubleBuf=false;
+ i9100_mali_zc_init(&v2ZcState,0U);
  bootRunDone=false;
  bzero(&v2Warm,sizeof(v2Warm));
  bzero(v3Shaders,sizeof(v3Shaders));v3ShaderCount=0U;v3NextShaderId=1U;
@@ -316,11 +319,18 @@ bool IOS7I9100Mali::start(IOService *provider)
  unsigned mali267=0;
  PE_parse_boot_argn("i9100mali267",&mali267,sizeof(mali267));
  i9100_mali_267_enabled=(mali267==1U)?1U:0U;
+#ifndef I9100_MALI_ZC_FB_DEFAULT
+#define I9100_MALI_ZC_FB_DEFAULT 0U
+#endif
+ unsigned maliZcFb=I9100_MALI_ZC_FB_DEFAULT;
+ PE_parse_boot_argn("i9100_mali_zc_fb",&maliZcFb,sizeof(maliZcFb));
+ i9100_mali_zc_init(&v2ZcState,(maliZcFb==1U)?1U:0U);
  setName("IOS7I9100Mali");
  setProperty("GPUModel","ARM Mali-400 MP4");
  setProperty("DriverStage","bounded userspace16x16 draws + boot4PP test; no iOS GL backend");
  setProperty("MaliV2Enabled",v2Enabled);
  setProperty("Mali267Enabled",i9100_mali_267_enabled!=0U);
+ setProperty("MaliZeroCopyFbEnabled",v2ZcState.enabled!=0U);
  setProperty("UserABIV2",(unsigned long long)I9100_MALI_ABI_V2_VERSION,32);
  if(!enabled) { setProperty("SelfTestEnabled",false);registerService();return true; }
  i9100_mali_observation.phase=1;
@@ -743,6 +753,7 @@ void IOS7I9100Mali::free(void)
    v2FimdFbPa[1]=0U;
    v2FimdFbKva[1]=0;
    v2FimdDoubleBuf=false;
+   i9100_mali_zc_unregister_fb(&v2ZcState,1U);
   }
   if(v2CmdArena){
    v2CmdArena->complete(kIODirectionInOut);
@@ -1456,6 +1467,20 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
  ep.pp_stack_size=I9100_MALI_PAGE_SIZE;
  ep.clear_bgra=(req->flags & I9100_MALI_BATCH_FLAG_CLEAR)?req->clear_bgra:0xFF000000U;
  ep.target_va=v2BoGpuVas[dstSlot];
+ struct i9100_mali_zc_decision zcDec;
+ bzero(&zcDec,sizeof(zcDec));
+ if(v2ZcState.enabled && v2FimdFbMapped){
+  struct i9100_mali_zc_target_req zcReq;
+  zcReq.width=fb.width;
+  zcReq.height=fb.height;
+  zcReq.stride_bytes=fb.stride;
+  zcReq.pixel_format=I9100_MALI_ZC_PIXFMT_BGRA8888;
+  zcReq.is_scanout=v2BoScanoutNc[dstSlot]?1U:0U;
+  zcReq.enable_dither=0U;
+  zcReq.fallback_va=v2BoGpuVas[dstSlot];
+  if(i9100_mali_zc_prepare_target(&v2ZcState,&zcReq,&zcDec)==I9100_MALI_ZC_OK && zcDec.use_zerocopy)
+   ep.target_va=zcDec.target_va;
+ }
  ep.use_267_mhz=i9100_mali_267_enabled;
  ep.fb=fb;
  i9100_mali_io io={this,read,write,delay,barrier,pmicRead,pmicWrite};
@@ -1475,6 +1500,10 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
  (void)i9100_mali_job_complete(&v2BoTable,&v2Vm,fenceSeq,eres.stop_bus_failed?1:0,&freedCount);
  i9100_mali_pm_release_job(&v2Pm,nowMs);
  if(hwErr==I9100_MALI_OK){
+  if(zcDec.use_zerocopy){
+   uint32_t zcFrontPa=0U;
+   (void)i9100_mali_zc_commit_swap(&v2ZcState,zcDec.buf_idx,&zcFrontPa);
+  }
   i9100_mali_gl_shim_diag.submit_ok++;
   i9100_mali_user_completed=++submissions;
   g_flight_quad_total+=req->quad_count;
@@ -1533,6 +1562,7 @@ int IOS7I9100Mali::scalePresentToFimd(uint32_t srcPhys,uint32_t srcW,uint32_t sr
   if(mrc!=I9100_MALI_OK){IOFree(fbPas,kFbPages*sizeof(uint32_t));IOLockUnlock(submitLock);return 0;}
   v2FimdFbPa[0]=fbPa;
   v2FimdFbKva[0]=ios7i9100_display_fb_kva();
+  (void)i9100_mali_zc_register_fb(&v2ZcState,0U,V2_FIMD_FB0_VA,fbPa,kFbPages*I9100_MALI_PAGE_SIZE);
   /* OracleDiff-G1 P0-K2: Allocate contiguous uncached FB1 backbuffer for ping-pong
    * FIMD double-buffering so Mali-400 PP never overwrites the active I80 scanout FB.
    * Gracefully falls back to single-buffer FB0 if allocation/mapping fails. */
@@ -1561,6 +1591,7 @@ int IOS7I9100Mali::scalePresentToFimd(uint32_t srcPhys,uint32_t srcW,uint32_t sr
       v2FimdFbKva[1]=fb1Kva;
       v2FimdBackIdx=1U; /* First HW-scaled frame renders into FB1 while FB0 is live */
       v2FimdDoubleBuf=true;
+      (void)i9100_mali_zc_register_fb(&v2ZcState,1U,V2_FIMD_FB1_VA,(uint32_t)fb1Pa,kFbBytes);
       IOLog("I9100 Mali P0-K2: FIMD double-buffer enabled fb0=0x%08x fb1=0x%08x\n",
             v2FimdFbPa[0],v2FimdFbPa[1]);
      } else {

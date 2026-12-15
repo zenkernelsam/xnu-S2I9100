@@ -510,3 +510,40 @@ int i9100_mali_emit_quad_batch(uint32_t fb_w,
 
     return I9100_MALI_QUAD_OK;
 }
+
+/* ======== 4. Dirty-Tile Partial Rendering 4-PP Stream Wrapper ======= */
+
+int i9100_mali_quad_emit_dirty_pp_streams(
+    const struct i9100_mali_dirty_fb_geom *geom,
+    const struct i9100_mali_dirty_rect *quad_rects,
+    uint32_t quad_count,
+    const struct i9100_mali_dirty_rect *scissor,
+    uint8_t has_full_clear,
+    uint32_t num_pp,
+    uint32_t plb_va,
+    uint32_t *stream_buf,
+    uint32_t buf_bytes,
+    uint32_t out_offsets[I9100_MALI_DT_MAX_PP],
+    uint32_t out_word_counts[I9100_MALI_DT_MAX_PP],
+    struct i9100_mali_dirty_tile_box *out_box,
+    struct i9100_mali_dirty_pp_telemetry *out_tel)
+{
+    struct i9100_mali_dirty_tile_box local_box;
+    int rc;
+
+    if (!geom)
+        return I9100_MALI_DT_ERR_INVAL;
+
+    rc = i9100_mali_dirty_calc_box(geom->width, geom->height,
+                                   quad_rects, quad_count,
+                                   scissor, has_full_clear, &local_box);
+    if (rc != I9100_MALI_DT_OK)
+        return rc;
+
+    if (out_box)
+        *out_box = local_box;
+
+    return i9100_mali_dirty_emit_pp_streams(geom, &local_box, num_pp, plb_va,
+                                            stream_buf, buf_bytes,
+                                            out_offsets, out_word_counts, out_tel);
+}

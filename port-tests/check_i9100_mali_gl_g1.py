@@ -776,6 +776,7 @@ def main():
             str(src),
             str(DRV / "i9100_mali_v2.c"),
             str(DRV / "i9100_mali_quad.c"),
+            str(DRV / "i9100_mali_dirty_tile.c"),
             str(DRV / "i9100_mali_display_bridge.c"),
             "-o", str(exe),
         ]
