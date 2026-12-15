@@ -399,10 +399,10 @@ bool IOHIDEventService::publishProperties(void)
  }else{
  setName("IOS7I9100Touch");setProperty("HIDServiceSupport",true);
  setProperty("IOS7LabBackend","GT-I9100 physical Atmel maXTouch native HID queue");
- /* backboardd looks for the multitouch gesture source as
-  * {PrimaryUsage:4, HIDServiceSupport, PrimaryUsagePage:0xff00} — the
-  * Apple vendor-defined usage page, not generic Digitizers(0x0d). */
- setProperty("PrimaryUsagePage",0xff00,32);setProperty("PrimaryUsage",4,32);
+ /* Both iOS 6 backboardd (@ 0x67e4) and SpringBoard SBSystemGestures (@ 0x65e30)
+  * match the multitouch digitizer as {PrimaryUsagePage: 13 (0x0D), PrimaryUsage: 12 (0x0C)}
+  * (kHIDPage_Digitizer / kHIDUsage_Dig_MultiplePointDigitizer). 0xFF00/4 is ALS. */
+ setProperty("PrimaryUsagePage",13,32);setProperty("PrimaryUsage",12,32);
  setProperty("Built-In",true);setProperty("DisplayIntegrated",true);
  setProperty("Transport","I2C");setProperty("Product","GT-I9100 Atmel mXT224/224E");
  setProperty("TouchTransportReady",touchState.ready!=0);
@@ -443,30 +443,17 @@ bool IOHIDEventService::publishProperties(void)
 #else
  setProperty("ReportInterval",20000,32);
 #endif
- OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(2);
+ OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(1);
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
- /* Keep {0xff00, 4} for backboardd's multitouch matcher AND add {13, 12}
-  * (kHIDPage_Digitizer, kHIDUsage_Dig_MultiplePointDigitizer) which iOS 6
-  * SpringBoard's SBSystemGestures IOHIDEventSystemClient matches for
-  * Notification Center top-edge pull-down (SpringBoard @ 0x65e30..0x65e96). */
- OSNumber *page=OSNumber::withNumber(homeDevice?12:0xff00,32),*usage=OSNumber::withNumber(homeDevice?1:4,32);
+ /* Match both backboardd (@ 0x67e4) and SpringBoard SBSystemGestures (@ 0x65e30):
+  * Consumer Menu (12/1) for Home button, MultiplePointDigitizer (13/12) for touch. */
+ OSNumber *page=OSNumber::withNumber(homeDevice?12:13,32),*usage=OSNumber::withNumber(homeDevice?1:12,32);
 #else
  OSNumber *page=OSNumber::withNumber(13,32),*usage=OSNumber::withNumber(4,32);
 #endif
  if(!pair || !pairs || !page || !usage){if(pair)pair->release();if(pairs)pairs->release();if(page)page->release();if(usage)usage->release();return false;}
  pair->setObject("DeviceUsagePage",page);pair->setObject("DeviceUsage",usage);
  pairs->setObject(pair);
-#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
- if(!homeDevice){
-  OSDictionary *sgPair=OSDictionary::withCapacity(2);
-  OSNumber *sgPage=OSNumber::withNumber(13,32),*sgUsage=OSNumber::withNumber(12,32);
-  if(sgPair && sgPage && sgUsage){
-   sgPair->setObject("DeviceUsagePage",sgPage);sgPair->setObject("DeviceUsage",sgUsage);
-   pairs->setObject(sgPair);
-  }
-  if(sgPage)sgPage->release();if(sgUsage)sgUsage->release();if(sgPair)sgPair->release();
- }
-#endif
  setProperty("DeviceUsagePairs",pairs);
  page->release();usage->release();pair->release();pairs->release();
  OSDictionary *plugins=OSDictionary::withCapacity(4);

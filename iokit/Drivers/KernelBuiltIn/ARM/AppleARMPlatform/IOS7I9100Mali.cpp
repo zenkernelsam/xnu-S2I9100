@@ -1238,9 +1238,78 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
  for(uint32_t b=0;b<fb.block_num;b++)
   gpStream[b]=V2_CMD_ARENA_VA+V2_OFF_PLB_BASE+b*I9100_MALI_PLB_BLK_SIZE;
  bzero(cmdBase+V2_OFF_PLB_BASE,fb.plb_bytes);
+ /* Wave 128C: Resolve cross-buffer reload target upfront so in-place partial updates
+  * (reloadSlot == dstSlot) can use God-Mode #2 Dirty-Tile PLBU culling (up to 95% PP
+  * tile reduction), while cross-buffer swaps & unscissored full clears stay full-screen. */
+ bool doReload=(((req->flags & I9100_MALI_BATCH_FLAG_CLEAR)==0U) ||
+                ((req->flags & I9100_MALI_BATCH_FLAG_SCISSOR)!=0U)) &&
+               (req->quad_count>0U) &&
+               ((fb.stride & 63U)==0U) &&
+               (fb.width>=I9100_MALI_QUAD_MIN_TEX_DIM) &&
+               (fb.height>=I9100_MALI_QUAD_MIN_TEX_DIM) &&
+               (v2BoGpuVas[dstSlot]!=0U) &&
+               ((v2BoGpuVas[dstSlot] & 63U)==0U);
+ int reloadSlot=dstSlot;
+ if(doReload && v2BoScanoutNc[dstSlot] &&
+    g_v2_last_presented_slot>=0 &&
+    (unsigned)g_v2_last_presented_slot<I9100_MALI_MAX_BOS &&
+    v2BoHandles[g_v2_last_presented_slot]!=0U &&
+    v2BoScanoutNc[g_v2_last_presented_slot] &&
+    g_v2_last_presented_slot!=dstSlot &&
+    g_v2_last_rendered_slot!=dstSlot &&
+    v2BoGpuVas[g_v2_last_presented_slot]!=0U &&
+    ((v2BoGpuVas[g_v2_last_presented_slot] & 63U)==0U) &&
+    v2BoWidths[g_v2_last_presented_slot]==fb.width &&
+    v2BoHeights[g_v2_last_presented_slot]==fb.height &&
+    v2BoStrides[g_v2_last_presented_slot]==fb.stride){
+  uint32_t rPa0=0U,rPa1=0U;
+  uint32_t rSpan=(fb.stride*fb.height>0U)?((fb.stride*fb.height-1U)&~4095U):0U;
+  if(i9100_mali_vm_translate(&v2Vm,v2BoGpuVas[g_v2_last_presented_slot],&rPa0,0)==I9100_MALI_OK &&
+     i9100_mali_vm_translate(&v2Vm,v2BoGpuVas[g_v2_last_presented_slot]+rSpan,&rPa1,0)==I9100_MALI_OK){
+   reloadSlot=g_v2_last_presented_slot;
+  }else{
+   g_v2_last_presented_slot=-1;
+  }
+ }
  uint32_t ppOffsets[I9100_MALI_MAX_PP]={0};
  uint32_t ppWords[I9100_MALI_MAX_PP]={0};
- if(i9100_mali_build_pp_streams(&fb,I9100_MALI_MAX_PP,V2_CMD_ARENA_VA+V2_OFF_PLB_BASE,
+ bool usedDirtyPp=false;
+ if(req->quad_count>0U && reloadSlot==dstSlot &&
+    (((req->flags & I9100_MALI_BATCH_FLAG_CLEAR)==0U) ||
+     ((req->flags & I9100_MALI_BATCH_FLAG_SCISSOR)!=0U))){
+  struct i9100_mali_dirty_fb_geom dgeom;
+  dgeom.width=fb.width;dgeom.height=fb.height;
+  dgeom.tiled_w=fb.tiled_w;dgeom.tiled_h=fb.tiled_h;
+  dgeom.shift_w=fb.shift_w;dgeom.shift_h=fb.shift_h;
+  dgeom.block_w=fb.block_w;dgeom.block_h=fb.block_h;
+  struct i9100_mali_dirty_rect qRects[I9100_MALI_V2_MAX_QUADS];
+  for(uint32_t i=0;i<req->quad_count;i++){
+   qRects[i].x0=(int32_t)req->quads[i].dst_rect.x;
+   qRects[i].y0=(int32_t)req->quads[i].dst_rect.y;
+   qRects[i].x1=(int32_t)(req->quads[i].dst_rect.x+req->quads[i].dst_rect.w);
+   qRects[i].y1=(int32_t)(req->quads[i].dst_rect.y+req->quads[i].dst_rect.h);
+  }
+  struct i9100_mali_dirty_rect scRect;
+  const struct i9100_mali_dirty_rect *scPtr=0;
+  if(req->flags & I9100_MALI_BATCH_FLAG_SCISSOR){
+   scRect.x0=(int32_t)req->scissor.x;
+   scRect.y0=(int32_t)req->scissor.y;
+   scRect.x1=(int32_t)(req->scissor.x+req->scissor.w);
+   scRect.y1=(int32_t)(req->scissor.y+req->scissor.h);
+   scPtr=&scRect;
+  }
+  struct i9100_mali_dirty_tile_box dbox;
+  struct i9100_mali_dirty_pp_telemetry dtel;
+  if(i9100_mali_quad_emit_dirty_pp_streams(&dgeom,qRects,req->quad_count,scPtr,0U,
+                                           I9100_MALI_MAX_PP,V2_CMD_ARENA_VA+V2_OFF_PLB_BASE,
+                                           (uint32_t *)(cmdBase+V2_OFF_PP_STREAMS),0x10000U,
+                                           ppOffsets,ppWords,&dbox,&dtel)==I9100_MALI_DT_OK &&
+     !dbox.is_empty && dbox.tiles_dirty>0U){
+   usedDirtyPp=true;
+  }
+ }
+ if(!usedDirtyPp &&
+    i9100_mali_build_pp_streams(&fb,I9100_MALI_MAX_PP,V2_CMD_ARENA_VA+V2_OFF_PLB_BASE,
                                 (uint32_t *)(cmdBase+V2_OFF_PP_STREAMS),0x10000U,
                                 ppOffsets,ppWords)!=I9100_MALI_OK){
   i9100_mali_pm_release_job(&v2Pm,nowMs);
@@ -1260,44 +1329,11 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
  uint32_t vsCmdWords=0U;
  uint32_t plbuTotalWords=plbuHeadWords;
  if(req->quad_count>0U){
-  /* Wave 80B + Wave 118B: Mali-400 PP clears every 16x16 tile to ep.clear_bgra before
-   * rasterizing quads. Always prepend a full-frame tile-reload quad when FLAG_CLEAR is
-   * NOT set OR when FLAG_SCISSOR is set (since PP tile clear is unscissored and would
-   * wipe tiles outside the scissor rect to black). */
-  bool doReload=(((req->flags & I9100_MALI_BATCH_FLAG_CLEAR)==0U) ||
-                 ((req->flags & I9100_MALI_BATCH_FLAG_SCISSOR)!=0U)) &&
-                ((fb.stride & 63U)==0U) &&
-                (fb.width>=I9100_MALI_QUAD_MIN_TEX_DIM) &&
-                (fb.height>=I9100_MALI_QUAD_MIN_TEX_DIM) &&
-                (v2BoGpuVas[dstSlot]!=0U) &&
-                ((v2BoGpuVas[dstSlot] & 63U)==0U);
   struct i9100_mali_quad_desc qds[I9100_MALI_V2_MAX_QUADS+1U];
   bzero(qds,sizeof(qds));
   uint64_t cleanedSlotMask[4]={0ULL,0ULL,0ULL,0ULL};
   uint32_t qBase=0U;
   if(doReload){
-   int reloadSlot=dstSlot;
-   if(v2BoScanoutNc[dstSlot] &&
-      g_v2_last_presented_slot>=0 &&
-      (unsigned)g_v2_last_presented_slot<I9100_MALI_MAX_BOS &&
-      v2BoHandles[g_v2_last_presented_slot]!=0U &&
-      v2BoScanoutNc[g_v2_last_presented_slot] &&
-      g_v2_last_presented_slot!=dstSlot &&
-      g_v2_last_rendered_slot!=dstSlot &&
-      v2BoGpuVas[g_v2_last_presented_slot]!=0U &&
-      ((v2BoGpuVas[g_v2_last_presented_slot] & 63U)==0U) &&
-      v2BoWidths[g_v2_last_presented_slot]==fb.width &&
-      v2BoHeights[g_v2_last_presented_slot]==fb.height &&
-      v2BoStrides[g_v2_last_presented_slot]==fb.stride){
-    uint32_t rPa0=0U,rPa1=0U;
-    uint32_t rSpan=(fb.stride*fb.height>0U)?((fb.stride*fb.height-1U)&~4095U):0U;
-    if(i9100_mali_vm_translate(&v2Vm,v2BoGpuVas[g_v2_last_presented_slot],&rPa0,0)==I9100_MALI_OK &&
-       i9100_mali_vm_translate(&v2Vm,v2BoGpuVas[g_v2_last_presented_slot]+rSpan,&rPa1,0)==I9100_MALI_OK){
-     reloadSlot=g_v2_last_presented_slot;
-    }else{
-     g_v2_last_presented_slot=-1;
-    }
-   }
    if(!v2BoScanoutNc[reloadSlot] && reloadSlot>=0 && (unsigned)reloadSlot<I9100_MALI_MAX_BOS){
     cleanedSlotMask[(unsigned)reloadSlot>>6]|=(1ULL<<((unsigned)reloadSlot&63U));
     uint32_t dpages=v2BoAllocBytes[reloadSlot]/I9100_MALI_PAGE_SIZE;
