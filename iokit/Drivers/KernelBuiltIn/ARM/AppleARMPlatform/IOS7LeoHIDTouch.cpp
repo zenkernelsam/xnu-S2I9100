@@ -409,6 +409,8 @@ bool IOHIDEventService::publishProperties(void)
  setProperty("TouchControllerID",touchState.id_word,32);
  setProperty("TouchInitResult",(uint32_t)initResult,32);
  setProperty("TouchRawMaximumX",touchState.x_max,32);setProperty("TouchRawMaximumY",touchState.y_max,32);
+ /* GT-I9100 4.3" Super AMOLED Plus physical active area in 0.01 mm units */
+ setProperty("Sensor Surface Width",5540,32);setProperty("Sensor Surface Height",9230,32);
  }
 #elif defined(BOARD_CONFIG_EXYNOS3475_J1XLTE)
  setName("IOS7J1Touch");setProperty("HIDServiceSupport",true);
@@ -441,17 +443,31 @@ bool IOHIDEventService::publishProperties(void)
 #else
  setProperty("ReportInterval",20000,32);
 #endif
- OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(1);
+ OSDictionary *pair=OSDictionary::withCapacity(2);OSArray *pairs=OSArray::withCapacity(2);
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
- /* Keep the advertised usage pair with the primary usage that the iOS6
-  * multitouch matcher actually selected, rather than a generic digitizer. */
+ /* Keep {0xff00, 4} for backboardd's multitouch matcher AND add {13, 12}
+  * (kHIDPage_Digitizer, kHIDUsage_Dig_MultiplePointDigitizer) which iOS 6
+  * SpringBoard's SBSystemGestures IOHIDEventSystemClient matches for
+  * Notification Center top-edge pull-down (SpringBoard @ 0x65e30..0x65e96). */
  OSNumber *page=OSNumber::withNumber(homeDevice?12:0xff00,32),*usage=OSNumber::withNumber(homeDevice?1:4,32);
 #else
  OSNumber *page=OSNumber::withNumber(13,32),*usage=OSNumber::withNumber(4,32);
 #endif
  if(!pair || !pairs || !page || !usage){if(pair)pair->release();if(pairs)pairs->release();if(page)page->release();if(usage)usage->release();return false;}
  pair->setObject("DeviceUsagePage",page);pair->setObject("DeviceUsage",usage);
- pairs->setObject(pair);setProperty("DeviceUsagePairs",pairs);
+ pairs->setObject(pair);
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+ if(!homeDevice){
+  OSDictionary *sgPair=OSDictionary::withCapacity(2);
+  OSNumber *sgPage=OSNumber::withNumber(13,32),*sgUsage=OSNumber::withNumber(12,32);
+  if(sgPair && sgPage && sgUsage){
+   sgPair->setObject("DeviceUsagePage",sgPage);sgPair->setObject("DeviceUsage",sgUsage);
+   pairs->setObject(sgPair);
+  }
+  if(sgPage)sgPage->release();if(sgUsage)sgUsage->release();if(sgPair)sgPair->release();
+ }
+#endif
+ setProperty("DeviceUsagePairs",pairs);
  page->release();usage->release();pair->release();pairs->release();
  OSDictionary *plugins=OSDictionary::withCapacity(4);
  OSString *path=OSString::withCString("IOHIDFamily.kext/PlugIns/IOHIDLib.plugin");
