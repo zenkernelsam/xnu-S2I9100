@@ -96,6 +96,7 @@ iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensors.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensor_hid_wire.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensor_hid_queue.c standard
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensors_boot.c standard
+iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_sensors_norm.c standard
 
 # GT-I9100 Audio pure-C core stack (Wave 18 Stage 18A-1, default OFF, boot-arg i9100audio=1)
 iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_dma_guard.c standard

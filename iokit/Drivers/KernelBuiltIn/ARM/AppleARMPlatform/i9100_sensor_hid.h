@@ -3,6 +3,7 @@
 #define I9100_SENSOR_HID_H
 #include "i9100_sensor_hid_wire.h"
 #include "i9100_sensor_worker.h"
+#include "i9100_sensors_norm.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,6 +46,51 @@ int i9100_sensor_hid_consumer_bind_sender(struct i9100_sensor_hid_consumer *,uin
 int i9100_sensor_hid_consumer_read(struct i9100_sensor_hid_consumer *,struct i9100_sensor_hid_record *,uint32_t capacity,uint32_t *received);
 int i9100_sensor_hid_hold_get(struct i9100_sensor_hid *,struct i9100_sensor_hid_hold *);
 int i9100_sensor_hid_hold_put(struct i9100_sensor_hid_hold *);
+
+/* Wave 127H: Real-time K3DH (I2C1 0x19) / K3G (I2C1 0x69) / AK8975 (I2C7 0x0C)
+ * CoreMotion live bridge routed through i9100_sensors_norm (zero float, zero div). */
+enum i9100_sensor_hid_i2c_bus {
+ I9100_SH_BUS_I2C1 = 1U,
+ I9100_SH_BUS_I2C7 = 7U
+};
+struct i9100_sensor_hid_live_ops {
+ void *cookie;
+ int (*read_regs)(void *cookie,uint32_t bus,uint8_t addr,uint8_t reg,uint8_t *buf,uint32_t len);
+ int (*write_reg)(void *cookie,uint32_t bus,uint8_t addr,uint8_t reg,uint8_t val);
+ uint64_t (*now_ns)(void *cookie);
+};
+struct i9100_sensor_hid_live_state {
+ struct i9100_sensor_hid_live_ops ops;
+ uint32_t mask,initialized,live_hw_mask,tick_count;
+ uint32_t seq[3],nack_count[3],fallback_count[3],valid_mask;
+ uint8_t ak8975_converting;
+ i9100_k3dh_state_t k3dh;
+ i9100_k3g_config_t k3g;
+ i9100_ak8975_config_t ak8975;
+ i9100_vec3_q16_t last_q16[3];
+ i9100_orientation_t orientation;
+ int32_t heading_deg_x10;
+};
+int i9100_sensor_hid_live_pack_packet(uint32_t kind,
+ const i9100_vec3_q16_t *vec_q16,
+ uint64_t absolute_ticks,
+ uint64_t sender,
+ struct i9100_sensor_hid_packet *out);
+int i9100_sensor_hid_live_init(struct i9100_sensor_hid_live_state *st,
+ const struct i9100_sensor_hid_live_ops *ops,
+ uint32_t mask);
+int i9100_sensor_hid_live_poll(struct i9100_sensor_hid_live_state *st,
+ uint64_t absolute_ticks,
+ const uint64_t sender[3],
+ struct i9100_sensor_hid_record out_records[3],
+ uint32_t *out_count);
+void i9100_sensor_hid_live_shutdown(struct i9100_sensor_hid_live_state *st);
+int i9100_sensor_hid_create_live(int enabled,
+ const struct i9100_sensor_hid_live_ops *ops,
+ const struct i9100_sensor_hid_profile *profile,
+ uint32_t mask,
+ struct i9100_sensor_hid **out);
+
 /* Default OFF, no platform registration or service impersonation. One actual
  * OSObject/workloop retains an exclusive worker lease; each selected kind has
  * 16 encoded records, dropping oldest on full. No DRDY/overflow fabrication,

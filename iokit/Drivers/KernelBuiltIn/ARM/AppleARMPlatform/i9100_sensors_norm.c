@@ -69,7 +69,7 @@ static int16_t i9100_le16_to_i16(uint8_t lo, uint8_t hi) {
 
 bool i9100_axis_map_is_valid(const i9100_axis_map_t *map) {
     uint8_t seen_mask = 0U;
-    size_t i;
+    uint32_t i;
 
     if (map == NULL) {
         return false;
@@ -91,7 +91,7 @@ bool i9100_axis_map_is_valid(const i9100_axis_map_t *map) {
 static void i9100_apply_axis_map_i32(const i9100_axis_map_t *map,
                                      const int32_t in_xyz[3],
                                      int32_t out_xyz[3]) {
-    size_t i;
+    uint32_t i;
     for (i = 0U; i < 3U; ++i) {
         int64_t val = (int64_t)in_xyz[map->src_axis[i]];
         if (map->sign[i] < 0) {
@@ -366,6 +366,120 @@ i9100_sensor_status_t i9100_k3dh_process_sample(i9100_k3dh_state_t *state,
 }
 
 /* --------------------------------------------------------------------------
+ * K3G (L3G4200D) 3-Axis Gyroscope
+ * -------------------------------------------------------------------------- */
+
+/*
+ * Fixed-point scale factors in Q12 for converting 16-bit K3G counts to
+ * Q16.16 deg/s:
+ *   scale_q12 = round(dps_per_lsb * 65536 * 4096)
+ *   FS_250DPS  (0.00875 dps/LSB):  2348810
+ *   FS_500DPS  (0.01750 dps/LSB):  4697620
+ *   FS_2000DPS (0.07000 dps/LSB): 18790482
+ */
+static const int32_t k_k3g_scale_q12[3] = {
+    2348810,
+    4697620,
+    18790482
+};
+
+/* Q24 factor for deg/s -> rad/s: round((pi / 180) * 16777216) = 292818 */
+#define I9100_DEG_TO_RAD_Q24 ((int64_t)292818)
+
+void i9100_k3g_default_config(i9100_k3g_config_t *cfg) {
+    if (cfg == NULL) {
+        return;
+    }
+
+    cfg->full_scale = I9100_K3G_FS_250DPS;
+    /*
+     * GT-I9100 (U1 board) K3G mounting -> iOS CoreMotion portrait frame
+     * (right-handed, aligned with K3DH gravity frame).
+     */
+    cfg->axis_map.src_axis[0] = 1U;
+    cfg->axis_map.src_axis[1] = 0U;
+    cfg->axis_map.src_axis[2] = 2U;
+    cfg->axis_map.sign[0] = -1;
+    cfg->axis_map.sign[1] = -1;
+    cfg->axis_map.sign[2] = -1;
+
+    cfg->deadzone_q16 = 3277; /* ~0.05 deg/s zero-rate jitter deadzone */
+    cfg->bias_raw[0] = 0;
+    cfg->bias_raw[1] = 0;
+    cfg->bias_raw[2] = 0;
+}
+
+i9100_sensor_status_t i9100_k3g_decode_raw16(const uint8_t raw6[6],
+                                             i9100_vec3_i16_t *out_raw16) {
+    if ((raw6 == NULL) || (out_raw16 == NULL)) {
+        return I9100_SENSOR_ERR_INVALID_ARG;
+    }
+
+    out_raw16->x = i9100_le16_to_i16(raw6[0], raw6[1]);
+    out_raw16->y = i9100_le16_to_i16(raw6[2], raw6[3]);
+    out_raw16->z = i9100_le16_to_i16(raw6[4], raw6[5]);
+    return I9100_SENSOR_OK;
+}
+
+int32_t i9100_k3g_dps_q16_to_rads_q16(int32_t dps_q16) {
+    int64_t prod = (int64_t)dps_q16 * I9100_DEG_TO_RAD_Q24;
+    if (prod >= 0) {
+        uint64_t mag = ((uint64_t)prod + 8388608ULL) >> 24U;
+        return (mag > (uint64_t)INT32_MAX) ? INT32_MAX : (int32_t)mag;
+    } else {
+        uint64_t mag = ((uint64_t)(-prod) + 8388608ULL) >> 24U;
+        return (mag > (uint64_t)INT32_MAX) ? INT32_MIN : -(int32_t)mag;
+    }
+}
+
+i9100_sensor_status_t i9100_k3g_process_sample(const i9100_k3g_config_t *cfg,
+                                               const uint8_t raw6[6],
+                                               i9100_k3g_sample_t *out_sample) {
+    i9100_vec3_i16_t raw16;
+    int32_t chip_q16[3];
+    int32_t mapped_q16[3];
+    int32_t scale_q12;
+    int16_t adj_x, adj_y, adj_z;
+    i9100_sensor_status_t st;
+
+    if ((cfg == NULL) || (raw6 == NULL) || (out_sample == NULL)) {
+        return I9100_SENSOR_ERR_INVALID_ARG;
+    }
+    if ((uint32_t)cfg->full_scale > (uint32_t)I9100_K3G_FS_2000DPS) {
+        return I9100_SENSOR_ERR_INVALID_ARG;
+    }
+    if (!i9100_axis_map_is_valid(&cfg->axis_map) || (cfg->deadzone_q16 < 0)) {
+        return I9100_SENSOR_ERR_INVALID_ARG;
+    }
+
+    st = i9100_k3g_decode_raw16(raw6, &raw16);
+    if (st != I9100_SENSOR_OK) {
+        return st;
+    }
+
+    out_sample->raw_counts = raw16;
+    adj_x = i9100_clamp_i16((int32_t)raw16.x - (int32_t)cfg->bias_raw[0]);
+    adj_y = i9100_clamp_i16((int32_t)raw16.y - (int32_t)cfg->bias_raw[1]);
+    adj_z = i9100_clamp_i16((int32_t)raw16.z - (int32_t)cfg->bias_raw[2]);
+
+    scale_q12 = k_k3g_scale_q12[cfg->full_scale];
+    chip_q16[0] = i9100_scale_q12_round(adj_x, scale_q12);
+    chip_q16[1] = i9100_scale_q12_round(adj_y, scale_q12);
+    chip_q16[2] = i9100_scale_q12_round(adj_z, scale_q12);
+
+    i9100_apply_axis_map_i32(&cfg->axis_map, chip_q16, mapped_q16);
+
+    out_sample->dps_q16.x = i9100_apply_deadzone(mapped_q16[0], cfg->deadzone_q16);
+    out_sample->dps_q16.y = i9100_apply_deadzone(mapped_q16[1], cfg->deadzone_q16);
+    out_sample->dps_q16.z = i9100_apply_deadzone(mapped_q16[2], cfg->deadzone_q16);
+
+    out_sample->rads_q16.x = i9100_k3g_dps_q16_to_rads_q16(out_sample->dps_q16.x);
+    out_sample->rads_q16.y = i9100_k3g_dps_q16_to_rads_q16(out_sample->dps_q16.y);
+    out_sample->rads_q16.z = i9100_k3g_dps_q16_to_rads_q16(out_sample->dps_q16.z);
+    return I9100_SENSOR_OK;
+}
+
+/* --------------------------------------------------------------------------
  * AK8975 3-Axis Magnetometer
  * -------------------------------------------------------------------------- */
 
@@ -455,6 +569,76 @@ i9100_sensor_status_t i9100_ak8975_decode_frame(const i9100_ak8975_config_t *cfg
     out_sample->ut_q16.y = i9100_clamp_i32((int64_t)mapped[1] * I9100_AK8975_UT_PER_LSB_Q16);
     out_sample->ut_q16.z = i9100_clamp_i32((int64_t)mapped[2] * I9100_AK8975_UT_PER_LSB_Q16);
     return I9100_SENSOR_OK;
+}
+
+/*
+ * Pure-integer 12-iteration CORDIC atan2(x, y) compass heading:
+ * North (+Y) = 0, East (+X) = 900 (90.0 deg), South (-Y) = 1800, West (-X) = 2700.
+ * Zero float, zero runtime division.
+ */
+static const int32_t k_cordic_atan_deg_q16[12] = {
+    2949120, /* 45.000000 deg */
+    1740967, /* 26.565051 deg */
+     919879, /* 14.036243 deg */
+     466945, /*  7.125016 deg */
+     234379, /*  3.576334 deg */
+     117304, /*  1.789911 deg */
+      58666, /*  0.895174 deg */
+      29335, /*  0.447614 deg */
+      14668, /*  0.223811 deg */
+       7334, /*  0.111906 deg */
+       3667, /*  0.055953 deg */
+       1833  /*  0.027976 deg */
+};
+
+int32_t i9100_ak8975_heading_deg_x10(int32_t x_q16, int32_t y_q16) {
+    int64_t cx = (int64_t)y_q16;
+    int64_t cy = (int64_t)x_q16;
+    int64_t angle_q16 = 0;
+    const int64_t full_circle_q16 = (int64_t)360 * (int64_t)65536;
+    const int64_t half_circle_q16 = (int64_t)180 * (int64_t)65536;
+    uint32_t i;
+    int32_t deg_x10;
+
+    if ((cx == 0) && (cy == 0)) {
+        return -1;
+    }
+
+    /* Rotate into right half-plane (cx >= 0) */
+    if (cx < 0) {
+        cx = -cx;
+        cy = -cy;
+        angle_q16 = half_circle_q16;
+    }
+
+    for (i = 0U; i < 12U; ++i) {
+        int64_t sx = i9100_asr64(cx, (uint8_t)i);
+        int64_t sy = i9100_asr64(cy, (uint8_t)i);
+        if (cy > 0) {
+            cx = cx + sy;
+            cy = cy - sx;
+            angle_q16 += (int64_t)k_cordic_atan_deg_q16[i];
+        } else if (cy < 0) {
+            cx = cx - sy;
+            cy = cy + sx;
+            angle_q16 -= (int64_t)k_cordic_atan_deg_q16[i];
+        } else {
+            break;
+        }
+    }
+
+    while (angle_q16 < 0) {
+        angle_q16 += full_circle_q16;
+    }
+    while (angle_q16 >= full_circle_q16) {
+        angle_q16 -= full_circle_q16;
+    }
+
+    deg_x10 = (int32_t)(((angle_q16 * 10) + 32768) >> 16U);
+    if (deg_x10 >= 3600) {
+        deg_x10 -= 3600;
+    }
+    return deg_x10;
 }
 
 /* --------------------------------------------------------------------------
@@ -561,8 +745,8 @@ static const i9100_als_bucket_t k_cm3663_als_buckets[12] = {
     { 65535U, 30000U, 255U }  /* Peak direct sun */
 };
 
-size_t i9100_cm3663_als_bucket_count(void) {
-    return (size_t)12U;
+i9100_size_t i9100_cm3663_als_bucket_count(void) {
+    return (i9100_size_t)12U;
 }
 
 const i9100_als_bucket_t *i9100_cm3663_als_bucket_table(void) {
@@ -573,7 +757,7 @@ i9100_sensor_status_t i9100_cm3663_als_to_lux(uint16_t raw_als,
                                               uint32_t *out_lux,
                                               uint8_t *out_bucket_idx,
                                               uint8_t *out_backlight_hint) {
-    size_t i;
+    uint32_t i;
 
     if (out_lux == NULL) {
         return I9100_SENSOR_ERR_INVALID_ARG;

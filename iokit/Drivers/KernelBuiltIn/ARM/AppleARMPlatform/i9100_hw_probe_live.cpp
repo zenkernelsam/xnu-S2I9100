@@ -169,6 +169,8 @@ static void run_wifi_live_probe(void)
         mmio_w32(gpio2, 0x0A0U, gpk3_con);
         uint32_t gpk3_pud = mmio_r32(gpio2, 0x0A8U);
         mmio_w32(gpio2, 0x0A8U, gpk3_pud & ~0x00003FCFU);
+        uint32_t gpk3_drv = mmio_r32(gpio2, 0x0ACU);
+        mmio_w32(gpio2, 0x0ACU, (gpk3_drv & ~0x00003FCFU) | 0x00002A8AU);
 
         /* 3. Power-cycle BCM4330 via GPIO_WLAN_EN = GPL1(2) (0x0E0 bit 2) */
         uint32_t gpl1_con = mmio_r32(gpio2, 0x0E0U);

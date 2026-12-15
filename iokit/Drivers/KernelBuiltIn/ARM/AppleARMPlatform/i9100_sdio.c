@@ -4,8 +4,8 @@
 enum {BLOCK_SIZE=4,BLOCK_COUNT=6,ARG=8,TRANSFER=12,COMMAND=14,RESPONSE=16,BUFFER=32,
  PRESENT=36,HOST=40,POWER=41,CLOCK=44,TIMEOUT=46,RESET=47,STATUS=48,INTEN=52,SIGNAL=56,CAPABILITIES=64,CTRL2=128,CTRL3=132,VERSION=254};
 #define ERRORS 0xffff8000U
-#define FEEDBACK_MASK ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<14)|(3U<<9)|(1U<<8)|(3U<<4))
-#define FEEDBACK_VALUE ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<8)|(2U<<4))
+#define FEEDBACK_MASK ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<14)|(3U<<9)|(1U<<8)|(1U<<6)|(3U<<4))
+#define FEEDBACK_VALUE ((1U<<31)|(1U<<30)|(1U<<14)|(1U<<8)|(2U<<4))
 #define DELAY_VALUE 0x80808080U
 static uint8_t r8(struct i9100_sdio *s,unsigned r){return s->io.read8(s->io.cookie,r);}
 static uint16_t r16(struct i9100_sdio *s,unsigned r){return s->io.read16(s->io.cookie,r);}
