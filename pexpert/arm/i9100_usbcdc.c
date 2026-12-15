@@ -35,9 +35,12 @@ extern volatile uint32_t i9100_panel_brightness_status;
 extern volatile uint32_t i9100_clcd_setprop_calls;
 extern int i9100_brightness_request_async(uint32_t level);
 extern volatile uint32_t i9100_wifi_probe_diag[16];
+extern volatile uint32_t i9100_wifi_b2_diag[8];
 extern volatile uint32_t i9100_gps_probe_diag[16];
+extern volatile uint32_t i9100_bt_probe_diag[16];
 extern int i9100_wifi_probe_request_async(void);
 extern int i9100_gps_probe_request_async(void);
+extern int i9100_bt_probe_request_async(void);
 #endif
 
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
@@ -474,19 +477,36 @@ static void uctl_command(void)
 			else if (!i9100_wifi_probe_request_async()) answer = "ERR wifi-busy";
 			else answer = "OK wifi-queued";
 		} else if (!strcmp(verb, "wifi-info")) {
-			static char wb[128];
+			static char wb[160];
 			char *q = wb;
 			memcpy(q, "OK st=", 6); q += 6; *q++ = (char)('0' + (i9100_wifi_probe_diag[2] & 7U));
 			memcpy(q, " rc=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[3]); q += 8;
 			memcpy(q, " id=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[4]); q += 8;
 			memcpy(q, " cid=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[5]); q += 8;
-			memcpy(q, " fn=", 4); q += 4; uctl_hex8(q, i9100_wifi_probe_diag[6]); q += 8;
-			memcpy(q, " rca=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[7]); q += 8;
-			memcpy(q, " stat=", 6); q += 6; uctl_hex8(q, i9100_wifi_probe_diag[9]); q += 8;
-			memcpy(q, " cap=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[11]); q += 8;
-			memcpy(q, " prs=", 5); q += 5; uctl_hex8(q, i9100_wifi_probe_diag[12]); q += 8;
+			memcpy(q, " p=", 3); q += 3; uctl_hex8(q, i9100_wifi_b2_diag[2]); q += 8;
+			memcpy(q, " u=", 3); q += 3; uctl_hex8(q, i9100_wifi_b2_diag[3]); q += 8;
+			memcpy(q, " crc=", 5); q += 5; uctl_hex8(q, i9100_wifi_b2_diag[4]); q += 8;
+			memcpy(q, " exp=", 5); q += 5; uctl_hex8(q, i9100_wifi_b2_diag[5]); q += 8;
+			memcpy(q, " sg=", 4); q += 4; uctl_hex8(q, i9100_wifi_b2_diag[7]); q += 8;
 			*q = 0;
 			answer = wb;
+		} else if (!strcmp(verb, "bt-probe")) {
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!i9100_bt_probe_request_async()) answer = "ERR bt-busy";
+			else answer = "OK bt-queued";
+		} else if (!strcmp(verb, "bt-info")) {
+			static char bb2[160];
+			char *q = bb2;
+			memcpy(q, "OK st=", 6); q += 6; *q++ = (char)('0' + (i9100_bt_probe_diag[2] & 7U));
+			memcpy(q, " r=", 3); q += 3; uctl_hex8(q, i9100_bt_probe_diag[3]); q += 8;
+			memcpy(q, " r0=", 4); q += 4; uctl_hex8(q, i9100_bt_probe_diag[4]); q += 8;
+			memcpy(q, " r1=", 4); q += 4; uctl_hex8(q, i9100_bt_probe_diag[5]); q += 8;
+			memcpy(q, " v=", 3); q += 3; uctl_hex8(q, i9100_bt_probe_diag[6]); q += 8;
+			memcpy(q, " mfg=", 5); q += 5; uctl_hex8(q, i9100_bt_probe_diag[13]); q += 8;
+			memcpy(q, " rev=", 5); q += 5; uctl_hex8(q, i9100_bt_probe_diag[14]); q += 8;
+			memcpy(q, " err=", 5); q += 5; uctl_hex8(q, i9100_bt_probe_diag[12]); q += 8;
+			*q = 0;
+			answer = bb2;
 		} else if (!strcmp(verb, "gps-probe")) {
 			if (!uctl_enabled) answer = "ERR disabled";
 			else if (!i9100_gps_probe_request_async()) answer = "ERR gps-busy";

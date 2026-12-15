@@ -13,6 +13,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include "i9100_sdio.h"
+#include "i9100_bcm4330_b2_fw.h"
 #include "../../../../../pexpert/arm/i9100_gps.h"
 
 extern "C" {
@@ -31,7 +32,28 @@ volatile uint32_t i9100_wifi_probe_diag[16] = { 0x31504657U, 1U };
  * [7]=checksum_err, [8]=uart1_fstat, [9]=uart1_ubrdiv, [10]=gpe0_dat,
  * [11]=gpa0_con, [12]=peril_gate, [13]=uart1_err, [14]=nmea_fix_valid, [15]=sats */
 volatile uint32_t i9100_gps_probe_diag[16] = { 0x31505047U, 1U };
+
+/* Wave 127F: BCM4330 B2 SOCRAM self-test diag + Bluetooth UART0 HCI probe diag */
+/* [0]=magic "B2R1", [1]=ver, [2]=prep_rc, [3]=upload_rc, [4]=ram_crc32, [5]=expected_crc32, [6]=chipid_b2, [7]=stage */
+volatile uint32_t i9100_wifi_b2_diag[8] = { 0x31523242U, 1U };
+
+/* [0]=magic "BTP1", [1]=ver, [2]=status(0=idle,1=ok,2=fail,3=running),
+ * [3]=reset_rx_len, [4]=reset_w0, [5]=reset_w1, [6]=ver_rx_len,
+ * [7]=ver_w0, [8]=ver_w1, [9]=ver_w2, [10]=ver_w3,
+ * [11]=uart0_div, [12]=uart0_err, [13]=bt_mfg_lmp, [14]=bt_hci_rev, [15]=peril_gate */
+volatile uint32_t i9100_bt_probe_diag[16] = { 0x31505442U, 1U };
 }
+
+static int sdio_b2_r52(void *c, uint8_t fn, uint32_t a, uint8_t *v)
+{ return i9100_sdio_cmd52((struct i9100_sdio *)c, 0, fn, a, v); }
+static int sdio_b2_w52(void *c, uint8_t fn, uint32_t a, uint8_t v)
+{ return i9100_sdio_cmd52((struct i9100_sdio *)c, 1, fn, a, &v); }
+static int sdio_b2_r53(void *c, uint8_t fn, uint32_t a, uint8_t *b, uint32_t n, bool inc)
+{ return i9100_sdio_cmd53((struct i9100_sdio *)c, 0, fn, a, inc ? 1 : 0, b, n); }
+static int sdio_b2_w53(void *c, uint8_t fn, uint32_t a, const uint8_t *b, uint32_t n, bool inc)
+{ return i9100_sdio_cmd53((struct i9100_sdio *)c, 1, fn, a, inc ? 1 : 0, (uint8_t *)(uintptr_t)b, n); }
+static void sdio_b2_delay(void *c, uint32_t us)
+{ struct i9100_sdio *s = (struct i9100_sdio *)c; if (s && s->io.delay_us) (void)s->io.delay_us(s->io.cookie, us); }
 
 static inline uint32_t mmio_r32(volatile uint8_t *base, uint32_t off)
 {
@@ -201,6 +223,34 @@ static void run_wifi_live_probe(void)
                     i9100_wifi_probe_diag[5] = (uint32_t)cid[0] | ((uint32_t)cid[1] << 8) |
                                                ((uint32_t)cid[2] << 16) | ((uint32_t)cid[3] << 24);
                 }
+                /* Wave 127F: Run real-silicon BCM4330 B2 ALP clock + AI DMP reset + 1 KiB SOCRAM CMD53 CRC32 self-test */
+                {
+                    i9100_bcm4330_b2_transport_t b2_io = {
+                        sdio_b2_r52, sdio_b2_w52, sdio_b2_r53, sdio_b2_w53, sdio_b2_delay, &sdio
+                    };
+                    i9100_bcm4330_b2_ctx_t b2;
+                    bzero(&b2, sizeof(b2));
+                    i9100_bcm4330_b2_status_t st = i9100_bcm4330_b2_init(&b2, &b2_io);
+                    uint32_t b2_cid = 0U;
+                    if (st == I9100_B2_OK) st = i9100_bcm4330_b2_verify_chipid(&b2, &b2_cid);
+                    i9100_wifi_b2_diag[6] = b2_cid;
+                    if (st == I9100_B2_OK) st = i9100_bcm4330_b2_prep_cores(&b2, 500U);
+                    i9100_wifi_b2_diag[2] = (uint32_t)st;
+                    i9100_wifi_b2_diag[7] = (uint32_t)b2.stage;
+                    if (st == I9100_B2_OK) {
+                        uint8_t pat[1024];
+                        for (uint32_t k = 0U; k < sizeof(pat); k++) {
+                            pat[k] = (uint8_t)((k * 37U + 0xA5U) ^ (k >> 3));
+                        }
+                        uint32_t exp_crc = i9100_bcm4330_b2_crc32(pat, sizeof(pat));
+                        uint32_t got_crc = 0U;
+                        i9100_wifi_b2_diag[5] = exp_crc;
+                        st = i9100_bcm4330_b2_upload_ram(&b2, 0x00000000U, pat, sizeof(pat), 512U, true, &got_crc);
+                        i9100_wifi_b2_diag[3] = (uint32_t)st;
+                        i9100_wifi_b2_diag[4] = got_crc;
+                        i9100_wifi_b2_diag[7] = (uint32_t)b2.stage;
+                    }
+                }
             }
             (void)i9100_sdio_enable(&sdio, 0, 1);
         }
@@ -362,8 +412,166 @@ cleanup:
     if (d_gpio1) d_gpio1->release();
 }
 
+static void run_bt_live_probe(void)
+{
+    IOMemoryDescriptor *d_gpio1 = IOMemoryDescriptor::withPhysicalAddress(0x11400000U, 0x1000U, kIODirectionInOut);
+    IOMemoryDescriptor *d_gpio2 = IOMemoryDescriptor::withPhysicalAddress(0x11000000U, 0x1000U, kIODirectionInOut);
+    IOMemoryDescriptor *d_cmu   = IOMemoryDescriptor::withPhysicalAddress(0x10030000U, 0x10000U, kIODirectionInOut);
+    IOMemoryDescriptor *d_uart0 = IOMemoryDescriptor::withPhysicalAddress(0x13800000U, 0x1000U, kIODirectionInOut);
+    IOMemoryDescriptor *d_uart2 = IOMemoryDescriptor::withPhysicalAddress(0x13820000U, 0x1000U, kIODirectionInOut);
+    IOMemoryMap *m_gpio1 = d_gpio1 ? d_gpio1->map(kIOMapInhibitCache) : 0;
+    IOMemoryMap *m_gpio2 = d_gpio2 ? d_gpio2->map(kIOMapInhibitCache) : 0;
+    IOMemoryMap *m_cmu   = d_cmu   ? d_cmu->map(kIOMapInhibitCache)   : 0;
+    IOMemoryMap *m_uart0 = d_uart0 ? d_uart0->map(kIOMapInhibitCache) : 0;
+    IOMemoryMap *m_uart2 = d_uart2 ? d_uart2->map(kIOMapInhibitCache) : 0;
+
+    if (!m_gpio1 || !m_gpio2 || !m_cmu || !m_uart0 || !m_uart2) {
+        i9100_bt_probe_diag[2] = 2U;
+        goto cleanup;
+    }
+
+    {
+        volatile uint8_t *gpio1 = (volatile uint8_t *)m_gpio1->getVirtualAddress();
+        volatile uint8_t *gpio2 = (volatile uint8_t *)m_gpio2->getVirtualAddress();
+        volatile uint8_t *cmu   = (volatile uint8_t *)m_cmu->getVirtualAddress();
+        volatile uint8_t *uart0 = (volatile uint8_t *)m_uart0->getVirtualAddress();
+        volatile uint8_t *uart2 = (volatile uint8_t *)m_uart2->getVirtualAddress();
+
+        /* 1. Enable UART0 clock gate (bit 0 of CLK_GATE_IP_PERIL @ 0xC950) & clone UART2 clock */
+        uint32_t peril = mmio_r32(cmu, 0xC950U);
+        mmio_w32(cmu, 0xC950U, peril | 1U);
+        uint32_t src_p = mmio_r32(cmu, 0xC250U);
+        uint32_t u2_sel = (src_p >> 8) & 0xFU;
+        mmio_w32(cmu, 0xC250U, (src_p & ~0xFU) | u2_sel);
+        uint32_t msk_p = mmio_r32(cmu, 0xC350U);
+        mmio_w32(cmu, 0xC350U, msk_p | 1U);
+        uint32_t div_p = mmio_r32(cmu, 0xC550U);
+        uint32_t u2_div = (div_p >> 8) & 0xFU;
+        mmio_w32(cmu, 0xC550U, (div_p & ~0xFU) | u2_div);
+        i9100_bt_probe_diag[15] = mmio_r32(cmu, 0xC950U);
+
+        /* 2. Configure GPA0[0..3] -> AF 2 (UART0 RXD/TXD/CTS/RTS), preserving GPA0[4..7] */
+        uint32_t gpa0 = mmio_r32(gpio1, 0x000U);
+        mmio_w32(gpio1, 0x000U, (gpa0 & 0xFFFF0000U) | 0x00002222U);
+
+        /* 3. Configure UART0 115200 8N1 + RTS/CTS AFC (UMCON=0x10) */
+        uint32_t ubr = mmio_r32(uart2, 0x28U);
+        uint32_t ufr = mmio_r32(uart2, 0x2CU);
+        i9100_bt_probe_diag[11] = (ubr & 0xFFFFU) | ((ufr & 0xFFFFU) << 16);
+        mmio_w32(uart0, 0x04U, 0x00U);
+        mmio_w32(uart0, 0x38U, 0x0FU);
+        mmio_w32(uart0, 0x00U, 0x03U);
+        mmio_w32(uart0, 0x28U, ubr);
+        mmio_w32(uart0, 0x2CU, ufr);
+        mmio_w32(uart0, 0x08U, 0x07U);
+        mmio_w32(uart0, 0x08U, 0x01U);
+        mmio_w32(uart0, 0x0CU, 0x10U); /* AFC enabled (RTS/CTS) */
+        mmio_w32(uart0, 0x04U, 0x05U);
+
+        /* 4. Power up BCM4330 BT: GPL0(4)=BT_EN, GPL1(0)=BT_nRST, GPX3(1)=BT_WAKE */
+        uint32_t gpl0_con = mmio_r32(gpio2, 0x0C0U);
+        mmio_w32(gpio2, 0x0C0U, (gpl0_con & ~(0xFU << 16)) | (1U << 16));
+        uint32_t gpl1_con = mmio_r32(gpio2, 0x0E0U);
+        mmio_w32(gpio2, 0x0E0U, (gpl1_con & ~0xFU) | 1U);
+        uint32_t gpx3_con = mmio_r32(gpio2, 0xC60U);
+        mmio_w32(gpio2, 0xC60U, (gpx3_con & ~(0xFU << 4)) | (1U << 4));
+
+        /* Hold low -> release BT_EN -> 50ms -> release BT_nRST + BT_WAKE -> 150ms */
+        mmio_w32(gpio2, 0x0C4U, mmio_r32(gpio2, 0x0C4U) & ~(1U << 4));
+        mmio_w32(gpio2, 0x0E4U, mmio_r32(gpio2, 0x0E4U) & ~1U);
+        mmio_w32(gpio2, 0xC64U, mmio_r32(gpio2, 0xC64U) & ~(1U << 1));
+        IOSleep(20);
+        mmio_w32(gpio2, 0x0C4U, mmio_r32(gpio2, 0x0C4U) | (1U << 4));
+        IOSleep(50);
+        mmio_w32(gpio2, 0x0E4U, mmio_r32(gpio2, 0x0E4U) | 1U);
+        mmio_w32(gpio2, 0xC64U, mmio_r32(gpio2, 0xC64U) | (1U << 1));
+        IOSleep(150);
+
+        /* Drain any startup bytes */
+        for (unsigned d = 0U; d < 64U && (mmio_r32(uart0, 0x18U) & 0x1FFU) != 0U; d++) {
+            (void)mmio_r8(uart0, 0x24U);
+        }
+        uint32_t err_acc = 0U;
+
+        /* 5. Send HCI_Reset: 0x01 0x03 0x0C 0x00 and read 7-byte Command Complete */
+        static const uint8_t hci_reset[4] = { 0x01U, 0x03U, 0x0CU, 0x00U };
+        for (unsigned i = 0U; i < 4U; i++) {
+            unsigned spins = 0U;
+            while ((mmio_r32(uart0, 0x18U) & (1U << 24)) != 0U && ++spins < 10000U) IODelay(10);
+            mmio_w8(uart0, 0x20U, hci_reset[i]);
+        }
+        uint8_t rbuf[16]; bzero(rbuf, sizeof(rbuf));
+        uint32_t rlen = 0U;
+        for (unsigned iter = 0U; iter < 60U && rlen < 7U; iter++) {
+            err_acc |= mmio_r32(uart0, 0x14U) & 0xFU;
+            while ((mmio_r32(uart0, 0x18U) & 0x1FFU) != 0U && rlen < sizeof(rbuf)) {
+                rbuf[rlen++] = mmio_r8(uart0, 0x24U);
+            }
+            if (rlen < 7U) IOSleep(10);
+        }
+        i9100_bt_probe_diag[3] = rlen;
+        i9100_bt_probe_diag[4] = (uint32_t)rbuf[0] | ((uint32_t)rbuf[1] << 8) | ((uint32_t)rbuf[2] << 16) | ((uint32_t)rbuf[3] << 24);
+        i9100_bt_probe_diag[5] = (uint32_t)rbuf[4] | ((uint32_t)rbuf[5] << 8) | ((uint32_t)rbuf[6] << 16) | ((uint32_t)rbuf[7] << 24);
+
+        int reset_ok = (rlen >= 7U && rbuf[0] == 0x04U && rbuf[1] == 0x0EU &&
+                        rbuf[4] == 0x03U && rbuf[5] == 0x0CU && rbuf[6] == 0x00U);
+
+        /* 6. If HCI_Reset succeeded, send HCI_Read_Local_Version (01 01 10 00) -> 15 bytes */
+        if (reset_ok) {
+            static const uint8_t hci_ver[4] = { 0x01U, 0x01U, 0x10U, 0x00U };
+            for (unsigned i = 0U; i < 4U; i++) {
+                unsigned spins = 0U;
+                while ((mmio_r32(uart0, 0x18U) & (1U << 24)) != 0U && ++spins < 10000U) IODelay(10);
+                mmio_w8(uart0, 0x20U, hci_ver[i]);
+            }
+            uint8_t vbuf[20]; bzero(vbuf, sizeof(vbuf));
+            uint32_t vlen = 0U;
+            for (unsigned iter = 0U; iter < 60U && vlen < 15U; iter++) {
+                err_acc |= mmio_r32(uart0, 0x14U) & 0xFU;
+                while ((mmio_r32(uart0, 0x18U) & 0x1FFU) != 0U && vlen < sizeof(vbuf)) {
+                    vbuf[vlen++] = mmio_r8(uart0, 0x24U);
+                }
+                if (vlen < 15U) IOSleep(10);
+            }
+            i9100_bt_probe_diag[6]  = vlen;
+            i9100_bt_probe_diag[7]  = (uint32_t)vbuf[0]  | ((uint32_t)vbuf[1]  << 8) | ((uint32_t)vbuf[2]  << 16) | ((uint32_t)vbuf[3]  << 24);
+            i9100_bt_probe_diag[8]  = (uint32_t)vbuf[4]  | ((uint32_t)vbuf[5]  << 8) | ((uint32_t)vbuf[6]  << 16) | ((uint32_t)vbuf[7]  << 24);
+            i9100_bt_probe_diag[9]  = (uint32_t)vbuf[8]  | ((uint32_t)vbuf[9]  << 8) | ((uint32_t)vbuf[10] << 16) | ((uint32_t)vbuf[11] << 24);
+            i9100_bt_probe_diag[10] = (uint32_t)vbuf[12] | ((uint32_t)vbuf[13] << 8) | ((uint32_t)vbuf[14] << 16);
+            if (vlen >= 15U && vbuf[6] == 0x00U) {
+                uint16_t mfg = (uint16_t)vbuf[11] | ((uint16_t)vbuf[12] << 8);
+                uint16_t lmp_sub = (uint16_t)vbuf[13] | ((uint16_t)vbuf[14] << 8);
+                uint16_t hci_rev = (uint16_t)vbuf[8] | ((uint16_t)vbuf[9] << 8);
+                i9100_bt_probe_diag[13] = ((uint32_t)mfg << 16) | (uint32_t)lmp_sub;
+                i9100_bt_probe_diag[14] = ((uint32_t)vbuf[7] << 24) | ((uint32_t)vbuf[10] << 16) | (uint32_t)hci_rev;
+            }
+        }
+        i9100_bt_probe_diag[12] = err_acc;
+
+        /* 7. Power BT cleanly back down to preserve standby power */
+        mmio_w32(gpio2, 0xC64U, mmio_r32(gpio2, 0xC64U) & ~(1U << 1));
+        mmio_w32(gpio2, 0x0E4U, mmio_r32(gpio2, 0x0E4U) & ~1U);
+        mmio_w32(gpio2, 0x0C4U, mmio_r32(gpio2, 0x0C4U) & ~(1U << 4));
+        i9100_bt_probe_diag[2] = reset_ok ? 1U : 2U;
+        __sync_synchronize();
+    }
+
+cleanup:
+    if (m_uart2) m_uart2->release();
+    if (m_uart0) m_uart0->release();
+    if (m_cmu)   m_cmu->release();
+    if (m_gpio2) m_gpio2->release();
+    if (m_gpio1) m_gpio1->release();
+    if (d_uart2) d_uart2->release();
+    if (d_uart0) d_uart0->release();
+    if (d_cmu)   d_cmu->release();
+    if (d_gpio2) d_gpio2->release();
+    if (d_gpio1) d_gpio1->release();
+}
+
 static thread_call_t g_wifi_probe_call = 0;
 static thread_call_t g_gps_probe_call  = 0;
+static thread_call_t g_bt_probe_call   = 0;
 
 static void wifi_probe_worker(thread_call_param_t, thread_call_param_t)
 {
@@ -373,12 +581,17 @@ static void gps_probe_worker(thread_call_param_t, thread_call_param_t)
 {
     run_gps_live_probe();
 }
+static void bt_probe_worker(thread_call_param_t, thread_call_param_t)
+{
+    run_bt_live_probe();
+}
 
 extern "C" {
 void i9100_hw_probe_init_workers(void)
 {
     if (!g_wifi_probe_call) g_wifi_probe_call = thread_call_allocate(wifi_probe_worker, NULL);
     if (!g_gps_probe_call)  g_gps_probe_call  = thread_call_allocate(gps_probe_worker, NULL);
+    if (!g_bt_probe_call)   g_bt_probe_call   = thread_call_allocate(bt_probe_worker, NULL);
 }
 int i9100_wifi_probe_request_async(void)
 {
@@ -394,6 +607,14 @@ int i9100_gps_probe_request_async(void)
     i9100_gps_probe_diag[2] = 3U;
     __sync_synchronize();
     thread_call_enter(g_gps_probe_call);
+    return 1;
+}
+int i9100_bt_probe_request_async(void)
+{
+    if (!g_bt_probe_call || i9100_bt_probe_diag[2] == 3U) return 0;
+    i9100_bt_probe_diag[2] = 3U;
+    __sync_synchronize();
+    thread_call_enter(g_bt_probe_call);
     return 1;
 }
 }
