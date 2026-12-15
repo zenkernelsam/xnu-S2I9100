@@ -17,6 +17,7 @@
 #include "i9100_mali_user_v3.h"
 #include "i9100_mali_display_bridge.h"
 #include "i9100_mali_zerocopy_wb.h"
+#include "i9100_mali_watchdog.h"
 #include "IOS7LeoDisplayBackend.h"
 #include "i9100_power.h"
 extern "C" {
@@ -75,6 +76,11 @@ class IOS7I9100Mali : public IOService {
  uint32_t v2FimdBackIdx;
  bool v2FimdDoubleBuf;
  struct i9100_mali_zc_state v2ZcState;
+ struct i9100_mali_watchdog v2Wd;
+ static mali_wd_u32_t wdRead32(void *c, mali_wd_u32_t off) { return read(c, I9100_MALI_GPU, off); }
+ static void wdWrite32(void *c, mali_wd_u32_t off, mali_wd_u32_t val) { write(c, I9100_MALI_GPU, off, val); }
+ static void wdDelayUs(void *c, mali_wd_u32_t us) { delay(c, us); }
+ static void wdBarrier(void *c) { barrier(c); }
  bool bootRunDone;
  struct i9100_mali_v2_warm_state v2Warm;
  static const uint32_t kV3MaxShaders = 64U;
@@ -148,6 +154,10 @@ bool IOS7I9100Mali::init(void)
  v2FimdFbMapped=false;v2FimdFbPa[0]=0U;v2FimdFbPa[1]=0U;v2FimdFbKva[0]=0;v2FimdFbKva[1]=0;
  v2FimdFb1Desc=0;v2FimdBackIdx=0U;v2FimdDoubleBuf=false;
  i9100_mali_zc_init(&v2ZcState,0U);
+ {
+  struct i9100_mali_wd_io wdio={this,wdRead32,wdWrite32,wdDelayUs,wdBarrier};
+  (void)i9100_mali_wd_init(&v2Wd,&wdio,0);
+ }
  bootRunDone=false;
  bzero(&v2Warm,sizeof(v2Warm));
  bzero(v3Shaders,sizeof(v3Shaders));v3ShaderCount=0U;v3NextShaderId=1U;
@@ -1417,7 +1427,14 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
      }
     }
    }
-   tp.texel_va=v2BoGpuVas[s]+texOff;tp.filter=I9100_MALI_TEX_FILTER_NEAREST;
+   tp.texel_va=v2BoGpuVas[s]+texOff;
+   /* Wave 128D (Mesa Lima lima_texture.c:199-219): Use hardware bilinear filtering
+    * for scaled quads (e.g. 320x480 Classic apps, zoom animations, photos) while
+    * preserving razor-sharp NEAREST for 1:1 blits and 1-2px 9-slice stretch strips. */
+   bool isScaled=((req->quads[i].src_rect.w!=req->quads[i].dst_rect.w) ||
+                  (req->quads[i].src_rect.h!=req->quads[i].dst_rect.h)) &&
+                 (req->quads[i].src_rect.w>2U) && (req->quads[i].src_rect.h>2U);
+   tp.filter=isScaled?I9100_MALI_TEX_FILTER_LINEAR:I9100_MALI_TEX_FILTER_NEAREST;
    tp.unnorm_coords=0;tp.wrap_s=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;tp.wrap_t=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
    uint32_t *texDesc=(uint32_t *)(cmdBase+V2_OFF_TEX_DESCS+qi*64U);
    uint32_t *texList=(uint32_t *)(cmdBase+V2_OFF_TEX_LIST+qi*64U);
@@ -1561,6 +1578,12 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
   i9100_mali_user_error=hwErr;
   i9100_mali_observation.trial=eres.pp_err_diag;
   i9100_mali_observation.blends=eres.pp_err_iter;
+  /* Wave 128D (AppCompat #3): Execute bounded Utgard soft-reset + IRQ clear +
+   * MMU_CMD_ZAP_CACHE + L2 flush on any GP/PP timeout or MMU fault so a single
+   * rogue app error never leaves Mali-400 stuck for SpringBoard. */
+  if(v2Warm.powered && (hwErr==-11 || hwErr==-12 || eres.mmu_fault_mask!=0U)){
+   (void)i9100_mali_wd_reset_cores(&v2Wd,I9100_MALI_WD_MASK_ALL_CORES);
+  }
   rep->status=eres.stop_bus_failed?I9100_MALI_V2_ERR_QUARANTINED:
               (hwErr==-11 || hwErr==-12)?I9100_MALI_V2_ERR_TIMEOUT:I9100_MALI_V2_ERR_HW_FAIL;
   i9100_mali_gl_shim_diag.submit_last_err=rep->status;

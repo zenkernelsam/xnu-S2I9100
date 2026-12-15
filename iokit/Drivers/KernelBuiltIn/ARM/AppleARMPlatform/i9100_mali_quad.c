@@ -137,7 +137,8 @@ int i9100_mali_pack_tex_desc_bgra8888(const struct i9100_mali_tex_params *params
     bit_pack(out_desc, 16U, 15U, params->stride);
     bit_pack(out_desc, 39U,  1U, params->unnorm_coords);
     bit_pack(out_desc, 42U,  2U, 1U);
-    bit_pack(out_desc, 60U,  9U, 8U);
+    /* Mesa Lima lima_texture.c:216: +0.5 (8 in 5.4 fixed point) for NEAREST, 0 for LINEAR */
+    bit_pack(out_desc, 60U,  9U, is_nearest ? 8U : 0U);
     bit_pack(out_desc, 72U,  1U, 1U);
     bit_pack(out_desc, 75U,  1U, is_nearest);
     bit_pack(out_desc, 76U,  1U, is_nearest);
