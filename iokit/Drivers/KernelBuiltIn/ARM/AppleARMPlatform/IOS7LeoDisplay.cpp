@@ -54,6 +54,35 @@ int ios7i9100_mali_scale_present_to_fimd(uint32_t src_phys, uint32_t src_w, uint
 void ios7i9100_gpu_flight_record(uint32_t surface_id, uint32_t fb_pa, const uint8_t *fb_kva,
                                  uint32_t copy_us, uint32_t flags);
 void ios7i9100_mali_on_display_blank(void);
+int ios7i9100_display_probe_panel_brightness(void);
+int ios7i9100_display_set_brightness(uint32_t level);
+uint32_t ios7i9100_display_get_brightness(void);
+#include <kern/thread_call.h>
+volatile uint32_t i9100_panel_brightness_status = 0U; /* 0=idle 1=ok 2=fail 3=pending */
+volatile uint32_t i9100_clcd_setprop_calls = 0U;
+static thread_call_t g_i9100_bl_call = 0;
+static volatile uint32_t g_i9100_bl_pending_val = 0xFFFFFFFFU;
+static void i9100_brightness_worker(thread_call_param_t unused0, thread_call_param_t unused1)
+{
+    (void)unused0; (void)unused1;
+    uint32_t req = g_i9100_bl_pending_val;
+    if (req == 0xFFFFFFFFU) {
+        int ok = ios7i9100_display_probe_panel_brightness();
+        i9100_panel_brightness_status = ok ? 1U : 2U;
+        return;
+    }
+    int ok = ios7i9100_display_set_brightness(req);
+    i9100_panel_brightness_status = ok ? 1U : 2U;
+}
+int i9100_brightness_request_async(uint32_t level)
+{
+    if (!g_i9100_bl_call || level > 255U) return 0;
+    g_i9100_bl_pending_val = level;
+    i9100_panel_brightness_status = 3U;
+    __sync_synchronize();
+    thread_call_enter(g_i9100_bl_call);
+    return 1;
+}
 
 typedef int (*ios7i9100_mali_fence_wait_fn)(uint64_t fence_seq,uint32_t timeout_ms);
 typedef int (*ios7i9100_mali_quarantine_fn)(void);
@@ -1580,6 +1609,7 @@ public:
         IOMemoryDescriptor **memory);
     virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
         IOExternalMethodDispatch *dispatch = 0, OSObject *target = 0, void *reference = 0);
+    virtual IOReturn setProperties(OSObject *properties);
 };
 
 class IOMobileFramebuffer : public IOService {
@@ -1587,6 +1617,7 @@ class IOMobileFramebuffer : public IOService {
 public:
     virtual IOReturn newUserClient(task_t task, void *security, UInt32 type,
         OSDictionary *properties, IOUserClient **handler);
+    virtual IOReturn setProperties(OSObject *properties);
 };
 
 /* Original CreateDisplayList uses IOServiceMatching("AppleCLCD") first. */
@@ -2505,6 +2536,13 @@ IOReturn IOS7LabFramebufferClient::performExternalMethod(uint32_t selector,
     return kIOReturnUnsupported;
 }
 
+IOReturn IOS7LabFramebufferClient::setProperties(OSObject *properties)
+{
+    IOService *prov = getProvider();
+    if (prov) return prov->setProperties(properties);
+    return kIOReturnUnsupported;
+}
+
 IOReturn IOMobileFramebuffer::newUserClient(task_t task, void *security, UInt32 type,
     OSDictionary *properties, IOUserClient **handler)
 {
@@ -2532,6 +2570,57 @@ IOReturn IOMobileFramebuffer::newUserClient(task_t task, void *security, UInt32 
     }
     *handler = client;
     return kIOReturnSuccess;
+}
+
+IOReturn IOMobileFramebuffer::setProperties(OSObject *properties)
+{
+#if defined(BOARD_CONFIG_EXYNOS4210_I9100)
+    OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
+    if (!dict) return kIOReturnBadArgument;
+    OSIncrementAtomic((volatile SInt32 *)&i9100_clcd_setprop_calls);
+    OSObject *bObj = NULL;
+    OSDictionary *dp = OSDynamicCast(OSDictionary, dict->getObject("IODisplayParameters"));
+    if (dp) {
+        bObj = dp->getObject("brightness");
+        if (!bObj) bObj = dp->getObject("linear-brightness");
+    }
+    if (!bObj) bObj = dict->getObject("brightness");
+    if (!bObj) bObj = dict->getObject("linear-brightness");
+    if (!bObj) bObj = dict->getObject("IOMFBBrightnessLevel");
+    if (!bObj) bObj = dict->getObject("DisplayBrightness");
+    OSNumber *bNum = OSDynamicCast(OSNumber, bObj);
+    if (!bNum) {
+        OSDictionary *bDict = OSDynamicCast(OSDictionary, bObj);
+        if (bDict) bNum = OSDynamicCast(OSNumber, bDict->getObject("value"));
+    }
+    if (bNum) {
+        uint32_t raw = bNum->unsigned32BitValue();
+        uint32_t lvl = (raw > 255U) ? ((raw >= 65536U) ? 255U : ((raw * 255U + 32768U) >> 16)) : raw;
+        (void)ios7i9100_display_set_brightness(lvl);
+        /* Keep IODisplayParameters -> brightness -> value synchronized */
+        OSDictionary *curDp = OSDynamicCast(OSDictionary, copyProperty("IODisplayParameters"));
+        if (curDp) {
+            OSDictionary *newDp = OSDynamicCast(OSDictionary, curDp->copyCollection());
+            curDp->release();
+            if (newDp) {
+                OSDictionary *br = OSDynamicCast(OSDictionary, newDp->getObject("brightness"));
+                if (br) {
+                    OSNumber *vNum = OSNumber::withNumber((uint64_t)lvl, 32);
+                    if (vNum) {
+                        br->setObject("value", vNum);
+                        vNum->release();
+                    }
+                }
+                setProperty("IODisplayParameters", newDp);
+                newDp->release();
+            }
+        }
+        return kIOReturnSuccess;
+    }
+    return kIOReturnSuccess;
+#else
+    return IOService::setProperties(properties);
+#endif
 }
 
 class IOAcceleratorES;
@@ -3070,6 +3159,11 @@ void ios7leo_register_display(IOService *platform)
             "<key>max</key><integer>255</integer>"
             "<key>value</key><integer>255</integer>"
             "</dict>"
+            "<key>linear-brightness</key><dict>"
+            "<key>min</key><integer>0</integer>"
+            "<key>max</key><integer>65536</integer>"
+            "<key>value</key><integer>65536</integer>"
+            "</dict>"
             "<key>commit</key><integer>1</integer>"
             /* no <real> in OSUnserializeXML; OSNumber integers carry the
              * same numeric payload for CFNumber readers. */
@@ -3131,9 +3225,20 @@ void ios7leo_register_display(IOService *platform)
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
         display->setProperty("I9100DisplayZeroCopyEnabled",
                              OSNumber::withNumber((uint64_t)ios7i9100_display_zc_enabled(), 32));
+        /* Publish backlight architecture properties BEFORE registerService() so
+         * backboardd IOServiceFirstMatch sees classic IODisplayParameters contract. */
+        display->setProperty("new-backlight-architecture", kOSBooleanFalse);
+        display->setProperty("use-AAP", kOSBooleanFalse);
 #endif
     }
     surfaces->registerService();display->registerService();
+    /* Wave 127A: Spawn one-shot LD9040 panel ID probe & arm async USBCTL brightness worker */
+    g_i9100_bl_call = thread_call_allocate(i9100_brightness_worker, NULL);
+    if (g_i9100_bl_call) {
+        g_i9100_bl_pending_val = 0xFFFFFFFFU;
+        i9100_panel_brightness_status = 3U;
+        thread_call_enter(g_i9100_bl_call);
+    }
     /* SpringBoard reads no-sdio-devices + software-behavior off the DT root
      * (lockdownd/mediaserverd read software-behavior off /chosen). Missing
      * no-sdio-devices may make UIKit wait on a WiFi/SDIO bring-up that can
@@ -3159,10 +3264,7 @@ void ios7leo_register_display(IOService *platform)
             it->release();
         }
         /* /chosen software-behavior also withheld — wrong content is worse
-         * than absent (see above). */
-        /* Backlight-bring-up queries observed on AppleCLCD. */
-        display->setProperty("new-backlight-architecture", kOSBooleanTrue);
-        display->setProperty("use-AAP", kOSBooleanFalse);
+         * than absent (see above). Backlight properties already published above. */
     }
     IOLog("i9100 native display provider published 480x800 BGRA row1920 bytes1536000; dynamicbudget=%u\n",displayBudget);
 #else

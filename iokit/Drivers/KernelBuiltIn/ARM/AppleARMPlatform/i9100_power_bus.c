@@ -23,16 +23,35 @@ struct bus {
  unsigned region,base,sda,scl;
  uint32_t con,dat,pull;
 };
+#ifdef KERNEL
+/* Wave 127A: Serialize GPY4 (0x11000000+0x1a0..0x1a8) RMW accesses with LD9040
+ * panel SPI (GPY4.3) under SMP via leaf spinlock in pe_exynos4210_i9100.c.
+ * Weak fallback keeps standalone host unit tests link-clean. */
+__attribute__((weak)) unsigned i9100_gpy4_bank_enter(void) { return 0U; }
+__attribute__((weak)) void i9100_gpy4_bank_leave(unsigned prev) { (void)prev; }
+#endif
 static uint32_t rd(struct bus *b,unsigned off)
 {return b->hw->read32(b->hw->cookie,b->region,b->base+off);}
 static void wr(struct bus *b,unsigned off,uint32_t v)
 {b->hw->write32(b->hw->cookie,b->region,b->base+off,v);}
+static void rmw(struct bus *b,unsigned off,uint32_t clr,uint32_t set)
+{
+#ifdef KERNEL
+ if(b->region==1U){
+  unsigned prev=i9100_gpy4_bank_enter();
+  wr(b,off,(rd(b,off)&~clr)|set);
+  i9100_gpy4_bank_leave(prev);
+  return;
+ }
+#endif
+ wr(b,off,(rd(b,off)&~clr)|set);
+}
 #ifndef I9100_POWER_DELAY_CHECKED
 static void delay(struct bus *b,unsigned us){b->hw->delay_us(b->hw->cookie,us);}
 #endif
 static void low(struct bus *b,unsigned pin)
-{wr(b,4,rd(b,4)&~(1U<<pin));wr(b,0,(rd(b,0)&~(15U<<(pin*4)))|(1U<<(pin*4)));}
-static void release(struct bus *b,unsigned pin){wr(b,0,rd(b,0)&~(15U<<(pin*4)));}
+{rmw(b,4,1U<<pin,0U);rmw(b,0,15U<<(pin*4),1U<<(pin*4));}
+static void release(struct bus *b,unsigned pin){rmw(b,0,15U<<(pin*4),0U);}
 static int clock_high(struct bus *b)
 {
  release(b,b->scl);
@@ -91,7 +110,7 @@ static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsig
  uint32_t pins=(1U<<b.sda)|(1U<<b.scl);
  uint32_t mux=(15U<<(b.sda*4))|(15U<<(b.scl*4));
  uint32_t pulls=(3U<<(b.sda*2))|(3U<<(b.scl*2));
- release(&b,b.sda);release(&b,b.scl);wr(&b,8,(b.pull&~pulls)|pulls);
+ release(&b,b.sda);release(&b,b.scl);rmw(&b,8,pulls,pulls);
  int ok=clock_high(&b);
  if(ok && !(rd(&b,4)&(1U<<b.sda))){
   for(unsigned n=0;n<9;n++){low(&b,b.scl);I9_BUS_WAIT(&b,5,ok=0;break);if(!clock_high(&b)){ok=0;break;}}
@@ -106,9 +125,9 @@ static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsig
  }
  if(!stop(&b))ok=0;
  release(&b,b.sda);release(&b,b.scl);
- wr(&b,4,(rd(&b,4)&~pins)|(b.dat&pins));
- wr(&b,8,(rd(&b,8)&~pulls)|(b.pull&pulls));
- wr(&b,0,(rd(&b,0)&~mux)|(b.con&mux));
+ rmw(&b,4,pins,b.dat&pins);
+ rmw(&b,8,pulls,b.pull&pulls);
+ rmw(&b,0,mux,b.con&mux);
  hw->leave(hw->cookie);if(!i9100_power_bus_leave(&shared))ok=0;return ok;
 }
 int i9100_power_pmic_read(void *hw,unsigned reg,uint8_t *value)

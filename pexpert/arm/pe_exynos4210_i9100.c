@@ -60,6 +60,7 @@ static vm_offset_t i9100_fimd_map;
 #include "i9100_display_power.h"
 #include "i9100_panel_spi.h"
 #include "i9100_panel_sleep.h"
+#include "i9100_panel_brightness.h"
 #include "i9100_gps.h"
 volatile struct i9100_gps_diag i9100_gps_diag = { I9100_GPS_DIAG_MAGIC, I9100_GPS_DIAG_VERSION };
 extern void IODelay(unsigned);
@@ -69,20 +70,78 @@ static vm_offset_t i9100_panel_gpio;
 static unsigned i9100_panel_sleep_enabled;
 static struct i9100_panel_spi i9100_panel_spi;
 static struct i9100_panel_sleep i9100_panel_sleep;
+static struct i9100_panel_brightness i9100_panel_bl;
 volatile uint32_t i9100_panel_sleep_diag[20]={2};
+volatile uint32_t i9100_panel_brightness_diag[16]={I9100_PANEL_BL_MAGIC, 1U};
+static volatile uint32_t i9100_gpy4_spin=0U;
+static volatile uint32_t i9100_panel_bl_guard=0U;
+unsigned i9100_gpy4_bank_enter(void)
+{
+ unsigned prev=(unsigned)ml_set_interrupts_enabled(FALSE);
+ while(!__sync_bool_compare_and_swap(&i9100_gpy4_spin,0U,1U))
+  __asm__ volatile("yield" ::: "memory");
+ __asm__ volatile("dmb sy" ::: "memory");
+ return prev;
+}
+void i9100_gpy4_bank_leave(unsigned prev)
+{
+ __asm__ volatile("dmb sy" ::: "memory");
+ i9100_gpy4_spin=0U;
+ __asm__ volatile("dsb sy" ::: "memory");
+ (void)ml_set_interrupts_enabled((boolean_t)prev);
+}
 static uint32_t i9100_panel_gpio_read(void *cookie,unsigned off)
 {__asm__ volatile("dsb sy" ::: "memory");return *(volatile uint32_t *)((vm_offset_t)cookie+off);}
 static void i9100_panel_gpio_write(void *cookie,unsigned off,uint32_t value)
 {*(volatile uint32_t *)((vm_offset_t)cookie+off)=value;__asm__ volatile("dsb sy" ::: "memory");}
 static void i9100_panel_delay(void *cookie,unsigned us){(void)cookie;IODelay(us);}
 static unsigned i9100_panel_enter(void *cookie)
-{(void)cookie;return ml_set_interrupts_enabled(FALSE);}
+{(void)cookie;return i9100_gpy4_bank_enter();}
 static void i9100_panel_leave(void *cookie,unsigned enabled)
-{(void)cookie;ml_set_interrupts_enabled((boolean_t)enabled);}
+{(void)cookie;i9100_gpy4_bank_leave(enabled);}
 static int i9100_panel_read_byte(void *cookie,unsigned command,uint8_t *value)
 {return i9100_panel_spi_read_byte(cookie,command,value);}
 static int i9100_panel_command(void *cookie,unsigned command)
 {return i9100_panel_spi_word(cookie,command);}
+static void i9100_panel_bl_diag_publish(void)
+{
+ i9100_panel_brightness_diag[2]=i9100_panel_bl.qualified;
+ i9100_panel_brightness_diag[3]=i9100_panel_bl.panel_type;
+ i9100_panel_brightness_diag[4]=((uint32_t)i9100_panel_bl.id[0]<<16)|
+  ((uint32_t)i9100_panel_bl.id[1]<<8)|(uint32_t)i9100_panel_bl.id[2];
+ i9100_panel_brightness_diag[5]=i9100_panel_bl.mode;
+ i9100_panel_brightness_diag[6]=i9100_panel_bl.applied?i9100_panel_bl.current_brightness:255U;
+ i9100_panel_brightness_diag[7]=i9100_panel_bl.current_bl;
+ i9100_panel_brightness_diag[8]=i9100_panel_bl.requests;
+ i9100_panel_brightness_diag[9]=i9100_panel_bl.writes;
+ i9100_panel_brightness_diag[10]=i9100_panel_bl.errors;
+ i9100_panel_brightness_diag[11]=i9100_panel_bl.applied;
+ __sync_synchronize();
+}
+int ios7i9100_display_probe_panel_brightness(void)
+{
+ if(!i9100_panel_gpio || ml_at_interrupt_context() || !ml_get_interrupts_enabled())return 0;
+ if(!__sync_bool_compare_and_swap(&i9100_panel_bl_guard,0U,1U))return 0;
+ int ok=i9100_panel_brightness_probe(&i9100_panel_bl);
+ i9100_panel_bl_diag_publish();
+ __sync_synchronize();
+ i9100_panel_bl_guard=0U;
+ return ok;
+}
+int ios7i9100_display_set_brightness(uint32_t level)
+{
+ if(!i9100_panel_gpio || ml_at_interrupt_context() || !ml_get_interrupts_enabled())return 0;
+ if(!__sync_bool_compare_and_swap(&i9100_panel_bl_guard,0U,1U))return 0;
+ int ok=i9100_panel_brightness_apply(&i9100_panel_bl,level,0);
+ i9100_panel_bl_diag_publish();
+ __sync_synchronize();
+ i9100_panel_bl_guard=0U;
+ return ok;
+}
+uint32_t ios7i9100_display_get_brightness(void)
+{
+ return i9100_panel_bl.applied?i9100_panel_bl.current_brightness:255U;
+}
 static uint32_t i9100_panel_scan_read(void *cookie)
 {(void)cookie;return *(volatile uint32_t *)i9100_fimd_map;}
 static void i9100_panel_scan_write(void *cookie,uint32_t value)
@@ -1312,7 +1371,10 @@ void PE_init_SocSupport_stub(void)
             i9100_panel_gpio_read,i9100_panel_gpio_write,i9100_panel_delay,i9100_panel_enter,i9100_panel_leave};
         i9100_panel_sleep.io=(struct i9100_panel_sleep_io){&i9100_panel_spi,
             i9100_panel_read_byte,i9100_panel_command,i9100_panel_scan_read,i9100_panel_scan_write,i9100_panel_wait};
+        i9100_panel_bl.io=(struct i9100_panel_brightness_io){&i9100_panel_spi,
+            i9100_panel_read_byte,i9100_panel_command};
         i9100_panel_diag_publish();
+        i9100_panel_bl_diag_publish();
     }
     i9100_trace_cell=ml_io_map(0x7ffe0000, 0x1000);
     i9100_previous_charge_usb_capture(i9100_previous_charge_usb_diag,

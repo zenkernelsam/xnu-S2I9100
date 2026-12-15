@@ -30,6 +30,10 @@ extern unsigned int ios7i9100_display_active_scanout_pa(void);
 extern unsigned i9100_hid_swipe(unsigned x0,unsigned y0,unsigned x1,unsigned y1,unsigned ms);
 extern unsigned i9100_hid_home(unsigned ms);
 extern unsigned i9100_hid_power(unsigned ms);
+extern volatile uint32_t i9100_panel_brightness_diag[16];
+extern volatile uint32_t i9100_panel_brightness_status;
+extern volatile uint32_t i9100_clcd_setprop_calls;
+extern int i9100_brightness_request_async(uint32_t level);
 #endif
 
 #if defined(BOARD_CONFIG_EXYNOS4210_I9100)
@@ -416,6 +420,50 @@ static void uctl_command(void)
 				static char sb[24];
 				memcpy(sb, "OK queued=", 10); uctl_hex8(sb + 10, target); sb[18] = 0;
 				answer = sb;
+			}
+		} else if (!strcmp(verb, "panel-info")) {
+			static char pb[96];
+			char *q = pb;
+			memcpy(q, "OK q=", 5); q += 5;
+			*q++ = i9100_panel_brightness_diag[2] ? '1' : '0';
+			memcpy(q, " t=", 3); q += 3;
+			*q++ = (char)('0' + (i9100_panel_brightness_diag[3] & 7U));
+			memcpy(q, " id=", 4); q += 4;
+			uctl_hex8(q, i9100_panel_brightness_diag[4]); q += 8;
+			memcpy(q, " m=", 3); q += 3;
+			uctl_hex8(q, i9100_panel_brightness_diag[5]); q += 8;
+			memcpy(q, " b=", 3); q += 3;
+			uctl_hex8(q, i9100_panel_brightness_diag[6]); q += 8;
+			memcpy(q, " w=", 3); q += 3;
+			uctl_hex8(q, i9100_panel_brightness_diag[9]); q += 8;
+			memcpy(q, " e=", 3); q += 3;
+			uctl_hex8(q, i9100_panel_brightness_diag[10]); q += 8;
+			memcpy(q, " sp=", 4); q += 4;
+			uctl_hex8(q, i9100_clcd_setprop_calls); q += 8;
+			memcpy(q, " st=", 4); q += 4;
+			*q++ = (char)('0' + (i9100_panel_brightness_status & 7U));
+			*q = 0;
+			answer = pb;
+		} else if (!strncmp(verb, "brightness ", 11)) {
+			uint32_t target = 0;
+			const char *p = verb + 11;
+			int ok_hex = 0;
+			while (*p) {
+				char c = *p++;
+				uint32_t d;
+				if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+				else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+				else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+				else { ok_hex = 0; break; }
+				target = (target << 4) | d;
+				ok_hex = 1;
+			}
+			if (!uctl_enabled) answer = "ERR disabled";
+			else if (!ok_hex || target > 255U || !i9100_brightness_request_async(target)) answer = "ERR brightness";
+			else {
+				static char bb[24];
+				memcpy(bb, "OK queued=", 10); uctl_hex8(bb + 10, target); bb[18] = 0;
+				answer = bb;
 			}
 		}
 #endif
