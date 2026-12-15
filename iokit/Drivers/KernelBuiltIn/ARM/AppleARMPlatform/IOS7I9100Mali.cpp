@@ -14,6 +14,7 @@
 #include "i9100_mali_quad.h"
 #include "i9100_mali_f32int.h"
 #include "i9100_mali_user_v2.h"
+#include "i9100_mali_user_v3.h"
 #include "i9100_mali_display_bridge.h"
 #include "IOS7LeoDisplayBackend.h"
 #include "i9100_power.h"
@@ -74,6 +75,14 @@ class IOS7I9100Mali : public IOService {
  bool v2FimdDoubleBuf;
  bool bootRunDone;
  struct i9100_mali_v2_warm_state v2Warm;
+ static const uint32_t kV3MaxShaders = 64U;
+ i9100_mali_v3_shader_info_t v3Shaders[64];
+ uint32_t v3ShaderCount;
+ uint32_t v3NextShaderId;
+ i9100_mali_v3_bo_info_t v3ScratchBos[I9100_MALI_MAX_BOS];
+ i9100_mali_v3_emit_out_t v3ScratchEmit;
+ uint32_t v3SubmitCount;
+ uint32_t v3ShaderCreateCount;
  static uint32_t read(void *,unsigned,unsigned);
  static void write(void *,unsigned,unsigned,uint32_t);
  static uint32_t busRead(void *,unsigned,unsigned);
@@ -116,6 +125,8 @@ public:
  IOReturn handleV2GeomDiag(const i9100_mali_v2_geom_diag_req_t *,i9100_mali_v2_geom_diag_reply_t *);
  IOReturn handleV2BoUpload(const i9100_mali_v2_bo_upload_req_t *,i9100_mali_v2_bo_upload_reply_t *);
  IOReturn handleV2DropDiag(const i9100_mali_v2_drop_diag_req_t *,i9100_mali_v2_drop_diag_reply_t *);
+ IOReturn handleV3CreateShader(const i9100_mali_v3_shader_req_t *,i9100_mali_v3_shader_reply_t *);
+ IOReturn handleV3Submit3D(const i9100_mali_v3_submit_3d_req_t *,i9100_mali_v3_submit_3d_reply_t *);
  int scalePresentToFimd(uint32_t srcPhys,uint32_t srcW,uint32_t srcH,uint32_t srcStride,
                         uint32_t *outFbPhys,void **outFbKva);
  void onDisplayBlank(void);
@@ -132,6 +143,9 @@ bool IOS7I9100Mali::init(void)
  v2FimdFb1Desc=0;v2FimdBackIdx=0U;v2FimdDoubleBuf=false;
  bootRunDone=false;
  bzero(&v2Warm,sizeof(v2Warm));
+ bzero(v3Shaders,sizeof(v3Shaders));v3ShaderCount=0U;v3NextShaderId=1U;
+ bzero(v3ScratchBos,sizeof(v3ScratchBos));bzero(&v3ScratchEmit,sizeof(v3ScratchEmit));
+ v3SubmitCount=0U;v3ShaderCreateCount=0U;
  bzero(&v2Vm,sizeof(v2Vm));bzero(&v2BoTable,sizeof(v2BoTable));
  bzero(&v2Pm,sizeof(v2Pm));bzero(&v2Bridge,sizeof(v2Bridge));
  bzero(v2BoDescs,sizeof(v2BoDescs));bzero(v2BoHandles,sizeof(v2BoHandles));
@@ -2066,7 +2080,116 @@ IOReturn IOS7I9100MaliClient::externalMethod(uint32_t selector,IOExternalMethodA
   return gpu->handleV2DropDiag((const i9100_mali_v2_drop_diag_req_t *)a->structureInput,
                                (i9100_mali_v2_drop_diag_reply_t *)a->structureOutput);
  }
+ if(selector==I9100_MALI_SELECTOR_SUBMIT_3D_DRAW){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
+  if(a->structureInputSize!=sizeof(i9100_mali_v3_submit_3d_req_t) ||
+     a->structureOutputSize!=sizeof(i9100_mali_v3_submit_3d_reply_t))return kIOReturnBadArgument;
+  return gpu->handleV3Submit3D((const i9100_mali_v3_submit_3d_req_t *)a->structureInput,
+                               (i9100_mali_v3_submit_3d_reply_t *)a->structureOutput);
+ }
+ if(selector==I9100_MALI_SELECTOR_CREATE_SHADER){
+  if(a->scalarInputCount || a->scalarOutputCount ||
+     a->structureInputDescriptor || a->structureOutputDescriptor ||
+     !a->structureInput || !a->structureOutput)return kIOReturnBadArgument;
+  if(a->structureInputSize!=sizeof(i9100_mali_v3_shader_req_t) ||
+     a->structureOutputSize!=sizeof(i9100_mali_v3_shader_reply_t))return kIOReturnBadArgument;
+  return gpu->handleV3CreateShader((const i9100_mali_v3_shader_req_t *)a->structureInput,
+                                   (i9100_mali_v3_shader_reply_t *)a->structureOutput);
+ }
  return kIOReturnUnsupported;
+}
+
+IOReturn IOS7I9100Mali::handleV3CreateShader(const i9100_mali_v3_shader_req_t *req,
+                                             i9100_mali_v3_shader_reply_t *rep)
+{
+ if(!req || !rep)return kIOReturnBadArgument;
+ bzero(rep,sizeof(*rep));
+ rep->version=I9100_MALI_ABI_V3_VERSION;
+ if(!submitLock || !v2Ready){
+  rep->status=I9100_MALI_V3_ERR_BAD_HANDLE;
+  return kIOReturnSuccess;
+ }
+ IOLockLock(submitLock);
+ uint32_t boCount=0U;
+ for(uint32_t i=0U;i<I9100_MALI_MAX_BOS;i++){
+  if(v2BoHandles[i] && v2BoGpuVas[i] && v2BoAllocBytes[i]){
+   v3ScratchBos[boCount].handle=v2BoHandles[i];
+   v3ScratchBos[boCount].gpu_va=v2BoGpuVas[i];
+   v3ScratchBos[boCount].size_bytes=(uint64_t)v2BoAllocBytes[i];
+   boCount++;
+  }
+ }
+ i9100_mali_v3_lookup_ctx_t lctx;
+ bzero(&lctx,sizeof(lctx));
+ lctx.bos=v3ScratchBos;
+ lctx.bo_count=boCount;
+ lctx.shaders=v3Shaders;
+ lctx.shader_count=v3ShaderCount;
+ uint32_t codeVa=0U;
+ int32_t rc=i9100_mali_v3_validate_shader_req(req,&lctx,&codeVa);
+ if(rc!=I9100_MALI_V3_OK){
+  rep->status=rc;
+  IOLockUnlock(submitLock);
+  return kIOReturnSuccess;
+ }
+ uint32_t slot=(v3ShaderCount<kV3MaxShaders)?v3ShaderCount++:(v3ShaderCreateCount % kV3MaxShaders);
+ uint32_t sid=v3NextShaderId++;
+ if(!sid)sid=v3NextShaderId++;
+ v3Shaders[slot].shader_id=sid;
+ v3Shaders[slot].stage=req->stage;
+ v3Shaders[slot].code_va=codeVa;
+ v3Shaders[slot].code_bytes=req->code_bytes;
+ v3Shaders[slot].first_inst_len=(uint8_t)req->first_inst_len;
+ v3ShaderCreateCount++;
+ rep->status=I9100_MALI_V3_OK;
+ rep->shader_id=sid;
+ IOLockUnlock(submitLock);
+ return kIOReturnSuccess;
+}
+
+IOReturn IOS7I9100Mali::handleV3Submit3D(const i9100_mali_v3_submit_3d_req_t *req,
+                                         i9100_mali_v3_submit_3d_reply_t *rep)
+{
+ if(!req || !rep)return kIOReturnBadArgument;
+ bzero(rep,sizeof(*rep));
+ rep->version=I9100_MALI_ABI_V3_VERSION;
+ if(!submitLock || !v2Ready){
+  rep->status=I9100_MALI_V3_ERR_BAD_HANDLE;
+  return kIOReturnSuccess;
+ }
+ IOLockLock(submitLock);
+ uint32_t boCount=0U;
+ for(uint32_t i=0U;i<I9100_MALI_MAX_BOS;i++){
+  if(v2BoHandles[i] && v2BoGpuVas[i] && v2BoAllocBytes[i]){
+   v3ScratchBos[boCount].handle=v2BoHandles[i];
+   v3ScratchBos[boCount].gpu_va=v2BoGpuVas[i];
+   v3ScratchBos[boCount].size_bytes=(uint64_t)v2BoAllocBytes[i];
+   boCount++;
+  }
+ }
+ i9100_mali_v3_lookup_ctx_t lctx;
+ bzero(&lctx,sizeof(lctx));
+ lctx.bos=v3ScratchBos;
+ lctx.bo_count=boCount;
+ lctx.shaders=v3Shaders;
+ lctx.shader_count=v3ShaderCount;
+ /* Use aligned 3D descriptor offsets inside the mapped GPU command arena */
+ uint32_t cmdBase=v2CmdArenaPa?v2CmdArenaPa:0x01000000U;
+ lctx.rsw_va=(cmdBase+0x8000U)&~0x3FU;
+ lctx.pos_out_va=(cmdBase+0x8100U)&~0xFU;
+ lctx.varying_va=(cmdBase+0x9000U)&~0xFU;
+ lctx.tex_list_va=(cmdBase+0x8200U)&~0x3U;
+ int32_t rc=i9100_mali_v3_validate_and_emit_3d(req,&lctx,&v3ScratchEmit);
+ rep->status=rc;
+ rep->pm_state=(uint32_t)v2Pm.state;
+ if(rc==I9100_MALI_V3_OK){
+  v3SubmitCount++;
+  rep->fence_seq=(uint64_t)v3SubmitCount;
+ }
+ IOLockUnlock(submitLock);
+ return kIOReturnSuccess;
 }
 IOReturn IOS7I9100Mali::newUserClient(task_t task,void *security,UInt32 type,
  OSDictionary *properties,IOUserClient **handler)
