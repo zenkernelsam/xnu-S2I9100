@@ -183,6 +183,14 @@ I9100_MALI_V2_STATIC_ASSERT(bo_reply_size, sizeof(i9100_mali_v2_bo_reply_t) == 3
 #define I9100_MALI_BLEND_SRC_ATOP          9u
 #define I9100_MALI_BLEND_MULTIPLY         10u
 #define I9100_MALI_BLEND_MAX               I9100_MALI_BLEND_MULTIPLY
+/* Wave 128E: Optional hardware quad transform/wrap flags carried in blend_mode[11:8]
+ * (zero ABI size change; bits [7:0] remain Porter-Duff blend mode 0..10). */
+#define I9100_MALI_BLEND_MODE_MASK         0x000000FFu
+#define I9100_MALI_QUAD_FLAG_FLIP_X        (1u << 8)
+#define I9100_MALI_QUAD_FLAG_FLIP_Y        (1u << 9)
+#define I9100_MALI_QUAD_FLAG_REPEAT_S      (1u << 10)
+#define I9100_MALI_QUAD_FLAG_REPEAT_T      (1u << 11)
+#define I9100_MALI_QUAD_FLAGS_MASK         0x00000F00u
 
 typedef struct i9100_mali_v2_quad {
     uint32_t             src_bo_handle;
@@ -512,7 +520,8 @@ static inline int i9100_mali_v2_validate_submit_req(const i9100_mali_v2_submit_r
         if (q->src_bo_handle == 0u) {
             return I9100_MALI_V2_ERR_BAD_HANDLE;
         }
-        if (q->blend_mode > I9100_MALI_BLEND_MAX) {
+        if ((q->blend_mode & I9100_MALI_BLEND_MODE_MASK) > I9100_MALI_BLEND_MAX ||
+            (q->blend_mode & ~(I9100_MALI_BLEND_MODE_MASK | I9100_MALI_QUAD_FLAGS_MASK)) != 0u) {
             return I9100_MALI_V2_ERR_BAD_BLEND;
         }
         if (q->reserved0 != 0u || q->reserved1 != 0u) {

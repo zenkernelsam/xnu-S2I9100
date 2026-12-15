@@ -1428,6 +1428,9 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
     }
    }
    tp.texel_va=v2BoGpuVas[s]+texOff;
+   uint32_t rawBlend=req->quads[i].blend_mode;
+   uint32_t blendMode=rawBlend & I9100_MALI_BLEND_MODE_MASK;
+   uint32_t quadFlags=rawBlend & I9100_MALI_QUAD_FLAGS_MASK;
    /* Wave 128D (Mesa Lima lima_texture.c:199-219): Use hardware bilinear filtering
     * for scaled quads (e.g. 320x480 Classic apps, zoom animations, photos) while
     * preserving razor-sharp NEAREST for 1:1 blits and 1-2px 9-slice stretch strips. */
@@ -1435,7 +1438,9 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
                   (req->quads[i].src_rect.h!=req->quads[i].dst_rect.h)) &&
                  (req->quads[i].src_rect.w>2U) && (req->quads[i].src_rect.h>2U);
    tp.filter=isScaled?I9100_MALI_TEX_FILTER_LINEAR:I9100_MALI_TEX_FILTER_NEAREST;
-   tp.unnorm_coords=0;tp.wrap_s=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;tp.wrap_t=I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
+   tp.unnorm_coords=0;
+   tp.wrap_s=(quadFlags & I9100_MALI_QUAD_FLAG_REPEAT_S)?I9100_MALI_TEX_WRAP_REPEAT:I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
+   tp.wrap_t=(quadFlags & I9100_MALI_QUAD_FLAG_REPEAT_T)?I9100_MALI_TEX_WRAP_REPEAT:I9100_MALI_TEX_WRAP_CLAMP_TO_EDGE;
    uint32_t *texDesc=(uint32_t *)(cmdBase+V2_OFF_TEX_DESCS+qi*64U);
    uint32_t *texList=(uint32_t *)(cmdBase+V2_OFF_TEX_LIST+qi*64U);
    uint32_t *rsw=(uint32_t *)(cmdBase+V2_OFF_QUAD_RSWS+qi*64U);
@@ -1449,7 +1454,7 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
    (void)i9100_mali_pack_rsw_quad_blend(V2_CMD_ARENA_VA+V2_OFF_FS_TEX_SHADER,
                                         V2_CMD_ARENA_VA+V2_OFF_TEX_LIST+qi*64U,
                                         V2_CMD_ARENA_VA+V2_OFF_UV_OUT+qi*I9100_MALI_QUAD_STRIDE_BYTES,
-                                        req->quads[i].blend_mode,rsw);
+                                        blendMode,rsw);
    union{float f;uint32_t u;}cx,cy,cw,ch,cu0,cv0,cu1,cv1;
    cx.u=u32_to_f32_bits(req->quads[i].dst_rect.x);cy.u=u32_to_f32_bits(req->quads[i].dst_rect.y);
    cw.u=u32_to_f32_bits(req->quads[i].dst_rect.w);ch.u=u32_to_f32_bits(req->quads[i].dst_rect.h);
@@ -1457,7 +1462,10 @@ IOReturn IOS7I9100Mali::handleV2Submit(const i9100_mali_v2_submit_req_t *req,i91
    cu1.u=u32_to_f32_bits(req->quads[i].src_rect.x+req->quads[i].src_rect.w);
    cv1.u=u32_to_f32_bits(req->quads[i].src_rect.y+req->quads[i].src_rect.h);
    qds[qi].dst_x=cx.f;qds[qi].dst_y=cy.f;qds[qi].dst_w=cw.f;qds[qi].dst_h=ch.f;
-   qds[qi].u0=cu0.f;qds[qi].v0=cv0.f;qds[qi].u1=cu1.f;qds[qi].v1=cv1.f;
+   qds[qi].u0=(quadFlags & I9100_MALI_QUAD_FLAG_FLIP_X)?cu1.f:cu0.f;
+   qds[qi].u1=(quadFlags & I9100_MALI_QUAD_FLAG_FLIP_X)?cu0.f:cu1.f;
+   qds[qi].v0=(quadFlags & I9100_MALI_QUAD_FLAG_FLIP_Y)?cv1.f:cv0.f;
+   qds[qi].v1=(quadFlags & I9100_MALI_QUAD_FLAG_FLIP_Y)?cv0.f:cv1.f;
    qds[qi].tex_width=v2BoWidths[s];qds[qi].tex_height=v2BoHeights[s];
    qds[qi].uv_in_pixels=1U;
    qds[qi].rsw_va=V2_CMD_ARENA_VA+V2_OFF_QUAD_RSWS+qi*64U;
