@@ -112,7 +112,8 @@ static inline void i9100_lockbar_layout_build_page(uint8_t *page,
 /* Diagnostic counters: [0]=schema(1), [1]=state(0=idle,1=installing,2=ok,3=failed),
  * [2]=pid, [3]=header, [4]=trampoline, [5]=dyld_slide, [6]=sb_slide,
  * [7]=kern_return, [8]=fail_step, [9]=rollback_err, [10]=installed_count,
- * [11]=tui_header, [12]=dyld_image_count, [13]=tui_locate_mode, [14]=sb_uuid_ok. */
+ * [11]=tui_header, [12]=dyld_image_count, [13]=tui_locate_mode, [14]=sb_uuid_ok,
+ * [15]=nc_linen_patch_mask (bit0=0x136bbc, bit1=0x136f80, bit2=0x10ff22). */
 volatile uint32_t i9100_lockbar_layout_diag[16]={1};
 static uint32_t i9100_lockbar_pending[4];
 static volatile UInt32 i9100_lockbar_guard;
@@ -186,6 +187,35 @@ static void i9100_lockbar_layout_record(proc_t p,user_addr_t header)
     i9100_lockbar_guard=0;
 }
 
+/* Wave 128H P1: Bypass _SBModifiedFullscreenImageNameForName(@"BulletinListLinen" /
+ * @"FolderSwitcherBG") on 600pt GT-I9100 canvas so stock @2x linen assets load
+ * instead of failing on missing -600h@2x.png. Strictly verified, non-fatal. */
+static void i9100_nc_linen_patch_sites(vm_map_t map,unsigned sb_slide,volatile uint32_t *d)
+{
+    static const unsigned vas[3]={0x00136bbcU,0x00136f80U,0x0010ff22U};
+    static const uint8_t orig[3][4]={
+        {0xdd,0xf0,0xac,0xe8}, /* +[SBBulletinListView linen]: blx 0x213d18 */
+        {0xdc,0xf0,0xca,0xee}, /* -[SBBulletinListView initWithFrame:delegate:]: blx 0x213d18 */
+        {0x03,0xf1,0xfa,0xee}  /* +[SBLinenView _generateStripsIfNecessary]: blx 0x213d18 */
+    };
+    static const uint8_t nop4[4]={0x00,0xbf,0x00,0xbf}; /* nop; nop */
+    unsigned mask=0;
+    for(unsigned i=0;i<3;i++){
+        unsigned va=vas[i]+sb_slide;
+        unsigned pg=va&~4095U;
+        uint8_t cur[4];
+        if(copyin(va,cur,4) || memcmp(cur,orig[i],4))continue;
+        if(vm_map_protect(map,pg,pg+4096,VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY,FALSE)!=KERN_SUCCESS)
+            continue;
+        int werr=copyout(nop4,va,4);
+        flush_dcache(va,4,FALSE);
+        invalidate_icache(va,4,FALSE);
+        kern_return_t rkr=vm_map_protect(map,pg,pg+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
+        if(!werr && rkr==KERN_SUCCESS)mask|=(1U<<i);
+    }
+    d[15]=mask;
+}
+
 int i9100_lockbar_layout_bootstrap(proc_t p,unsigned pc,unsigned cpsr)
 {
     if(!i9100_lockbar_is_springboard(p) || !i9100_lockbar_enabled() ||
@@ -201,7 +231,7 @@ int i9100_lockbar_layout_bootstrap(proc_t p,unsigned pc,unsigned cpsr)
     unsigned header=i9100_lockbar_pending[2];
     memset(i9100_lockbar_pending,0,sizeof(i9100_lockbar_pending));
     volatile uint32_t *d=i9100_lockbar_layout_diag;
-    d[1]=1;d[2]=(uint32_t)p->p_pid;d[3]=header;d[7]=d[8]=d[9]=d[11]=d[12]=d[13]=d[14]=0;
+    d[1]=1;d[2]=(uint32_t)p->p_pid;d[3]=header;d[7]=d[8]=d[9]=d[11]=d[12]=d[13]=d[14]=d[15]=0;
     vm_map_t map=current_map();
     vm_map_offset_t address=4096;
     uint32_t dyld[21];
@@ -267,6 +297,7 @@ int i9100_lockbar_layout_bootstrap(proc_t p,unsigned pc,unsigned cpsr)
         kr=vm_map_protect(map,pg,pg+4096,VM_PROT_READ|VM_PROT_EXECUTE,FALSE);
         d[7]=kr;if(kr!=KERN_SUCCESS){d[8]=16+n;goto failed;}
     }
+    i9100_nc_linen_patch_sites(map,sb_slide,d);
     i9100_ui_density_sync_current();
     d[10]++;OSMemoryBarrier();d[1]=2;i9100_lockbar_guard=0;return 0;
 failed:

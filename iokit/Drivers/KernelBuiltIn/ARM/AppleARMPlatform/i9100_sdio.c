@@ -2,10 +2,11 @@
 #include "i9100_sdio.h"
 #include <string.h>
 enum {BLOCK_SIZE=4,BLOCK_COUNT=6,ARG=8,TRANSFER=12,COMMAND=14,RESPONSE=16,BUFFER=32,
- PRESENT=36,HOST=40,POWER=41,CLOCK=44,TIMEOUT=46,RESET=47,STATUS=48,INTEN=52,SIGNAL=56,CAPABILITIES=64,CTRL2=128,CTRL3=132,VERSION=254};
+ PRESENT=36,HOST=40,POWER=41,CLOCK=44,TIMEOUT=46,RESET=47,STATUS=48,INTEN=52,SIGNAL=56,CAPABILITIES=64,CTRL2=128,CTRL3=132,CTRL4=140,VERSION=254};
 #define ERRORS 0xffff8000U
 #define FEEDBACK_MASK ((1U<<31)|(1U<<30)|(1U<<15)|(1U<<14)|(3U<<9)|(1U<<8)|(1U<<6)|(3U<<4))
 #define FEEDBACK_VALUE ((1U<<31)|(1U<<30)|(1U<<14)|(1U<<8)|(2U<<4))
+#define CTRL2_ENFBCLKTX (1U<<15)
 #define DELAY_VALUE 0x80808080U
 static uint8_t r8(struct i9100_sdio *s,unsigned r){return s->io.read8(s->io.cookie,r);}
 static uint16_t r16(struct i9100_sdio *s,unsigned r){return s->io.read16(s->io.cookie,r);}
@@ -52,14 +53,15 @@ static int cmd52(struct i9100_sdio *s,int write,unsigned fn,uint32_t address,uin
  int e=command(s,52,argument,26,&response);if(e)return e;
  if(response&0xcb00U)return I9100_SDIO_CARD;*value=(uint8_t)response;return 0;
 }
-static int reset_lines(struct i9100_sdio *s)
+static int reset_mask(struct i9100_sdio *s,uint8_t mask)
 {
- w8(s,RESET,6);for(unsigned p=0;p<s->poll_limit;p++){
-  if(!(r8(s,RESET)&6U)){w32(s,STATUS,0xffffffffU);return 0;}
+ w8(s,RESET,mask);for(unsigned p=0;p<s->poll_limit;p++){
+  if(!(r8(s,RESET)&mask)){w32(s,STATUS,0xffffffffU);return 0;}
   if(s->io.delay_us(s->io.cookie,2))return I9100_SDIO_IO;
  }
  return I9100_SDIO_TIMEOUT;
 }
+static int reset_lines(struct i9100_sdio *s){return reset_mask(s,6U);}
 static int release_host(struct i9100_sdio *s)
 {
  if(!s->host_owned)return 0;
@@ -140,10 +142,12 @@ int i9100_sdio_enable(struct i9100_sdio *s,int enabled,int verified)
  if((r16(s,VERSION)&255U)<1U||!(r32(s,CAPABILITIES)&(1U<<24))){e=I9100_SDIO_CARD;goto done;}
  s->saved_inten=r32(s,INTEN);s->saved_signal=r32(s,SIGNAL);
  s->saved_feedback[0]=r32(s,CTRL2);s->saved_feedback[1]=r32(s,CTRL3);s->host_owned=1;
+ e=reset_mask(s,1U);if(e)goto failed;
  w32(s,SIGNAL,0);w32(s,INTEN,0xffffffffU);w32(s,STATUS,0xffffffffU);
- w16(s,CLOCK,0);w32(s,CTRL2,(s->saved_feedback[0]&~FEEDBACK_MASK)|FEEDBACK_VALUE);w32(s,CTRL3,DELAY_VALUE);
+ w16(s,CLOCK,0);w32(s,CTRL2,FEEDBACK_VALUE);w32(s,CTRL3,DELAY_VALUE);
+ w32(s,CTRL4,(r32(s,CTRL4)&~(3U<<16))|(3U<<16));
  if((r32(s,CTRL2)&FEEDBACK_MASK)!=FEEDBACK_VALUE||r32(s,CTRL3)!=DELAY_VALUE){e=I9100_SDIO_IO;goto failed;}
- e=reset_lines(s);if(e)goto failed;w8(s,TIMEOUT,14U);w8(s,HOST,0);w8(s,POWER,0xfU);
+ w8(s,TIMEOUT,14U);w8(s,HOST,0xc0U);w8(s,POWER,0xfU);
  if(s->io.delay_us(s->io.cookie,25000)){e=I9100_SDIO_IO;goto failed;}
  e=set_clock(s,400000);if(e)goto failed;
  e=command(s,0,0,0,0);if(e)goto failed;
@@ -234,24 +238,33 @@ int i9100_sdio_cmd53(struct i9100_sdio *s,int write,unsigned fn,uint32_t addr,in
  if(block&&!(s->capabilities&2U)){e=I9100_SDIO_CARD;goto done;}
  unsigned blocks=block?length/size:1U,unit=block?size:length,count=block?blocks:(length==512U?0U:length);
  if(count>511U){e=I9100_SDIO_ARGUMENT;goto done;}
- w16(s,BLOCK_SIZE,(uint16_t)unit);w16(s,BLOCK_COUNT,(uint16_t)blocks);
- w16(s,TRANSFER,(uint16_t)((write?0U:16U)|(blocks>1U?34U:0U)));
  uint32_t argument=((uint32_t)write<<31)|(fn<<28)|((uint32_t)block<<27)|((uint32_t)increment<<26)|(addr<<9)|count,response=0;
  s->last_function=(uint8_t)fn;
- e=command(s,53,argument,58,&response);if(e)goto done;
- s->timeout_ns=3000000000ULL;
- if(response&0xcb00U){e=I9100_SDIO_CARD;goto done;}
- uint32_t cursor=0;
- for(unsigned b=0;b<blocks&&!e;b++){
-  uint32_t ready=write?16U:32U;e=wait_irq(s,ready);if(e)break;w32(s,STATUS,ready);
-  for(unsigned n=0;n<unit;n+=4U){
-   unsigned amount=unit-n<4U?unit-n:4U;uint32_t word=0;
-   if(write){for(unsigned j=0;j<amount;j++)word|=(uint32_t)bytes[cursor+j]<<(j*8U);w32(s,BUFFER,word);}
-   else{word=r32(s,BUFFER);for(unsigned j=0;j<amount;j++)bytes[cursor+j]=(uint8_t)(word>>(j*8U));}
-   cursor+=amount;
+ for(unsigned attempt=0;attempt<2U;attempt++){
+  w16(s,BLOCK_SIZE,(uint16_t)(0x7000U|unit));w16(s,BLOCK_COUNT,(uint16_t)blocks);
+  w16(s,TRANSFER,(uint16_t)(2U|(write?0U:16U)|(blocks>1U?32U:0U)));
+  response=0;e=command(s,53,argument,58,&response);
+  if(!e){s->timeout_ns=3000000000ULL;if(response&0xcb00U)e=I9100_SDIO_CARD;}
+  uint32_t cursor=0;
+  for(unsigned b=0;b<blocks&&!e;b++){
+   uint32_t ready=write?16U:32U;e=wait_irq(s,ready);if(e)break;w32(s,STATUS,ready);
+   for(unsigned n=0;n<unit;n+=4U){
+    unsigned amount=unit-n<4U?unit-n:4U;uint32_t word=0;
+    if(write){for(unsigned j=0;j<amount;j++)word|=(uint32_t)bytes[cursor+j]<<(j*8U);w32(s,BUFFER,word);}
+    else{word=r32(s,BUFFER);for(unsigned j=0;j<amount;j++)bytes[cursor+j]=(uint8_t)(word>>(j*8U));}
+    cursor+=amount;
+   }
   }
+  if(!e)e=wait_irq(s,2);if(!e)e=wait_idle(s,7);
+  if(!e){w32(s,STATUS,2);s->last_function=0;break;}
+  if(e==I9100_SDIO_CRC&&write&&attempt==0U&&!(r32(s,CTRL2)&CTRL2_ENFBCLKTX)){
+   if(reset_lines(s)!=0)break;
+   {uint8_t abort_fn=(uint8_t)fn;(void)cmd52(s,1,0,6,&abort_fn);}
+   w32(s,CTRL2,r32(s,CTRL2)|CTRL2_ENFBCLKTX);
+   e=0;continue;
+  }
+  break;
  }
- if(!e)e=wait_irq(s,2);if(!e)e=wait_idle(s,7);if(!e){w32(s,STATUS,2);s->last_function=0;}
 done:
  if(e&&e!=I9100_SDIO_ARGUMENT&&e!=I9100_SDIO_DISABLED)s->fault=1;
  s->io.unlock(s->io.cookie);return e;
