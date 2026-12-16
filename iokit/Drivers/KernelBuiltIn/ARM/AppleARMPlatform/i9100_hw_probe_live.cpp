@@ -330,84 +330,140 @@ static void run_gps_live_probe(void)
         mmio_w32(cmu, 0xC550U, (div_p & ~(0xFU << 4)) | (u2_div << 4));
         i9100_gps_probe_diag[12] = mmio_r32(cmu, 0xC950U);
 
-        /* 2. Configure GPA0[4..7] -> AF 2 (UART1 RXD/TXD/CTS/RTS), preserving GPA0[0..3] BT UART0 */
+        /* 2. Configure GPA0[4..7] -> AF 2 (UART1 RXD/TXD/CTS/RTS) + board-gps-gsd4t.c pulls */
         uint32_t gpa0 = mmio_r32(gpio1, 0x000U);
         gpa0 = (gpa0 & 0x0000FFFFU) | 0x22220000U;
         mmio_w32(gpio1, 0x000U, gpa0);
+        uint32_t gpa0_pud = mmio_r32(gpio1, 0x008U);
+        gpa0_pud = (gpa0_pud & 0xFFFF00FFU) | (3U << 8); /* GPA0(4) RXD=PULL_UP, [5..7]=NONE */
+        mmio_w32(gpio1, 0x008U, gpa0_pud);
         i9100_gps_probe_diag[11] = mmio_r32(gpio1, 0x000U);
 
-        /* 3. Configure UART1 115200 8N1 using live UART2 baud divider */
+        /* 3. Capture live UART2 115200 baud divider for exact integer baud scaling */
         uint32_t ubr = mmio_r32(uart2, 0x28U);
         uint32_t ufr = mmio_r32(uart2, 0x2CU);
         i9100_gps_probe_diag[9] = (ubr & 0xFFFFU) | ((ufr & 0xFFFFU) << 16);
-        mmio_w32(uart1, 0x04U, 0x00U);  /* UCON off */
-        mmio_w32(uart1, 0x38U, 0x0FU);  /* UINTM mask all */
-        mmio_w32(uart1, 0x00U, 0x03U);  /* ULCON 8N1 */
-        mmio_w32(uart1, 0x28U, ubr);
-        mmio_w32(uart1, 0x2CU, ufr);
-        mmio_w32(uart1, 0x08U, 0x07U);  /* UFCON FIFO reset + enable */
-        mmio_w32(uart1, 0x08U, 0x01U);  /* UFCON FIFO enable */
-        mmio_w32(uart1, 0x0CU, 0x00U);  /* UMCON */
-        mmio_w32(uart1, 0x04U, 0x05U);  /* UCON polling RX/TX enable */
+        uint64_t div16_115200 = ((uint64_t)(ubr + 1U) * 16ULL) + (uint64_t)(ufr & 0xFU);
 
-        /* 4. Power up SiRFstarIV GSD4t: GPE0(4) nRST=1, GPE0(3) PWR_EN=1 */
+        /* 4. Configure GPE0(3)=ON_OFF, GPE0(4)=nRST as outputs (nRST PULL_UP, ON_OFF PULL_NONE) */
         uint32_t gpe0_con = mmio_r32(gpio1, 0x140U);
         gpe0_con = (gpe0_con & ~((0xFU << 12) | (0xFU << 16))) | (1U << 12) | (1U << 16);
         mmio_w32(gpio1, 0x140U, gpe0_con);
+        uint32_t gpe0_pud = mmio_r32(gpio1, 0x148U);
+        gpe0_pud = (gpe0_pud & ~((3U << 6) | (3U << 8))) | (3U << 8);
+        mmio_w32(gpio1, 0x148U, gpe0_pud);
+
+        /* Snapshot UMSTAT before reset/wake */
+        mmio_w32(uart1, 0x04U, 0x00U);
+        mmio_w32(uart1, 0x38U, 0x0FU);
+        mmio_w32(uart1, 0x00U, 0x03U);
+        mmio_w32(uart1, 0x0CU, 0x01U); /* Manual nRTS active LOW (unblocks GSD4t TX) */
+        uint32_t umstat_before = mmio_r32(uart1, 0x1CU) & 0xFFFFU;
+
+        /* CSR/SiRFstarIV GSD4t reset sequence (gsd4t.c): nRST=0 120ms -> nRST=1 250ms -> ON_OFF 150ms pulse */
         uint32_t gpe0_dat = mmio_r32(gpio1, 0x144U);
-        /* Reset pulse + SiRFstarIV GSD4t ON_OFF wake pulse (nRST=1, then 120ms PWR_EN pulse + hold) */
         mmio_w32(gpio1, 0x144U, gpe0_dat & ~((1U << 3) | (1U << 4)));
-        IOSleep(20);
+        IOSleep(120);
         gpe0_dat = mmio_r32(gpio1, 0x144U);
         mmio_w32(gpio1, 0x144U, gpe0_dat | (1U << 4));
-        IOSleep(50);
+        IOSleep(250);
         gpe0_dat = mmio_r32(gpio1, 0x144U);
         mmio_w32(gpio1, 0x144U, gpe0_dat | (1U << 3));
-        IOSleep(120);
-        /* Also send NMEA query "$PSRF103,00,01,00,01*25\r\n" on UART1 TX to wake idle GSD4t */
-        {
-            static const char wake_msg[] = "$PSRF103,00,01,00,01*25\r\n";
-            for (unsigned i = 0U; wake_msg[i]; i++) {
-                while ((mmio_r32(uart1, 0x18U) & (1U << 24)) != 0U) { IODelay(10); }
-                mmio_w8(uart1, 0x20U, (uint8_t)wake_msg[i]);
-            }
-        }
+        IOSleep(150);
         i9100_gps_probe_diag[10] = mmio_r32(gpio1, 0x144U);
+        gpe0_dat = mmio_r32(gpio1, 0x144U);
+        mmio_w32(gpio1, 0x144U, gpe0_dat & ~(1U << 3)); /* Complete ON_OFF wake pulse */
+        uint32_t umstat_after = mmio_r32(uart1, 0x1CU) & 0xFFFFU;
+        i9100_gps_probe_diag[14] = (umstat_before << 16) | umstat_after;
 
-        /* 5. Poll UART1 RX FIFO up to 1.5s and feed lines into i9100_gps_nmea_feed */
+        /* 5. Multi-baud scan (115200, 9600, 38400, 57600, 4800) + hold-mode fallback */
         struct i9100_gps_fix fix;
         bzero(&fix, sizeof(fix));
         char line_buf[128];
         unsigned line_len = 0U;
-        uint32_t rx_total = 0U, first4 = 0U, next4 = 0U, err_acc = 0U;
-        for (unsigned iter = 0U; iter < 150U; iter++) {
-            uint32_t fstat = mmio_r32(uart1, 0x18U);
-            i9100_gps_probe_diag[8] = fstat;
-            uint32_t uerr = mmio_r32(uart1, 0x14U) & 0xFU;
-            err_acc |= uerr;
-            while ((fstat & 0xFFU) != 0U || (fstat & 0x100U) != 0U) {
-                uint8_t ch = mmio_r8(uart1, 0x24U);
-                if (rx_total < 4U) first4 |= ((uint32_t)ch << (rx_total * 8U));
-                else if (rx_total < 8U) next4 |= ((uint32_t)ch << ((rx_total - 4U) * 8U));
-                rx_total++;
-                if (ch == '$') {
-                    line_len = 0U;
-                    line_buf[line_len++] = '$';
-                } else if (line_len > 0U) {
-                    if (ch == '\r' || ch == '\n') {
-                        if (line_len >= 6U) (void)i9100_gps_nmea_feed(&fix, line_buf, line_len);
-                        line_len = 0U;
-                    } else if (line_len < sizeof(line_buf) - 1U) {
-                        line_buf[line_len++] = (char)ch;
-                    } else {
-                        line_len = 0U;
+        uint32_t rx_total = 0U, first4 = 0U, next4 = 0U, err_acc = 0U, win_baud = 0U;
+        static const uint32_t bauds[7] = { 115200U, 9600U, 38400U, 57600U, 4800U, 115200U, 9600U };
+        static const uint8_t osp_swver[10] = { 0xA0U, 0xA2U, 0x00U, 0x02U, 0x84U, 0x00U, 0x00U, 0x84U, 0xB0U, 0xB3U };
+        static const char nmea_poll[] = "$PSRF103,00,01,00,01*25\r\n";
+
+        for (unsigned bi = 0U; bi < 7U && rx_total == 0U; bi++) {
+            uint32_t baud = bauds[bi];
+            uint32_t b_ubr = ubr, b_ufr = ufr;
+            if (baud != 115200U && div16_115200 > 0ULL) {
+                uint64_t div16_b = (div16_115200 * 115200ULL + (uint64_t)(baud / 2U)) / (uint64_t)baud;
+                b_ubr = (div16_b >= 16ULL) ? (uint32_t)((div16_b / 16ULL) - 1ULL) : 0U;
+                b_ufr = (uint32_t)(div16_b & 0xFULL);
+            }
+            if (bi == 5U) {
+                /* Hold-mode fallback: assert ON_OFF=1 continuously + AFC=0x10 */
+                gpe0_dat = mmio_r32(gpio1, 0x144U);
+                mmio_w32(gpio1, 0x144U, gpe0_dat | (1U << 3));
+                IOSleep(150);
+            } else if (bi > 0U && bi < 5U) {
+                /* Re-pulse ON_OFF briefly on baud switch in case GSD4t returned to hibernate */
+                gpe0_dat = mmio_r32(gpio1, 0x144U);
+                mmio_w32(gpio1, 0x144U, gpe0_dat | (1U << 3));
+                IOSleep(120);
+                gpe0_dat = mmio_r32(gpio1, 0x144U);
+                mmio_w32(gpio1, 0x144U, gpe0_dat & ~(1U << 3));
+            }
+            mmio_w32(uart1, 0x04U, 0x00U);
+            mmio_w32(uart1, 0x00U, 0x03U);
+            mmio_w32(uart1, 0x28U, b_ubr);
+            mmio_w32(uart1, 0x2CU, b_ufr);
+            mmio_w32(uart1, 0x08U, 0x07U);
+            mmio_w32(uart1, 0x08U, 0x01U);
+            mmio_w32(uart1, 0x0CU, (bi >= 5U) ? 0x10U : 0x01U);
+            mmio_w32(uart1, 0x04U, 0x05U);
+            (void)mmio_r32(uart1, 0x14U); /* clear UERSTAT */
+
+            /* Poll: 250ms passive listen -> send OSP + NMEA poll -> 300ms listen (extend if RX starts) */
+            for (unsigned iter = 0U; iter < 55U; iter++) {
+                if (iter == 25U && rx_total == 0U) {
+                    for (unsigned k = 0U; k < sizeof(osp_swver); k++) {
+                        unsigned guard = 0U;
+                        while ((mmio_r32(uart1, 0x18U) & (1U << 24)) != 0U && guard++ < 5000U) { IODelay(10); }
+                        mmio_w8(uart1, 0x20U, osp_swver[k]);
+                    }
+                    for (unsigned k = 0U; nmea_poll[k]; k++) {
+                        unsigned guard = 0U;
+                        while ((mmio_r32(uart1, 0x18U) & (1U << 24)) != 0U && guard++ < 5000U) { IODelay(10); }
+                        mmio_w8(uart1, 0x20U, (uint8_t)nmea_poll[k]);
                     }
                 }
-                fstat = mmio_r32(uart1, 0x18U);
+                uint32_t fstat = mmio_r32(uart1, 0x18U);
+                i9100_gps_probe_diag[8] = fstat;
+                uint32_t uerr = mmio_r32(uart1, 0x14U) & 0xFU;
+                err_acc |= uerr;
+                while ((fstat & 0xFFU) != 0U || (fstat & 0x100U) != 0U) {
+                    uint8_t ch = mmio_r8(uart1, 0x24U);
+                    if (rx_total < 4U) first4 |= ((uint32_t)ch << (rx_total * 8U));
+                    else if (rx_total < 8U) next4 |= ((uint32_t)ch << ((rx_total - 4U) * 8U));
+                    rx_total++;
+                    if (ch == '$') {
+                        line_len = 0U;
+                        line_buf[line_len++] = '$';
+                    } else if (line_len > 0U) {
+                        if (ch == '\r' || ch == '\n') {
+                            if (line_len >= 6U) (void)i9100_gps_nmea_feed(&fix, line_buf, line_len);
+                            line_len = 0U;
+                        } else if (line_len < sizeof(line_buf) - 1U) {
+                            line_buf[line_len++] = (char)ch;
+                        } else {
+                            line_len = 0U;
+                        }
+                    }
+                    fstat = mmio_r32(uart1, 0x18U);
+                }
+                if (rx_total >= 128U) break;
+                IOSleep(10);
             }
-            if (rx_total >= 128U) break;
-            IOSleep(10);
+            if (rx_total > 0U) {
+                win_baud = baud | ((bi >= 5U) ? 0x80000000U : 0U);
+            }
         }
+        umstat_after = mmio_r32(uart1, 0x1CU) & 0xFFFFU;
+        i9100_gps_probe_diag[14] = (umstat_before << 16) | umstat_after;
 
         i9100_gps_probe_diag[3]  = rx_total;
         i9100_gps_probe_diag[4]  = first4;
@@ -415,12 +471,11 @@ static void run_gps_live_probe(void)
         i9100_gps_probe_diag[6]  = fix.sentences_ok;
         i9100_gps_probe_diag[7]  = fix.checksum_err;
         i9100_gps_probe_diag[13] = err_acc;
-        i9100_gps_probe_diag[14] = fix.valid;
-        i9100_gps_probe_diag[15] = fix.satellites;
+        i9100_gps_probe_diag[15] = win_baud;
 
         /* 6. Power GPS cleanly back down to preserve standby power */
         gpe0_dat = mmio_r32(gpio1, 0x144U);
-        mmio_w32(gpio1, 0x144U, gpe0_dat & ~(1U << 3));
+        mmio_w32(gpio1, 0x144U, gpe0_dat & ~((1U << 3) | (1U << 4)));
         i9100_gps_probe_diag[2] = 1U;
         __sync_synchronize();
     }
