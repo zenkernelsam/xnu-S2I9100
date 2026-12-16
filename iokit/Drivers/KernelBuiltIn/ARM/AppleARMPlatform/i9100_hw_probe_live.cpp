@@ -34,8 +34,10 @@ volatile uint32_t i9100_wifi_probe_diag[16] = { 0x31504657U, 1U };
 volatile uint32_t i9100_gps_probe_diag[16] = { 0x31505047U, 1U };
 
 /* Wave 127F: BCM4330 B2 SOCRAM self-test diag + Bluetooth UART0 HCI probe diag */
-/* [0]=magic "B2R1", [1]=ver, [2]=prep_rc, [3]=upload_rc, [4]=ram_crc32, [5]=expected_crc32, [6]=chipid_b2, [7]=stage, [8]=last_sdio_rc, [9]=last_sdio_stat */
-volatile uint32_t i9100_wifi_b2_diag[10] = { 0x31523242U, 1U };
+/* [0]=magic "B2R1", [1]=ver, [2]=prep_rc, [3]=upload_rc, [4]=ram_crc32, [5]=expected_crc32,
+ * [6]=chipid_b2, [7]=stage, [8]=last_sdio_rc, [9]=last_sdio_stat,
+ * [10]=src_fsys, [11]=div_fsys2_orig, [12]=div_fsys2_new, [13]=set_bus_rc, [14]=ctrl2_after, [15]=(clock<<16)|host */
+volatile uint32_t i9100_wifi_b2_diag[16] = { 0x31523242U, 2U };
 
 /* [0]=magic "BTP1", [1]=ver, [2]=status(0=idle,1=ok,2=fail,3=running),
  * [3]=reset_rx_len, [4]=reset_w0, [5]=reset_w1, [6]=ver_rx_len,
@@ -156,10 +158,19 @@ static void run_wifi_live_probe(void)
         /* CLK_SRC_MASK_FSYS @ 0xC340: unmask bit 12 (MMC3_MASK) */
         uint32_t mask_fsys = mmio_r32(cmu, 0xC340U);
         mmio_w32(cmu, 0xC340U, mask_fsys | (1U << 12));
-        /* CLK_DIV_FSYS2 @ 0xC548: MMC2=[15:0], MMC3=[31:16] */
+        /* Wave 128I: Exynos4210 SDHCI3 uses S3C_SDHCI_CLK_DIV_EXTERNAL (CMU divider only).
+         * Cloning MMC2's 50 MHz divider overclocked BCM4330 beyond 25 MHz Default Speed on
+         * CMD53 writes (DATA_CRC_ERROR 0x208002). Set MMC3 to /64 (PRE_RATIO=15, RATIO=3 ->
+         * 12.5 MHz from 800 MHz MPLL) without touching MMC2[15:0], and wait for DIV_STAT. */
         uint32_t div_fsys2 = mmio_r32(cmu, 0xC548U);
-        uint32_t mmc2_div = div_fsys2 & 0xFFFFU;
-        mmio_w32(cmu, 0xC548U, (div_fsys2 & 0xFFFFU) | (mmc2_div << 16));
+        i9100_wifi_b2_diag[10] = mmio_r32(cmu, 0xC240U);
+        i9100_wifi_b2_diag[11] = div_fsys2;
+        mmio_w32(cmu, 0xC548U, (div_fsys2 & 0xFFFFU) | (0x0F03U << 16));
+        for (unsigned dp = 0U; dp < 1000U; dp++) {
+            if ((mmio_r32(cmu, 0xC648U) & 0xFFFF0000U) == 0U) break;
+            IODelay(1);
+        }
+        i9100_wifi_b2_diag[12] = mmio_r32(cmu, 0xC548U);
         i9100_wifi_probe_diag[15] = mmio_r32(cmu, 0xC940U);
 
         /* 2. Configure GPK3 (0x0A0) pins 0,1,3,4,5,6 -> AF 2 (SDIO3), no pull.
@@ -198,7 +209,7 @@ static void run_wifi_live_probe(void)
         };
         struct i9100_sdio sdio;
         bzero(&sdio, sizeof(sdio));
-        int rc = i9100_sdio_init(&sdio, &sio, 50000000U);
+        int rc = i9100_sdio_init(&sdio, &sio, 12500000U);
         if (rc == 0) {
             rc = i9100_sdio_enable(&sdio, 1, 1);
         }
@@ -212,6 +223,9 @@ static void run_wifi_live_probe(void)
 
         /* 5. If Broadcom BCM4330 CIS matched, enable F1 and read ChipID @ 0x18000000! */
         if (rc == 0 && sdio.vendor == 0x02D0U) {
+            /* Wave 128I: Switch BCM4330 + SDHCI3 to 4-bit bus @ 12.5 MHz (div=0, CLOCK=0x0005) */
+            int bus_rc = i9100_sdio_set_bus(&sdio, 1, 12500000U);
+            i9100_wifi_b2_diag[13] = (uint32_t)bus_rc;
             int f1rc = i9100_sdio_function(&sdio, 1U, 1);
             i9100_wifi_probe_diag[13] = (uint32_t)f1rc;
             if (f1rc == 0) {
@@ -260,6 +274,8 @@ static void run_wifi_live_probe(void)
                     }
                 }
             }
+            i9100_wifi_b2_diag[14] = mmio_r32(sd3, 0x80U);
+            i9100_wifi_b2_diag[15] = ((uint32_t)mmio_r16(sd3, 0x2CU) << 16) | (uint32_t)mmio_r8(sd3, 0x28U);
             (void)i9100_sdio_enable(&sdio, 0, 1);
         }
 

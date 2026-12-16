@@ -233,7 +233,7 @@ int i9100_sdio_cmd53(struct i9100_sdio *s,int write,unsigned fn,uint32_t addr,in
  int e=0;
  if(!s->active){e=I9100_SDIO_DISABLED;goto done;}if(s->fault){e=I9100_SDIO_IO;goto done;}
  uint32_t size=s->block_size[fn];if(!size){e=I9100_SDIO_CARD;goto done;}
- int block=length>512U;
+ int block=(length>512U)||(length>size&&(length%size)==0U);
  if(block&&length%size){e=I9100_SDIO_ARGUMENT;goto done;}
  if(block&&!(s->capabilities&2U)){e=I9100_SDIO_CARD;goto done;}
  unsigned blocks=block?length/size:1U,unit=block?size:length,count=block?blocks:(length==512U?0U:length);
